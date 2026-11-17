@@ -8,16 +8,20 @@ use crate::handler::Response;
 
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-// clones share one list, so whoever holds one adds to what the response runs
+/// Tasks run after the response is sent, like FastAPI's `BackgroundTasks`.
+///
+/// Clones share one list, so a task added through any clone runs with the response.
 #[derive(Clone, Default)]
 pub struct BackgroundTasks(Arc<Mutex<Vec<Task>>>);
 
 impl BackgroundTasks {
+    /// An empty list of tasks.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Adds a task, which runs once the response has been sent.
     pub fn add(&self, task: impl Future<Output = ()> + Send + 'static) {
         self.tasks().push(Box::pin(task));
     }
@@ -36,7 +40,9 @@ impl fmt::Debug for BackgroundTasks {
     }
 }
 
-// the server runs them once the response is sent
+/// Attaches `tasks` to `response`, so the server runs them once the response is sent.
+///
+/// Tasks added after the response is ready are not run.
 pub fn attach_background_tasks(response: &mut Response, tasks: BackgroundTasks) {
     response.extensions_mut().insert(tasks);
 }

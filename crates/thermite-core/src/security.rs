@@ -13,10 +13,14 @@ pub use credentials::{
     read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 
+/// Where an API key is read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ApiKeyLocation {
+    /// A query parameter.
     Query,
+    /// A header.
     Header,
+    /// A cookie.
     Cookie,
 }
 
@@ -30,7 +34,9 @@ impl ApiKeyLocation {
     }
 }
 
-// what the docs show of a scheme, under a name that like FastAPI's defaults to the kind of scheme
+/// A security scheme as the docs show it, such as an OAuth2 password flow or an API key header.
+///
+/// Its name defaults to the kind of scheme, as in FastAPI, such as `HTTPBearer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecuritySchemeDescription {
     scheme_name: String,
@@ -81,6 +87,7 @@ impl SecuritySchemeDescription {
         }
     }
 
+    /// An API key read from `location` under `name`, like FastAPI's `APIKeyQuery`, `APIKeyHeader` and `APIKeyCookie`.
     #[must_use]
     pub fn api_key(location: ApiKeyLocation, name: impl Into<String>) -> Self {
         let scheme_name = match location {
@@ -101,28 +108,35 @@ impl SecuritySchemeDescription {
         Self::new(scheme_name, Kind::ApiKey(key))
     }
 
+    /// HTTP basic authentication, like FastAPI's `HTTPBasic`.
     #[must_use]
     pub fn http_basic() -> Self {
         Self::new("HTTPBasic", Kind::HttpBasic)
     }
 
+    /// A bearer token in the `Authorization` header, like FastAPI's `HTTPBearer`.
     #[must_use]
     pub fn http_bearer() -> Self {
         Self::new("HTTPBearer", Kind::HttpBearer)
     }
 
+    /// OAuth2's password flow, like FastAPI's `OAuth2PasswordBearer`: a bearer token got from `token_url`.
+    ///
+    /// The docs' Authorize button logs in by posting a form to `token_url`.
     #[must_use]
     pub fn oauth2_password(token_url: impl Into<String>) -> Self {
         let token_url = token_url.into();
         Self::new("OAuth2PasswordBearer", Kind::OAuth2Password { token_url })
     }
 
+    /// Lists the scheme under `scheme_name` instead of its default.
     #[must_use]
     pub fn with_scheme_name(mut self, scheme_name: impl Into<String>) -> Self {
         self.scheme_name = scheme_name.into();
         self
     }
 
+    /// Gives the scheme a description in the docs.
     #[must_use]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
@@ -145,14 +159,14 @@ impl SecuritySchemeDescription {
         }
     }
 
-    // what a front-end lists for a route that requires a scheme
+    /// The 401 a route requiring a scheme lists in the docs.
     #[must_use]
     pub fn not_authenticated_response() -> ResponseDescription {
         ResponseDescription::new(StatusCode::UNAUTHORIZED, "Not authenticated")
             .with_schema(HttpError::text_schema())
     }
 
-    // FastAPI's answer to a request without the credentials, whatever the scheme
+    /// FastAPI's 401 for a request without the credentials, with the scheme's `WWW-Authenticate` challenge.
     #[must_use]
     pub fn not_authenticated(&self) -> HttpError {
         let challenge = match self.kind {

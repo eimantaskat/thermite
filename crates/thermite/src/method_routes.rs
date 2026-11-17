@@ -2,6 +2,7 @@
 macro_rules! method_routes {
     (@each [$($attributes:tt)*] $output:ty;) => {};
     (@each [$($attributes:tt)*] $output:ty; $name:ident $method:ident $(, $rest:ident $rest_method:ident)*) => {
+        #[doc = concat!("Adds `handler` as the route for `", stringify!($method), "` at `path`, as [`route`](Self::route) does.")]
         $($attributes)*
         pub fn $name<Function, Extractors>(
             self,

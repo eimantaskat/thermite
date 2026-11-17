@@ -21,7 +21,7 @@ The routes are listed in `app()`, and `main` is the same as in [First steps](fir
 
 ## Writing one
 
-A dependency is a type that implements the `Dependency` trait.
+A dependency is a type that implements the [`Dependency`](../api/thermite/trait.Dependency.html) trait.
 A trait is a set of functions that a type promises to provide, close to an abstract base class or a `typing.Protocol`, and `impl Dependency for Pagination` keeps that promise for `Pagination`.
 Thermite calls `resolve` whenever a handler asks for `Depends<Pagination>`.
 

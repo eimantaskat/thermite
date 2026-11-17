@@ -38,3 +38,8 @@ Then go on to [First steps](tutorial/first-steps.md), or, new to Rust, start wit
 The names follow FastAPI's where they can: `Depends`, `Query`, `Header`, `TestClient`, `StaticFiles`, `BackgroundTasks`.
 Where Python reads a parameter's type hint, Thermite reads a Rust type: a struct that derives `Model` plays the part of a Pydantic model.
 [FastAPI to Thermite](learn/fastapi-to-thermite.md) puts the names side by side, and [Differences from FastAPI](learn/differences.md) lists where the behaviour differs.
+
+## API reference
+
+The [API reference](api/thermite/index.html) documents every type, trait and macro, with examples on the main ones; it is built from the same `main` as this guide.
+The types an app uses come from the `thermite` crate, and the runtime beneath it is [`thermite_core`](api/thermite_core/index.html).

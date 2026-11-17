@@ -8,15 +8,21 @@ use thermite_core::{Field, Schema, Value};
     label = "no schema for this type",
     note = "derive `Model` on a struct, or implement `ToSchema` for the type"
 )]
+/// A type with a schema, which validation checks against and the docs show.
+///
+/// It is implemented for `String`, `i64`, `f64`, `bool`, [`Value`], `Vec<T>` and every [`Model`];
+/// a model's `Option` field is an optional field of the inner type's schema.
 pub trait ToSchema {
+    /// The type's schema.
     fn schema() -> Schema;
 }
 
-// a struct whose fields the extractors can declare one by one
+/// A struct whose fields the extractors declare one by one, like a pydantic model; usually derived with [`#[derive(Model)]`](derive@crate::Model).
 pub trait Model {
+    /// The struct's fields, with their schemas and whether they are required.
     fn fields() -> Vec<Field>;
 
-    // the name the docs list the model under
+    /// The name the docs list the model under; by default the type's name without its module path.
     #[must_use]
     fn name() -> String {
         schema_name(type_name::<Self>())
@@ -125,8 +131,9 @@ impl<T: ToSchema> ToSchema for Vec<T> {
     label = "`#[model(default)]` needs a type with a plain default",
     note = "give the value instead, as `#[model(default = ...)]`"
 )]
+/// A type with a plain default, which `#[model(default)]` gives a field the request leaves out.
 pub trait DefaultValue {
-    // what a field of this type holds when the request leaves it out, as a JSON value
+    /// The default, as a JSON value.
     fn default_value() -> Value;
 }
 

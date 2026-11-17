@@ -8,19 +8,27 @@ use bytes::Bytes;
 use crate::arguments::Arguments;
 use crate::body::Body;
 
+/// A request, with its whole body read.
 pub type Request = http::Request<Bytes>;
+/// A response, whose body may be streamed.
 pub type Response = http::Response<Body>;
 
-// the server holds the handler in an Arc, which a 'static future such as a middleware's Next can keep
+/// What a [`Server`](crate::Server) serves: anything that answers a request, with an optional startup and shutdown.
+///
+/// A closure from [`Request`] to a future of [`Response`] is one.
 pub trait RequestHandler: Send + Sync + 'static {
+    /// Answers `request`.
+    ///
+    /// The server holds the handler in an `Arc`, which a `'static` future, such as a middleware's
+    /// [`Next`](crate::Next), can keep.
     fn call(self: &Arc<Self>, request: Request) -> impl Future<Output = Response> + Send + 'static;
 
-    // the server awaits this before accepting connections, and serves nothing if it fails
+    /// Runs before the server accepts connections; if it fails, the server serves nothing.
     fn startup(&self) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send {
         ready(Ok(()))
     }
 
-    // the server awaits this once every connection is closed, and only after a successful startup
+    /// Runs once every connection is closed, and only after a successful startup.
     fn shutdown(&self) -> impl Future<Output = ()> + Send {
         ready(())
     }
@@ -36,7 +44,11 @@ where
     }
 }
 
+/// What a route of a [`Router`](crate::Router) calls, with the request and its validated [`Arguments`].
+///
+/// A closure from both to a future of [`Response`] is one.
 pub trait RouteHandler: Send + Sync + 'static {
+    /// Answers `request`, given the arguments validated from it.
     fn call(&self, request: Request, arguments: Arguments)
     -> impl Future<Output = Response> + Send;
 }

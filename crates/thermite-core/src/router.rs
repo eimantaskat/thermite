@@ -32,6 +32,10 @@ use mount::Mount;
 use path::PathPattern;
 use table::{Lookup, RouteTable};
 
+/// The routes of an app: it checks each route's description as it is added, and answers requests.
+///
+/// It validates each request against the matched route's description, answering 422 when it
+/// fails, and 404 or 405 when no route matches.
 #[derive(Debug)]
 pub struct Router {
     routes: RouteTable<Route>,
@@ -95,12 +99,18 @@ impl Default for Router {
 }
 
 impl Router {
+    /// A router with no routes.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    // a route that fails to register leaves the router as it was
+    /// Adds a route answered by `handler`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RouteError`] when the description is invalid or the route matches the same
+    /// requests as one already added; the router is then left as it was.
     pub fn route(
         &mut self,
         description: RouteDescription,
@@ -129,7 +139,12 @@ impl Router {
         )
     }
 
-    // what the description declares is read from the handshake, which has no body
+    /// Adds a WebSocket route answered by `handler`, whose parameters are read from the handshake.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RouteError`] when the description is invalid, its method is not GET, it
+    /// declares a body, or it matches the same handshakes as a WebSocket route already added.
     pub fn websocket(
         &mut self,
         description: RouteDescription,
@@ -157,7 +172,11 @@ impl Router {
         )
     }
 
-    // answers the paths below it that no route matches, as a Starlette mount after its routes would
+    /// Serves `files` under `path`, for the paths below it that no route matches, as a Starlette mount after its routes would.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RouteError`] when the path is invalid or already mounted.
     pub fn mount(&mut self, path: impl Into<String>, files: StaticFiles) -> Result<(), RouteError> {
         let mount = Mount::new(path.into(), files)?;
         if self
@@ -268,6 +287,7 @@ impl Router {
         }
     }
 
+    /// Answers `request` with the route it matches.
     // the signature promises Send, which an async fn would leave to inference
     pub fn handle(&self, request: Request) -> impl Future<Output = Response> + Send + '_ {
         self.respond(request)

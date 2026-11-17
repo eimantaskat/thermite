@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "docs_src"]
+members = ["crates/*", "docs_src", "examples/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,10 +13,14 @@ repository = "https://github.com/eimantaskat/thermite"
 thermite = { path = "crates/thermite" }
 thermite-core = { path = "crates/thermite-core" }
 thermite-macros = { path = "crates/thermite-macros" }
+# password hashing for the full example, pure Rust
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.1"
 # async_tokio for awaiting in benchmarks; plotters and rayon only draw charts and analyse in parallel
 criterion = { version = "0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
+# random session tokens for the full example, already built for argon2
+getrandom = { version = "0.4.3", default-features = false }
 http = "1.5.0"
 # gzip for GZipMiddleware, on the pure-Rust miniz_oxide backend
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend", "runtime_detection"] }
@@ -34,12 +38,23 @@ quote = "1.0.47"
 reqwest = { version = "0.13.5", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["std"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std", "preserve_order"] }
+# the full example's database, SQLite built from source so no system library is needed
+sqlx = { version = "0.9.0", default-features = false, features = ["derive", "runtime-tokio", "sqlite-bundled"] }
 syn = { version = "3.0.9", default-features = false, features = ["clone-impls", "derive", "full", "parsing", "printing", "proc-macro"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# logs for the full example, without colours so they read well in container logs
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 trybuild = "1.0.122"
+
+# a password takes seconds to hash unoptimized, so the full example's tests would crawl
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -54,6 +69,6 @@ todo = "deny"
 dbg_macro = "deny"
 print_stdout = "deny"
 module_name_repetitions = "allow"
-# turned back on with missing_docs in the doc comment pass
+# on in the library crates with missing_docs; snippets, examples and tests leave their items undocumented
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"

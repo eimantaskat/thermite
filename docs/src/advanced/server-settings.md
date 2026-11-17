@@ -1,7 +1,7 @@
 # Server settings
 
 FastAPI apps are served by uvicorn, which takes its settings on the command line.
-Thermite's server is part of the program, so its settings are written in `main`, on the `Server` before it serves the app.
+Thermite's server is part of the program, so its settings are written in `main`, on the [`Server`](../api/thermite/struct.Server.html) before it serves the app.
 
 ```rust
 {{#include ../../../docs_src/src/bin/server_settings.rs:imports}}
@@ -54,7 +54,7 @@ In a container, `docker stop` sends `SIGTERM` rather than Ctrl+C's `SIGINT`; `to
 - `Server::from_std(listener)` serves on a `std::net::TcpListener` made elsewhere.
 
 The server runs on the tokio runtime that `#[tokio::main]` starts, with one thread for each CPU core.
-Every thread serves requests, so there is no counterpart of uvicorn's `--workers`: one process uses every core.
+Every thread serves requests, so there is no counterpart of uvicorn's `--workers`: one process uses every core, as [Threads and workers](../deployment/server-workers.md) explains.
 
 ## The access log
 

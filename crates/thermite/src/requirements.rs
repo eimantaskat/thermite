@@ -1,6 +1,8 @@
 use std::any::{TypeId, type_name};
 
-// what a route or resource needs, gathered once when it is added, so the app checks it before starting
+/// What a route or resource needs, gathered once when it is added, so the app can check it before starting.
+///
+/// An extractor records its needs in [`FromRequest::require`](crate::FromRequest::require).
 #[derive(Debug, Default)]
 pub struct Requirements {
     states: Vec<StateType>,

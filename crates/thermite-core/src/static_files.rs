@@ -18,7 +18,9 @@ use file_response::FileResponse;
 use lookup::lookup;
 pub(crate) use lookup::relative_path;
 
-// Starlette's StaticFiles: the files of a directory, served under the path it is mounted at
+/// Starlette's `StaticFiles`: the files of a directory, served under the path it is mounted at.
+///
+/// Files are served with `ETag` and `Last-Modified`, and answer conditional and range requests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticFiles {
     directory: PathBuf,
@@ -35,6 +37,7 @@ enum Found {
 }
 
 impl StaticFiles {
+    /// The files of `directory`, which must exist when the mount is added.
     #[must_use]
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
@@ -45,21 +48,21 @@ impl StaticFiles {
         }
     }
 
-    // a directory answers its index.html, and a missing file the directory's 404.html
+    /// HTML mode: a directory answers its `index.html`, and a missing file the directory's `404.html`.
     #[must_use]
     pub fn html(mut self, html: bool) -> Self {
         self.html = html;
         self
     }
 
-    // off for a directory created after the app is built
+    /// Whether adding the mount checks that the directory exists; off for a directory created after the app is built.
     #[must_use]
     pub fn check_dir(mut self, check_dir: bool) -> Self {
         self.check_dir = check_dir;
         self
     }
 
-    // on, a symlink in the directory is served wherever it points
+    /// Whether a symlink in the directory is served wherever it points, rather than only inside the directory.
     #[must_use]
     pub fn follow_symlink(mut self, follow_symlink: bool) -> Self {
         self.follow_symlink = follow_symlink;

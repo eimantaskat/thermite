@@ -35,10 +35,12 @@ pub(crate) fn plain_text(status: StatusCode, text: impl Into<Body>) -> Response 
 #[derive(Clone)]
 struct AttachedError(Arc<dyn Error + Send + Sync>);
 
+/// Attaches the error `response` answers, so an exception handler can find it and replace the response.
 pub fn attach_error(response: &mut Response, error: Arc<dyn Error + Send + Sync>) {
     response.extensions_mut().insert(AttachedError(error));
 }
 
+/// The error attached to `response` by [`attach_error`], if any.
 #[must_use]
 pub fn response_error(response: &Response) -> Option<&(dyn Error + Send + Sync + 'static)> {
     response

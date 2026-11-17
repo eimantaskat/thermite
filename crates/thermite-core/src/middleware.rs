@@ -12,7 +12,13 @@ mod vary;
 pub use cors::CorsMiddleware;
 pub use gzip::GZipMiddleware;
 
+/// Code that runs around every request, like a FastAPI `http` middleware.
+///
+/// A closure taking the request and [`Next`] is one. It calls [`Next::run`] to pass the request
+/// on, and may change the request before and the response after, or answer by itself.
+/// WebSocket handshakes skip middleware, as in FastAPI.
 pub trait Middleware: Send + Sync + 'static {
+    /// Answers `request`, calling `next` to pass it on.
     fn call(&self, request: Request, next: Next) -> impl Future<Output = Response> + Send;
 }
 
@@ -26,16 +32,18 @@ where
     }
 }
 
-// like FastAPI, the middleware added last runs first
+/// The middleware of an app, in the order added; as in FastAPI, the one added last runs first.
 #[derive(Default)]
 pub struct MiddlewareStack(Vec<Box<dyn BoxedMiddleware>>);
 
 impl MiddlewareStack {
+    /// A stack with no middleware.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Adds `middleware`, which runs before those already added.
     pub fn push(&mut self, middleware: impl Middleware) {
         self.0.push(Box::new(middleware));
     }
@@ -50,20 +58,25 @@ impl fmt::Debug for MiddlewareStack {
     }
 }
 
-// what a front-end's app implements: its middleware, and the endpoint they lead to
+/// What a front-end's app implements so [`Next`] can run it: its middleware, and the endpoint they lead to.
 pub trait Pipeline: Send + Sync + 'static {
+    /// The middleware to run, in the order added.
     fn middleware_stack(&self) -> &MiddlewareStack;
 
+    /// Answers a request that has passed every middleware.
     fn endpoint(&self, request: Request) -> impl Future<Output = Response> + Send;
 }
 
-// owns the pipeline, so a middleware can keep it, or move it to another task
+/// The rest of the pipeline after a middleware: the middleware still to run, then the endpoint.
+///
+/// It owns what it runs, so a middleware can keep it or move it to another task.
 pub struct Next {
     pipeline: Arc<dyn BoxedPipeline>,
     remaining: usize,
 }
 
 impl Next {
+    /// Runs `request` through the whole of `pipeline`.
     pub fn start(
         pipeline: &Arc<impl Pipeline>,
         request: Request,
@@ -81,6 +94,7 @@ impl Next {
         next.run(request)
     }
 
+    /// Passes `request` to the next middleware, or to the endpoint after the last one.
     pub async fn run(mut self, request: Request) -> Response {
         let pipeline = Arc::clone(&self.pipeline);
         let index = self.remaining.checked_sub(1);

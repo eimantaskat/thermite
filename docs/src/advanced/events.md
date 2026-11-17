@@ -14,7 +14,7 @@ In Thermite each of those things is a resource.
 {{#include ../../../docs_src/src/bin/events.rs:resource}}
 ```
 
-A resource is a type that implements the `Resource` trait:
+A resource is a type that implements the [`Resource`](../api/thermite/trait.Resource.html) trait:
 
 - `type Needs` lists what it needs to start, as `State<T>`, or a tuple of them, like a [dependency](../tutorial/dependencies.md)'s `Needs`; `()` needs nothing;
 - `type Error` is the error its start can fail with, any type implementing the standard `Error` trait that is also `Send + Sync + 'static`, as for [your own errors](../tutorial/handling-errors.md#your-own-errors);

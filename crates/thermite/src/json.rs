@@ -16,6 +16,23 @@ use crate::response::{
     IntoResponse, SUCCESSFUL_RESPONSE, internal_server_error, with_content_type,
 };
 
+/// A JSON body: as an argument, the request body validated against `T`'s model; as an output, `T` answered as JSON.
+///
+/// ```
+/// use serde::{Deserialize, Serialize};
+/// use thermite::{Json, Model, post};
+///
+/// #[derive(Deserialize, Serialize, Model)]
+/// struct Item {
+///     name: String,
+///     price: f64,
+/// }
+///
+/// #[post("/items")]
+/// async fn create_item(Json(item): Json<Item>) -> Json<Item> {
+///     Json(item)
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Json<T>(pub T);
 

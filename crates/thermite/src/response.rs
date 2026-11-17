@@ -6,13 +6,19 @@ use thermite_core::{Response, ResponseDescription, RouteDescription};
 
 pub(crate) const SUCCESSFUL_RESPONSE: &str = "Successful Response";
 
+/// What a handler can return, turned into the response.
+///
+/// It is implemented for [`Json`](crate::Json), text, a [`StatusCode`], `()`, a
+/// [`Response`] built by hand, `(StatusCode, T)` to change the status, `Result` of two of
+/// them, and errors such as [`HttpError`](crate::HttpError).
 pub trait IntoResponse {
-    // what the docs list for this type, left empty when its status or body is chosen at runtime
+    /// What the docs list for this type, left empty when its status or body is chosen at runtime.
     #[must_use]
     fn describe() -> Vec<ResponseDescription> {
         Vec::new()
     }
 
+    /// The response.
     fn into_response(self) -> Response;
 }
 

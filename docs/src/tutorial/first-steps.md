@@ -83,7 +83,7 @@ A Rust string literal like `"Hello World"` is a `&str`, borrowed text that lives
 {{#include ../../../docs_src/src/bin/first_steps.rs:app}}
 ```
 
-`App` holds the routes.
+[`App`](../api/thermite/struct.App.html) holds the routes.
 Adding them can fail, for example when two routes have the same method and path, so it returns a `Result`: either the app or a `RouteError` saying which route is wrong.
 Keeping this in a function of its own lets tests build the same app.
 
@@ -94,7 +94,7 @@ Keeping this in a function of its own lets tests build the same app.
 ```
 
 Rust's `async` code needs a runtime to run it, the role `asyncio` plays in Python; `#[tokio::main]` starts [tokio](https://tokio.rs/) and runs `main` on it.
-`Server::bind` opens the port, and `serve` answers requests with the app, like `uvicorn main:app`.
+[`Server::bind`](../api/thermite/struct.Server.html#method.bind) opens the port, and `serve` answers requests with the app, like `uvicorn main:app`.
 
 The `?` after a call returns early with its error, the way an exception would leave the function.
 `Box<dyn Error>` lets `main` return any kind of error, so a port that is already taken ends the program with a message.

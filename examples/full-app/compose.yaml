@@ -1,0 +1,27 @@
+# the app behind Caddy, which holds the HTTPS certificate:
+#   docker compose -f examples/full-app/compose.yaml up --build
+# then open https://localhost/docs
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: examples/full-app/Dockerfile
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+  gateway:
+    image: caddy:2.10
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  data:
+  caddy-data:

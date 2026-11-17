@@ -73,10 +73,10 @@ Each item links to the page that explains it.
 
 ## The server
 
-- There is no TLS, uvicorn's `--ssl-keyfile`, and no Unix sockets, `--uds`; HTTPS is done by a gateway in front. Like uvicorn, the server speaks only HTTP/1.1. [Server settings](../advanced/server-settings.md)
+- There is no TLS, uvicorn's `--ssl-keyfile`, and no Unix sockets, `--uds`; HTTPS is done by a gateway in front. Like uvicorn, the server speaks only HTTP/1.1. [Server settings](../advanced/server-settings.md), [HTTPS](../deployment/https.md)
 - A request body is limited to 2 MiB by default, answered with 413, where uvicorn sets no limit; `Server::with_body_limit` changes it.
 - A connection that takes more than 30 seconds to send its headers is closed, and so is a keep-alive connection idle that long, where uvicorn closes an idle one after 5 seconds.
-- There is no `--workers`, since one process uses every core, nor `--limit-concurrency` or `--reload`.
+- There is no `--workers`, since one process uses every core, nor `--limit-concurrency` or `--reload`. [Threads and workers](../deployment/server-workers.md)
 - The access log goes through `tracing` and stays silent until the program installs a subscriber, where uvicorn's prints by default. Each line also says how long the response took, which uvicorn's doesn't; for a streamed response, up to its head.
 
 ## The docs

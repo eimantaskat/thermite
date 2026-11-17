@@ -8,36 +8,44 @@ use thermite_core::{Schema, UploadedFile, UploadedFiles, Value};
 
 use crate::model::ToSchema;
 
-// FastAPI's UploadFile: a file part of a multipart form, read whole into memory
+/// FastAPI's `UploadFile`: a file part of a multipart form, read whole into memory.
+///
+/// It is a field of a [`Form`](crate::Form) model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadFile(UploadedFile);
 
 impl UploadFile {
+    /// The file's name, as the client sent it.
     #[must_use]
     pub fn filename(&self) -> &str {
         self.0.filename()
     }
 
+    /// The part's `Content-Type`, if it had one.
     #[must_use]
     pub fn content_type(&self) -> Option<&str> {
         self.0.content_type()
     }
 
+    /// The part's headers.
     #[must_use]
     pub fn headers(&self) -> &HeaderMap {
         self.0.headers()
     }
 
+    /// The file's bytes.
     #[must_use]
     pub fn content(&self) -> &Bytes {
         self.0.content()
     }
 
+    /// The file's bytes, taken out of the file.
     #[must_use]
     pub fn into_content(self) -> Bytes {
         self.0.into_content()
     }
 
+    /// The file's size in bytes.
     #[must_use]
     pub fn size(&self) -> usize {
         self.0.size()

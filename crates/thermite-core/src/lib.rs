@@ -1,4 +1,10 @@
+//! The runtime of Thermite, driven by data: the server, routing, validation, errors and OpenAPI.
+//!
+//! Routes are described as data, with [`RouteDescription`], so the core validates requests
+//! and writes the OpenAPI document without knowing a handler's argument types. Apps are
+//! usually built with the `thermite` crate, which re-exports what they need from here.
 #![forbid(unsafe_code)]
+#![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod arguments;
 mod background;

@@ -1,6 +1,6 @@
 name: Docs
 
-# the snippets the pages include are tested by the test job in ci.yml, as part of the workspace
+# the snippets the pages include, and the doctests of the API reference, are tested by the test job in ci.yml
 on:
   push:
     branches: [main]
@@ -23,10 +23,25 @@ jobs:
       - run: |
           mdbook build docs 2>&1 | tee mdbook.log
           ! grep -E '(ERROR|WARN) ' mdbook.log
-      # links inside the book only; 404.html links from the site root, which exists only once deployed
+      # the API reference is served beside the book, under /api/
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps -p thermite -p thermite-core -p thermite-macros
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # rustdoc writes no index of its own for several crates, so /api/ leads to thermite's
+      - run: |
+          cp -r target/doc docs/book/api
+          cp docs/api-index.html docs/book/api/index.html
+      # links inside the site only; 404.html links from the site root, which exists only once deployed
       - uses: lycheeverse/lychee-action@v2
         with:
-          args: --offline --include-fragments --no-progress --exclude-path '404\.html$' 'docs/book/**/*.html'
+          args: --offline --include-fragments --no-progress --exclude-path '404\.html$' --exclude-path 'book/api/' 'docs/book/**/*.html'
+          fail: true
+      # rustdoc's fragments for source lines and moved items are resolved by script, so the API is checked without them;
+      # the two excluded links come from the docs of tracing and futures, inlined on every type with their blanket impls
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress --exclude 'dispatcher#setting-the-default-subscriber$' --exclude 'futures_core::stream::Stream$' 'docs/book/api/**/*.html'
           fail: true
       - if: github.event_name == 'push'
         uses: actions/upload-pages-artifact@v5

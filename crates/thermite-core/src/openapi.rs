@@ -11,38 +11,67 @@ use crate::route_error::SchemaProblem;
 use crate::router::Router;
 use crate::websocket::is_handshake;
 
+/// Why the OpenAPI document or docs page could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OpenApiError {
+    /// A docs or document path that does not start with `/`.
     #[error("the docs path `{path}` must start with `/`")]
-    MissingLeadingSlash { path: String },
+    MissingLeadingSlash {
+        /// The path as given.
+        path: String,
+    },
+    /// The document and the docs page at the same path.
     #[error("the OpenAPI document and the docs page cannot share the path `{path}`")]
-    SamePath { path: String },
+    SamePath {
+        /// The path both were given.
+        path: String,
+    },
+    /// A route at the path of the document or docs page, which would answer in its place.
     #[error("the route `{method} {path}` can never run, because the docs answer there")]
-    ShadowedRoute { method: Method, path: String },
+    ShadowedRoute {
+        /// The route's method.
+        method: Method,
+        /// The route's path.
+        path: String,
+    },
+    /// Two different models with the same name, which the document cannot tell apart.
     #[error(
         "the route `{method} {path}` uses a schema named `{name}`, but a different schema has that name"
     )]
     NameConflict {
+        /// The model's name.
         name: String,
+        /// The method of the route using the second model.
         method: Method,
+        /// The path of the route using the second model.
         path: String,
     },
+    /// Two different security schemes with the same name.
     #[error(
         "the route `{method} {path}` uses a security scheme named `{name}`, but a different scheme has that name"
     )]
     SecuritySchemeConflict {
+        /// The scheme's name.
         name: String,
+        /// The method of the route using the second scheme.
         method: Method,
+        /// The path of the route using the second scheme.
         path: String,
     },
+    /// A response given by [`OpenApi::validation_responses`] whose schema has a problem.
     #[error("the response {} that replaces the validation error {problem}", status.as_str())]
     InvalidValidationResponse {
+        /// The response's status.
         status: StatusCode,
+        /// What is wrong with its schema.
         problem: SchemaProblem,
     },
 }
 
+/// The settings of an app's OpenAPI document and Swagger UI docs page.
+///
+/// By default the document is at `/openapi.json` and the docs page at `/docs`, as in FastAPI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenApi {
     title: String,
@@ -65,49 +94,55 @@ impl Default for OpenApi {
 }
 
 impl OpenApi {
+    /// The default settings, titled `Thermite`, version `0.1.0`.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The app's title, shown at the top of the docs.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
         self
     }
 
+    /// The app's version, shown beside its title.
     #[must_use]
     pub fn version(mut self, version: impl Into<String>) -> Self {
         self.version = version.into();
         self
     }
 
+    /// Serves the document at `path` in place of `/openapi.json`.
     #[must_use]
     pub fn openapi_path(mut self, path: impl Into<String>) -> Self {
         self.openapi_path = Some(path.into());
         self
     }
 
+    /// Serves the docs page at `path` in place of `/docs`.
     #[must_use]
     pub fn docs_path(mut self, path: impl Into<String>) -> Self {
         self.docs_path = Some(path.into());
         self
     }
 
-    // like FastAPI, the docs page needs the document, so this turns both off
+    /// Serves no document, and so no docs page either, which needs it.
     #[must_use]
     pub fn without_openapi(mut self) -> Self {
         self.openapi_path = None;
         self
     }
 
+    /// Serves no docs page, keeping the document.
     #[must_use]
     pub fn without_docs(mut self) -> Self {
         self.docs_path = None;
         self
     }
 
-    // listed instead of the core's 422 on routes that read input, for an exception handler that replaces it
+    /// Lists these responses in place of the 422 on routes that read input, for an exception handler that replaces it.
     #[must_use]
     pub fn validation_responses(
         mut self,
@@ -118,7 +153,7 @@ impl OpenApi {
     }
 }
 
-// the document and docs page of one router, built once since the routes no longer change
+/// The document and docs page of one router, built once, since its routes no longer change.
 #[derive(Debug, Default)]
 pub struct Docs {
     pages: Vec<Page>,
@@ -132,6 +167,12 @@ struct Page {
 }
 
 impl Docs {
+    /// Builds the document of `router` and the docs page with the settings of `openapi`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`OpenApiError`] when a path is invalid or taken by a route, or two models
+    /// or schemes share a name.
     pub fn new(openapi: &OpenApi, router: &Router) -> Result<Self, OpenApiError> {
         let Some(openapi_path) = &openapi.openapi_path else {
             return Ok(Self::default());
@@ -175,6 +216,7 @@ impl Docs {
         }
     }
 
+    /// Answers a GET or HEAD for the document or docs page, or `None` for any other request.
     #[must_use]
     pub fn respond(&self, request: &Request) -> Option<Response> {
         let page_request = request.method() == Method::GET || request.method() == Method::HEAD;

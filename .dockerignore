@@ -1,0 +1,9 @@
+target
+**/target
+.git
+docs/book
+lcov.info
+*.profraw
+.venv
+# the image's Rust version replaces it, so the build does not download the pinned toolchain again
+rust-toolchain.toml

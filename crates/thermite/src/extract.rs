@@ -10,18 +10,30 @@ use crate::response::{IntoResponse, describe_responses};
 
 pub use parameters::{Cookie, Header, Path, Query};
 
+/// Something a handler takes as an argument, read from the request, like a FastAPI parameter.
+///
+/// What it reads is declared in [`describe`](Self::describe), so the core validates it before any
+/// extractor runs and the docs list it. A tuple of extractors is one too, which a
+/// [`Dependency`](crate::Dependency) uses to need several.
 pub trait FromRequest: Sized + Send {
+    /// What the route answers when extracting fails, such as a 422 or a 401.
     type Rejection: IntoResponse;
 
-    // what the extractor declares here is validated by the core before any extractor runs
+    /// Declares what the extractor reads, such as parameters or a body; by default nothing.
+    ///
+    /// The core validates what is declared here before any extractor runs.
     #[must_use]
     fn describe(description: RouteDescription) -> RouteDescription {
         description
     }
 
-    // gathered when the route is added: the state the app checks for when it starts, and what each request sets up
+    /// Records what the extractor needs, gathered when the route is added.
+    ///
+    /// That is the state the app checks for when it starts, and what each request sets up. An
+    /// extractor built on others, such as `State` or `Depends`, forwards to theirs.
     fn require(_: &mut Requirements) {}
 
+    /// Reads the extractor from the request and the arguments validated from it.
     fn from_request(
         request: &Request,
         arguments: &Arguments,

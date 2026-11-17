@@ -9,18 +9,27 @@ use super::ApiKeyLocation;
 use crate::handler::Request;
 use crate::parse::{decode_latin1, parse_cookies, parse_query, strip};
 
+/// The username and password of HTTP basic authentication, like FastAPI's `HTTPBasicCredentials`.
+///
+/// Its `Debug` leaves the password out.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HttpBasicCredentials {
+    /// The part before the first `:`.
     pub username: String,
+    /// The part after the first `:`.
     pub password: String,
 }
 
-// the scheme as sent, such as `bearer`, and what follows it
+/// An `Authorization` header split into its scheme and credentials, like FastAPI's `HTTPAuthorizationCredentials`.
+///
+/// Its `Debug` leaves the credentials out.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HttpAuthorizationCredentials {
+    /// The scheme as sent, such as `bearer`.
     pub scheme: String,
+    /// What follows the scheme, such as the token.
     pub credentials: String,
 }
 
@@ -43,11 +52,12 @@ impl fmt::Debug for HttpAuthorizationCredentials {
     }
 }
 
+/// Basic credentials that are not `username:password` in ASCII, encoded as base64.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the basic credentials are not `username:password` in ASCII, encoded as base64")]
 pub struct InvalidCredentials;
 
-// like FastAPI's API key schemes, an empty value is no key
+/// The API key read from `location` under `name`; as in FastAPI, an empty value is no key.
 #[must_use]
 pub fn read_api_key(request: &Request, location: ApiKeyLocation, name: &str) -> Option<String> {
     let key = match location {
@@ -72,7 +82,7 @@ pub fn read_api_key(request: &Request, location: ApiKeyLocation, name: &str) -> 
     key.filter(|key| !key.is_empty())
 }
 
-// OAuth2PasswordBearer's token, which may be empty
+/// The token of an `Authorization: Bearer` header, as `OAuth2PasswordBearer` reads it, which may be empty.
 #[must_use]
 pub fn read_bearer_token(request: &Request) -> Option<String> {
     let authorization = authorization(request)?;
@@ -82,7 +92,7 @@ pub fn read_bearer_token(request: &Request) -> Option<String> {
         .then(|| token.to_owned())
 }
 
-// HTTPBearer's, which needs both parts
+/// The credentials of an `Authorization: Bearer` header, as `HTTPBearer` reads them, which needs a token.
 #[must_use]
 pub fn read_bearer_credentials(request: &Request) -> Option<HttpAuthorizationCredentials> {
     let authorization = authorization(request)?;
@@ -95,7 +105,11 @@ pub fn read_bearer_credentials(request: &Request) -> Option<HttpAuthorizationCre
     })
 }
 
-// none without basic credentials, and an error when they do not decode, which FastAPI refuses even when they are optional
+/// The credentials of an `Authorization: Basic` header, or `None` without one.
+///
+/// # Errors
+///
+/// Returns [`InvalidCredentials`] when they do not decode, which FastAPI refuses even when they are optional.
 pub fn read_basic_credentials(
     request: &Request,
 ) -> Result<Option<HttpBasicCredentials>, InvalidCredentials> {

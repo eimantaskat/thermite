@@ -11,20 +11,30 @@ use super::test_multipart::TestMultipart;
 use super::test_response::{TestResponse, TestStreamingResponse};
 use crate::app::App;
 
+/// Why a test request could not be sent, or its response not read.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TestRequestError {
+    /// A path that does not start with `/`.
     #[error("the path `{path}` must start with `/`")]
-    MissingLeadingSlash { path: String },
+    MissingLeadingSlash {
+        /// The path as given.
+        path: String,
+    },
+    /// A header name or value, or the path, that is not valid HTTP.
     #[error("the request is not valid HTTP")]
     Http(#[from] http::Error),
+    /// A body given to [`TestRequest::json`] that does not serialize.
     #[error("the body could not be written as JSON")]
     Body(#[from] serde_json::Error),
+    /// The app's streamed body failed while it was read.
     #[error("the response body failed while it was streamed")]
     ResponseBody(#[from] BodyError),
 }
 
-// a mistake is kept until send, so that the calls can still be chained
+/// A request being built by a [`TestClient`](crate::TestClient), sent with [`send`](Self::send).
+///
+/// A mistake, such as an invalid header, is kept until `send`, so the calls can still be chained.
 #[derive(Debug)]
 pub struct TestRequest<'client> {
     server: &'client InProcessServer<App>,
@@ -46,6 +56,7 @@ impl<'client> TestRequest<'client> {
         }
     }
 
+    /// Adds a header.
     #[must_use]
     pub fn header<Name, Value>(mut self, name: Name, value: Value) -> Self
     where
@@ -58,6 +69,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
+    /// Sends `body` as it is, with no `Content-Type` unless one is set as a header.
     #[must_use]
     pub fn body(mut self, body: impl Into<Bytes>) -> Self {
         self.body = Ok(body.into());
@@ -65,6 +77,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
+    /// Sends `body` as JSON, with `Content-Type: application/json` unless another one is set.
     #[must_use]
     pub fn json(mut self, body: &impl Serialize) -> Self {
         self.body = serde_json::to_vec(body).map(Bytes::from);
@@ -72,7 +85,9 @@ impl<'client> TestRequest<'client> {
         self
     }
 
-    // encoded like a browser's form, every byte but letters, digits and `*-._` escaped and spaces as `+`
+    /// Sends `pairs` as an urlencoded form, like httpx's `data`.
+    ///
+    /// They are encoded as a browser does: every byte but letters, digits and `*-._` escaped, and spaces as `+`.
     #[must_use]
     pub fn form<Name: AsRef<str>, Value: AsRef<str>>(
         mut self,
@@ -94,6 +109,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
+    /// Sends `form` as a multipart form, like httpx's `data` and `files`.
     #[must_use]
     pub fn multipart(mut self, form: &TestMultipart) -> Self {
         let (content_type, body) = form.encode();
@@ -102,6 +118,11 @@ impl<'client> TestRequest<'client> {
         self
     }
 
+    /// Sends the request, reading the whole response and running its background tasks.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TestRequestError`] when the request is invalid or the app's streamed body fails.
     pub async fn send(self) -> Result<TestResponse, TestRequestError> {
         let server = self.server;
         let request = self.build()?;
@@ -109,7 +130,11 @@ impl<'client> TestRequest<'client> {
         Ok(TestResponse::new(head, body))
     }
 
-    // the response once its head is ready, its body left to be read chunk by chunk
+    /// Sends the request, answering once the response's head is ready, its body left to be read chunk by chunk.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TestRequestError`] when the request is invalid.
     pub async fn stream(self) -> Result<TestStreamingResponse, TestRequestError> {
         let server = self.server;
         let request = self.build()?;

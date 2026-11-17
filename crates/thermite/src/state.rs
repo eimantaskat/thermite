@@ -11,6 +11,9 @@ use crate::arity::for_each_arity;
 use crate::extract::FromRequest;
 use crate::requirements::Requirements;
 
+/// The extractor of state added by [`App::state`](crate::App::state) or [`App::resource`](crate::App::resource), shared between requests.
+///
+/// A missing state is found when the app starts, as [`StartupError::MissingState`](crate::StartupError::MissingState).
 #[derive(Debug)]
 pub struct State<T>(pub Arc<T>);
 
@@ -44,6 +47,7 @@ impl<T: Send + Sync + 'static> FromRequest for State<T> {
     }
 }
 
+/// The app's state, by type.
 #[derive(Clone, Default)]
 pub struct StateMap(HashMap<TypeId, (&'static str, Arc<dyn Any + Send + Sync>)>);
 
@@ -75,11 +79,16 @@ impl fmt::Debug for StateMap {
     }
 }
 
-// what a resource needs to start: State<T> or a tuple of them
+/// What a [`Resource`](crate::Resource) needs to start: a [`State<T>`], a tuple of them, or `()`.
 pub trait FromState: Sized + Send + 'static {
+    /// Records the state types needed, which the app checks before starting.
     fn require(requirements: &mut Requirements);
 
-    // the error is the name of the first state type missing
+    /// Takes what is needed from the app's state, or gives the name of the first type missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the name of the first state type missing.
     fn from_state(states: &StateMap) -> Result<Self, &'static str>;
 }
 

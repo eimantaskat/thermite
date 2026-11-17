@@ -5,6 +5,7 @@ use thermite_core::{Arguments, Request, Response, ResponseDescription, RouteDesc
 use super::Handler;
 use crate::requirements::Requirements;
 
+/// A handler with a response added to its docs, made by [`Handler::response`](crate::Handler::response).
 #[derive(Debug, Clone)]
 pub struct WithResponse<Function> {
     handler: Function,

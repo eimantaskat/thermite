@@ -14,5 +14,10 @@ proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true
 
+# for the doctests, which use the macros as an app does
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+thermite.workspace = true
+
 [lints]
 workspace = true

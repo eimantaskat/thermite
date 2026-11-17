@@ -16,7 +16,11 @@ use crate::background::Task;
 use crate::handler::{Request, Response};
 use crate::response::internal_server_error;
 
+/// What a WebSocket route of a [`Router`](crate::Router) calls, with the handshake, its validated [`Arguments`] and the unanswered [`WebSocket`].
+///
+/// A closure from all three to a future is one.
 pub trait WebSocketHandler: Send + Sync + 'static {
+    /// Handles the WebSocket: accepts or denies it, then talks on it until done.
     fn call(
         &self,
         request: Request,
@@ -116,7 +120,9 @@ pub(crate) async fn open(
     }
 }
 
-// a WebSocket whose handshake is not answered yet
+/// A WebSocket whose handshake is not answered yet; a handler accepts or denies it.
+///
+/// A handler that returns without doing either answers 500, as uvicorn does.
 pub struct WebSocket {
     subprotocols: Vec<String>,
     decided: oneshot::Sender<Decision>,
@@ -124,16 +130,26 @@ pub struct WebSocket {
 }
 
 impl WebSocket {
+    /// The subprotocols the client asked for in `Sec-WebSocket-Protocol`, in its order.
     #[must_use]
     pub fn requested_subprotocols(&self) -> &[String] {
         &self.subprotocols
     }
 
+    /// Accepts the handshake, without a subprotocol.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] with 1006 when the client went away before the connection was upgraded.
     pub async fn accept(self) -> Result<WebSocketConnection, WebSocketDisconnect> {
         self.accept_with(None).await
     }
 
-    // like Starlette, this does not check that the client asked for it
+    /// Accepts the handshake with `subprotocol`, which as in Starlette is not checked against those requested.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] with 1006 when the client went away before the connection was upgraded.
     pub async fn accept_subprotocol(
         self,
         subprotocol: HeaderValue,
@@ -157,7 +173,7 @@ impl WebSocket {
         })
     }
 
-    // like raising HTTPException before accepting, the handshake is answered with the response
+    /// Answers the handshake with `response`, like raising `HTTPException` before accepting.
     pub fn deny(self, response: Response) {
         let _ = self.decided.send(Decision::Deny(response));
     }
@@ -172,6 +188,10 @@ impl fmt::Debug for WebSocket {
     }
 }
 
+/// An accepted WebSocket.
+///
+/// Every call after the connection has closed answers the [`WebSocketDisconnect`] it closed with.
+/// What the handler leaves open is closed with 1000 when it returns.
 pub struct WebSocketConnection {
     // shared with the session, which closes what the handler leaves open
     socket: Arc<Mutex<Socket>>,
@@ -180,32 +200,65 @@ pub struct WebSocketConnection {
 }
 
 impl WebSocketConnection {
+    /// The next message from the client.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed.
     pub async fn receive(&mut self) -> Result<Message, WebSocketDisconnect> {
         self.socket.lock().await.receive().await
     }
 
-    // a binary message closes the connection with 1003, where Starlette would fail on it
+    /// The next message from the client, which must be text.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed. A binary message
+    /// closes it with 1003, where Starlette would fail on it.
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         self.socket.lock().await.receive_text().await
     }
 
+    /// The next message from the client, which must be binary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed. A text message
+    /// closes it with 1003.
     pub async fn receive_bytes(&mut self) -> Result<Bytes, WebSocketDisconnect> {
         self.socket.lock().await.receive_bytes().await
     }
 
+    /// Sends a message to the client.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send(&mut self, message: Message) -> Result<(), WebSocketDisconnect> {
         self.socket.lock().await.send(message).await
     }
 
+    /// Sends a text message to the client.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send_text(&mut self, text: impl Into<String>) -> Result<(), WebSocketDisconnect> {
         self.send(Message::Text(text.into())).await
     }
 
+    /// Sends a binary message to the client.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send_bytes(&mut self, bytes: impl Into<Bytes>) -> Result<(), WebSocketDisconnect> {
         self.send(Message::Binary(bytes.into())).await
     }
 
-    // a reason longer than a close frame holds is cut to fit
+    /// Closes the connection with `code` and `reason`, answering how it closed.
+    ///
+    /// A reason longer than a close frame holds is cut to fit.
     pub async fn close(&mut self, code: CloseCode, reason: &str) -> WebSocketDisconnect {
         self.socket.lock().await.close(code, reason).await
     }

@@ -6,6 +6,12 @@ use serde_json::Value;
 use crate::description::ParameterLocation;
 use crate::upload::UploadedFiles;
 
+/// The request's parameters and body after validation, as a route handler receives them.
+///
+/// Each value has been checked against the route's description and coerced to its schema,
+/// so a query parameter declared as an integer holds a JSON number, an optional one that was
+/// not sent holds `null`, and one with a default that was not sent holds the default.
+/// A name the route does not declare gives `None`.
 #[derive(Debug, Default)]
 pub struct Arguments {
     parameters: Vec<(ParameterLocation, Arc<str>, Value)>,
@@ -34,38 +40,45 @@ impl Arguments {
         self
     }
 
+    /// The path parameter called `name`.
     #[must_use]
     pub fn path(&self, name: &str) -> Option<&Value> {
         self.parameter(ParameterLocation::Path, name)
     }
 
+    /// The query parameter called `name`.
     #[must_use]
     pub fn query(&self, name: &str) -> Option<&Value> {
         self.parameter(ParameterLocation::Query, name)
     }
 
+    /// The header parameter called `name`, matched without regard to case.
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&Value> {
         self.parameter(ParameterLocation::Header, name)
     }
 
+    /// The cookie parameter called `name`.
     #[must_use]
     pub fn cookie(&self, name: &str) -> Option<&Value> {
         self.parameter(ParameterLocation::Cookie, name)
     }
 
+    /// The validated body, or `None` when the route declares none or a decoder took it.
     #[must_use]
     pub fn body(&self) -> Option<&Value> {
         self.body.as_ref()
     }
 
-    // the files of a multipart form, which the markers in `body` stand for
+    /// The files of a multipart form, which the file markers in [`body`](Self::body) stand for.
     #[must_use]
     pub fn files(&self) -> &UploadedFiles {
         &self.files
     }
 
-    // what the route's body decoder made, given out once; the body is then not also validated into `body`
+    /// What the route's [`BodyDecoder`](crate::BodyDecoder) made of the body, given out once.
+    ///
+    /// A decoded body is not also validated into [`body`](Self::body).
     #[must_use]
     pub fn take_decoded_body(&self) -> Option<Box<dyn Any + Send>> {
         self.decoded_body
@@ -74,6 +87,7 @@ impl Arguments {
             .take()
     }
 
+    /// The parameter called `name` read from `location`; header names match without regard to case.
     #[must_use]
     pub fn parameter(&self, location: ParameterLocation, name: &str) -> Option<&Value> {
         self.parameters

@@ -45,6 +45,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo bench --workspace --bench core --bench access_log --bench app -- --test
 
+  # the full example's image, so a Dockerfile that no longer builds fails here
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # the image builds with the Rust the workspace pins, which the Dockerfile names again
+      - run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          grep -q "^FROM rust:$channel-" examples/full-app/Dockerfile || {
+            echo "examples/full-app/Dockerfile does not build with Rust $channel"
+            exit 1
+          }
+      - run: docker build -f examples/full-app/Dockerfile -t full-app .
+
   coverage:
     runs-on: ubuntu-latest
     steps:

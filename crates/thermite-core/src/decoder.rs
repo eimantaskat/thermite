@@ -2,9 +2,14 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::sync::Arc;
 
-// turns a JSON body straight into what the handler takes, skipping validation for bodies that need none
+/// Turns a JSON body straight into what the handler takes, skipping validation for bodies that need none.
+///
+/// A route given a decoder tries it first; the result reaches the handler through
+/// [`Arguments::take_decoded_body`](crate::Arguments::take_decoded_body).
 pub trait BodyDecoder: Any + Send + Sync {
-    // None hands the body to validation, which coerces it or writes the 422; Some must hold only what validation accepts
+    /// Decodes `body`, or returns `None` to hand it to validation, which coerces it or answers 422.
+    ///
+    /// `Some` must hold only a value that validation would also accept.
     fn decode(&self, body: &[u8]) -> Option<Box<dyn Any + Send>>;
 }
 

@@ -9,13 +9,52 @@ use crate::extract::{FromRequest, describe_extractor};
 use crate::requirements::Requirements;
 use crate::response::{IntoResponse, describe_responses};
 
+/// A value worked out from the request before the handler runs, like a FastAPI dependency.
+///
+/// A handler or another dependency takes it as [`Depends<T>`]. It runs once per request
+/// however many take it, and what it reads from the request shows in the docs as the route's.
+///
+/// ```
+/// use serde::Deserialize;
+/// use thermite::{Dependency, Depends, HttpError, Model, Query, StatusCode, get};
+///
+/// #[derive(Deserialize, Model)]
+/// struct PageQuery {
+///     #[model(default = 1)]
+///     page: i64,
+/// }
+///
+/// #[derive(Clone)]
+/// struct Page(i64);
+///
+/// impl Dependency for Page {
+///     type Needs = Query<PageQuery>;
+///     type Rejection = HttpError;
+///
+///     async fn resolve(Query(query): Query<PageQuery>) -> Result<Self, HttpError> {
+///         if query.page < 1 {
+///             return Err(HttpError::new(StatusCode::BAD_REQUEST, "page starts at 1"));
+///         }
+///         Ok(Self(query.page))
+///     }
+/// }
+///
+/// #[get("/items")]
+/// async fn read_items(Depends(Page(page)): Depends<Page>) -> String {
+///     format!("page {page}")
+/// }
+/// ```
 pub trait Dependency: Clone + Send + 'static {
+    /// What it reads: any extractor, such as [`Query`](crate::Query) or another [`Depends`], or a tuple of them.
     type Needs: FromRequest;
+    /// What it answers when it fails, in place of the handler's response.
     type Rejection: IntoResponse;
 
+    /// Works out the value from what it needs, or fails with the response to answer.
     fn resolve(needs: Self::Needs) -> impl Future<Output = Result<Self, Self::Rejection>> + Send;
 }
 
+/// The extractor of a [`Dependency`], like FastAPI's `Depends`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Depends<T>(pub T);
 

@@ -8,7 +8,23 @@ use crate::handler::Response;
 use crate::response::{attach_error, json_response};
 use crate::schema::{Field, Schema};
 
-// FastAPI's HTTPException: answers `{"detail": ...}` with its status and headers
+/// An error answered to the client, like FastAPI's `HTTPException`.
+///
+/// It answers `{"detail": ...}` with its status and headers.
+///
+/// ```
+/// use thermite_core::HttpError;
+/// use http::{HeaderValue, StatusCode, header};
+///
+/// let error = HttpError::new(StatusCode::NOT_FOUND, "Item not found")
+///     .with_header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+/// let response = error.into_response();
+/// assert_eq!(response.status(), StatusCode::NOT_FOUND);
+/// assert_eq!(
+///     response.body().as_bytes().map(|bytes| &bytes[..]),
+///     Some(&br#"{"detail":"Item not found"}"#[..]),
+/// );
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpError {
     status: StatusCode,
@@ -18,6 +34,7 @@ pub struct HttpError {
 }
 
 impl HttpError {
+    /// An error with `status` whose body's `detail` is `detail`, text or any JSON value.
     #[must_use]
     pub fn new(status: StatusCode, detail: impl Into<Value>) -> Self {
         Self {
@@ -27,22 +44,26 @@ impl HttpError {
         }
     }
 
+    /// Adds a header to the response, such as `WWW-Authenticate` on a 401.
     #[must_use]
     pub fn with_header(mut self, name: HeaderName, value: HeaderValue) -> Self {
         self.headers.append(name, value);
         self
     }
 
+    /// The status answered.
     #[must_use]
     pub fn status(&self) -> StatusCode {
         self.status
     }
 
+    /// The body's `detail`.
     #[must_use]
     pub fn detail(&self) -> &Value {
         &self.detail
     }
 
+    /// The headers added to the response.
     #[must_use]
     pub fn headers(&self) -> &HeaderMap {
         &self.headers
@@ -53,7 +74,9 @@ impl HttpError {
         Schema::object([Field::new("detail", Schema::string())])
     }
 
-    // the response carries the error too, so that an exception handler can still read it
+    /// The response answering the error.
+    ///
+    /// The response carries the error too, so an exception handler can still read it.
     #[must_use]
     pub fn into_response(self) -> Response {
         let mut response = json_response(self.status, json!({ "detail": self.detail }).to_string());

@@ -1,6 +1,6 @@
 # Testing
 
-`TestClient` sends requests to an app without opening a port, as FastAPI's `TestClient` does.
+[`TestClient`](../api/thermite/struct.TestClient.html) sends requests to an app without opening a port, as FastAPI's `TestClient` does.
 Every page of this tutorial ends with a test written this way.
 This page's app reads an item and creates one, both behind a token header:
 

@@ -1,0 +1,27 @@
+[package]
+name = "full-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+argon2.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+serde = { workspace = true, features = ["derive"] }
+sqlx.workspace = true
+thermite.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+
+[lints]
+workspace = true

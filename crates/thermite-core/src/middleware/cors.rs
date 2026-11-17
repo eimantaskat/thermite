@@ -36,7 +36,21 @@ const ANY: HeaderValue = HeaderValue::from_static("*");
 
 type OriginPredicate = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-// Starlette's CORSMiddleware: answers preflight requests and tells browsers which origins may read a response
+/// Starlette's `CORSMiddleware`: answers preflight requests and tells browsers which origins may read a response.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use http::{HeaderName, Method};
+/// use thermite_core::CorsMiddleware;
+///
+/// let cors = CorsMiddleware::new()
+///     .allow_origins(["https://example.com"])
+///     .allow_methods([Method::GET, Method::POST])
+///     .allow_headers([HeaderName::from_static("authorization")])
+///     .allow_credentials(true)
+///     .max_age(Duration::from_secs(3600));
+/// ```
 #[derive(Clone)]
 pub struct CorsMiddleware {
     origins: Allowed<String>,
@@ -56,7 +70,7 @@ enum Allowed<T> {
 }
 
 impl CorsMiddleware {
-    // Starlette's defaults: no origin, only GET, preflights cached for 10 minutes
+    /// Starlette's defaults: no origin allowed, only GET, preflights cached for 10 minutes.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -71,7 +85,7 @@ impl CorsMiddleware {
         }
     }
 
-    // "*" among them allows any origin, as in Starlette
+    /// Allows these origins, such as `https://example.com`; as in Starlette, `"*"` among them allows any.
     #[must_use]
     pub fn allow_origins<Origin: Into<String>>(
         mut self,
@@ -86,7 +100,7 @@ impl CorsMiddleware {
         self
     }
 
-    // in place of Starlette's allow_origin_regex, also allowing the listed origins
+    /// Also allows any origin for which `predicate` is true, in place of Starlette's `allow_origin_regex`.
     #[must_use]
     pub fn allow_origin_fn(
         mut self,
@@ -96,51 +110,58 @@ impl CorsMiddleware {
         self
     }
 
+    /// Allows these methods, in place of only GET.
     #[must_use]
     pub fn allow_methods(mut self, methods: impl IntoIterator<Item = Method>) -> Self {
         self.methods = Allowed::Listed(methods.into_iter().collect());
         self
     }
 
-    // Starlette's allow_methods=["*"]
+    /// Allows any method, Starlette's `allow_methods=["*"]`.
     #[must_use]
     pub fn allow_any_method(mut self) -> Self {
         self.methods = Allowed::Any;
         self
     }
 
+    /// Allows these request headers, besides those a browser always may send.
     #[must_use]
     pub fn allow_headers(mut self, headers: impl IntoIterator<Item = HeaderName>) -> Self {
         self.headers = Allowed::Listed(headers.into_iter().collect());
         self
     }
 
-    // Starlette's allow_headers=["*"], which allows whatever headers a preflight asks for
+    /// Allows whatever headers a preflight asks for, Starlette's `allow_headers=["*"]`.
     #[must_use]
     pub fn allow_any_header(mut self) -> Self {
         self.headers = Allowed::Any;
         self
     }
 
+    /// Lets the browser send cookies and `Authorization` headers.
+    ///
+    /// With any origin allowed, the request's own origin is sent back, since browsers refuse `*` with credentials.
     #[must_use]
     pub fn allow_credentials(mut self, allow: bool) -> Self {
         self.credentials = allow;
         self
     }
 
+    /// Answers preflights for a request from a public site to a private network.
     #[must_use]
     pub fn allow_private_network(mut self, allow: bool) -> Self {
         self.private_network = allow;
         self
     }
 
+    /// Lets the browser's scripts read these response headers.
     #[must_use]
     pub fn expose_headers(mut self, headers: impl IntoIterator<Item = HeaderName>) -> Self {
         self.expose_headers = headers.into_iter().collect();
         self
     }
 
-    // sent in whole seconds
+    /// How long a browser may cache a preflight's answer, sent in whole seconds.
     #[must_use]
     pub fn max_age(mut self, max_age: Duration) -> Self {
         self.max_age = max_age;

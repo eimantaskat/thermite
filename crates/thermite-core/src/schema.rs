@@ -11,6 +11,7 @@ use crate::validation::Location;
 
 pub(crate) use json_schema::{Components, JsonSchema, NameConflict, entries, title};
 
+/// The shape of a value, which validation checks and coerces against and the docs show as JSON Schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schema(Kind);
 
@@ -35,31 +36,37 @@ enum Kind {
 }
 
 impl Schema {
+    /// A string.
     #[must_use]
     pub fn string() -> Self {
         Self(Kind::String)
     }
 
+    /// An integer; in a parameter or form field, text such as `"42"` is coerced to one.
     #[must_use]
     pub fn integer() -> Self {
         Self(Kind::Integer)
     }
 
+    /// A number, integer or not.
     #[must_use]
     pub fn number() -> Self {
         Self(Kind::Number)
     }
 
+    /// A boolean; in a parameter or form field, pydantic's words such as `"yes"` and `"off"` are coerced to one.
     #[must_use]
     pub fn boolean() -> Self {
         Self(Kind::Boolean)
     }
 
+    /// A list whose items are all `items`.
     #[must_use]
     pub fn array(items: Schema) -> Self {
         Self(Kind::Array(Box::new(items)))
     }
 
+    /// An object with `fields`, shown inline in the docs.
     #[must_use]
     pub fn object(fields: impl IntoIterator<Item = Field>) -> Self {
         Self(Kind::Object {
@@ -68,6 +75,7 @@ impl Schema {
         })
     }
 
+    /// An object named `name`, documented once in the docs' components and referred to by name.
     #[must_use]
     pub fn model(name: impl Into<String>, fields: impl IntoIterator<Item = Field>) -> Self {
         Self(Kind::Object {
@@ -76,16 +84,19 @@ impl Schema {
         })
     }
 
+    /// The nearest enclosing model called `name`, for a model that holds itself, such as a tree.
     #[must_use]
     pub fn reference(name: impl Into<String>) -> Self {
         Self(Kind::Reference(name.into()))
     }
 
+    /// Any JSON value, like pydantic's `Any`.
     #[must_use]
     pub fn any() -> Self {
         Self(Kind::Any)
     }
 
+    /// An uploaded file, which only a form body can hold.
     #[must_use]
     pub fn file() -> Self {
         Self(Kind::File)
@@ -247,6 +258,7 @@ impl Schema {
     }
 }
 
+/// A named value of an object or a parameter: its schema, and whether it is required.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     // shared with the arguments of every request instead of copied into them
@@ -264,6 +276,7 @@ enum Presence {
 }
 
 impl Field {
+    /// A required field.
     #[must_use]
     pub fn new(name: impl Into<String>, schema: Schema) -> Self {
         Self {
@@ -273,24 +286,31 @@ impl Field {
         }
     }
 
+    /// Makes the field optional: it may be missing or null, like `x: int | None = None`.
     #[must_use]
     pub fn optional(mut self) -> Self {
         self.presence = Presence::Optional;
         self
     }
 
+    /// Gives the field a default, used when it is missing.
+    ///
+    /// The default must be a valid value of the field's schema, or adding the route fails
+    /// with [`RouteError::InvalidDefault`](crate::RouteError::InvalidDefault).
     #[must_use]
     pub fn with_default(mut self, value: impl Into<Value>) -> Self {
         self.presence = Presence::Default(value.into());
         self
     }
 
+    /// Renames the field, as serde's `rename` does.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into().into();
         self
     }
 
+    /// The field's name.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name

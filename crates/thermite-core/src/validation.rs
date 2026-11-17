@@ -286,7 +286,7 @@ pub(crate) fn collect_all<T>(
     }
 }
 
-// FastAPI's RequestValidationError, whose errors are the `detail` of its 422
+/// FastAPI's `RequestValidationError`: why a request did not match its route, answered as a 422.
 #[derive(Debug, Clone)]
 pub struct RequestValidationError {
     errors: Vec<ValidationError>,
@@ -302,6 +302,7 @@ impl RequestValidationError {
         }
     }
 
+    /// The errors, each `{"type", "loc", "msg", "input"}` as in the 422's `detail`.
     #[must_use]
     pub fn errors(&self) -> &[Value] {
         self.values

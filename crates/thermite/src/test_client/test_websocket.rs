@@ -13,16 +13,19 @@ use super::test_response::TestResponse;
 // the sample key of RFC 6455, since Starlette's `testserver==` is not 16 bytes of base64
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
+/// Why a test WebSocket did not connect.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TestWebSocketError {
+    /// The handshake request is invalid.
     #[error(transparent)]
     Request(#[from] TestRequestError),
-    // like Starlette's WebSocketDenialResponse
+    /// The app denied the handshake with this response, like Starlette's `WebSocketDenialResponse`.
     #[error("the handshake was answered with {}", .0.status())]
     Denied(Box<TestResponse>),
 }
 
+/// A WebSocket handshake being built by a [`TestClient`](crate::TestClient), sent with [`connect`](Self::connect).
 #[derive(Debug)]
 pub struct TestWebSocketRequest<'client> {
     request: TestRequest<'client>,
@@ -33,7 +36,7 @@ impl<'client> TestWebSocketRequest<'client> {
         Self { request }
     }
 
-    // a handshake header set here replaces the one the client would send
+    /// Adds a header; one the client sends for the handshake is replaced.
     #[must_use]
     pub fn header<Name, Value>(mut self, name: Name, value: Value) -> Self
     where
@@ -46,6 +49,12 @@ impl<'client> TestWebSocketRequest<'client> {
         self
     }
 
+    /// Sends the handshake.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TestWebSocketError::Denied`] when the app denies it, or
+    /// [`TestWebSocketError::Request`] when the request is invalid.
     pub async fn connect(self) -> Result<TestWebSocket, TestWebSocketError> {
         let server = self.request.server();
         let mut request = self.request.build()?;
@@ -73,29 +82,52 @@ impl<'client> TestWebSocketRequest<'client> {
     }
 }
 
-// a panic in the handler fails the test here, unless the client catches panics
+/// The client's end of a WebSocket the app accepted in a test.
+///
+/// A panic in the handler fails the test here, unless the client catches panics.
 #[derive(Debug)]
 pub struct TestWebSocket(InProcessWebSocket);
 
 impl TestWebSocket {
-    // those of the 101 that accepted the handshake
+    /// The headers of the 101 that accepted the handshake.
     #[must_use]
     pub fn headers(&self) -> &HeaderMap {
         self.0.headers()
     }
 
+    /// The next message from the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the app has closed the connection.
     pub async fn receive(&mut self) -> Result<Message, WebSocketDisconnect> {
         self.0.receive().await
     }
 
+    /// The next message from the app, which must be text.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed, or with 1003 for a binary message.
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         self.0.receive_text().await
     }
 
+    /// The next message from the app, which must be binary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed, or with 1003 for a text message.
     pub async fn receive_bytes(&mut self) -> Result<Bytes, WebSocketDisconnect> {
         self.0.receive_bytes().await
     }
 
+    /// The next message from the app, a text message holding JSON of `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed; a message that is not
+    /// JSON of `T` closes it with 1007.
     pub async fn receive_json<T: DeserializeOwned>(&mut self) -> Result<T, WebSocketDisconnect> {
         let text = self.0.receive_text().await?;
         match serde_json::from_str(&text) {
@@ -107,19 +139,39 @@ impl TestWebSocket {
         }
     }
 
+    /// Sends a message to the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send(&mut self, message: Message) -> Result<(), WebSocketDisconnect> {
         self.0.send(message).await
     }
 
+    /// Sends a text message to the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send_text(&mut self, text: impl Into<String>) -> Result<(), WebSocketDisconnect> {
         self.0.send(Message::Text(text.into())).await
     }
 
+    /// Sends a binary message to the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send_bytes(&mut self, bytes: impl Into<Bytes>) -> Result<(), WebSocketDisconnect> {
         self.0.send(Message::Binary(bytes.into())).await
     }
 
-    // a value serde cannot write closes the connection, as WebSocketConnection does
+    /// Sends `value` to the app as a JSON text message.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed, or after closing it
+    /// with 1011 when `value` does not serialize, as [`WebSocketConnection`](crate::WebSocketConnection) does.
     pub async fn send_json(&mut self, value: &impl Serialize) -> Result<(), WebSocketDisconnect> {
         match serde_json::to_string(value) {
             Ok(text) => self.send_text(text).await,
@@ -130,6 +182,7 @@ impl TestWebSocket {
         }
     }
 
+    /// Closes the connection and waits for the app's handler to finish, answering how the connection closed.
     pub async fn close(&mut self, code: CloseCode, reason: &str) -> WebSocketDisconnect {
         self.0.close(code, reason).await
     }

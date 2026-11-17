@@ -14,6 +14,10 @@ type AddRoute = Box<
         + Sync,
 >;
 
+/// A handler with its method and path, ready to add to an [`App`](crate::App) or a [`Router`](crate::Router).
+///
+/// The route attributes, such as [`get`](crate::get), make one for each function, which
+/// [`routes!`](crate::routes) collects.
 pub struct Route {
     kind: Kind,
     description: RouteDescription,
@@ -30,6 +34,7 @@ enum Kind {
 }
 
 impl Route {
+    /// A route answering `method` at `path` with `handler`.
     pub fn new<Function, Extractors>(
         method: Method,
         path: impl Into<String>,
@@ -56,7 +61,7 @@ impl Route {
         }
     }
 
-    // a handshake is a GET, which only the WebSocket routes answer
+    /// A WebSocket route at `path`; the handshake is a GET, which only WebSocket routes answer.
     pub fn websocket<Function, Extractors>(path: impl Into<String>, handler: Function) -> Self
     where
         Function: WebSocketHandler<Extractors>,
@@ -114,6 +119,28 @@ fn shown(kind: Kind, description: &RouteDescription) -> String {
     }
 }
 
+/// The routes of handlers written with the route attributes, as a list for [`App::routes`](crate::App::routes) or [`Router::routes`](crate::Router::routes).
+///
+/// A handler in another module is named by its path, such as `routes![items::read_item]`.
+///
+/// ```
+/// use thermite::{App, RouteError, get, post, routes};
+///
+/// #[get("/items")]
+/// async fn read_items() -> &'static str {
+///     "all the items"
+/// }
+///
+/// #[post("/items")]
+/// async fn create_item() -> &'static str {
+///     "created"
+/// }
+///
+/// fn app() -> Result<App, RouteError> {
+///     App::new().routes(routes![read_items, create_item])
+/// }
+/// # assert!(app().is_ok());
+/// ```
 // `#[get]` and the other attributes add a type named after the function, holding its route
 #[macro_export]
 macro_rules! routes {

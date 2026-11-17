@@ -1,6 +1,6 @@
 # Bigger applications
 
-As an app grows, its routes are split into modules, each with a `Router` that the app includes.
+As an app grows, its routes are split into modules, each with a [`Router`](../api/thermite/struct.Router.html) that the app includes.
 This is FastAPI's `APIRouter` and `app.include_router`.
 
 ## Modules

@@ -36,7 +36,7 @@ const GZIP: HeaderValue = HeaderValue::from_static("gzip");
 // Starlette's limit, so many large responses at once do not each take a blocking thread
 static COMPRESSING_THREADS: Semaphore = Semaphore::const_new(40);
 
-// Starlette's GZipMiddleware: compresses a response for a client that accepts gzip
+/// Starlette's `GZipMiddleware`: compresses a response for a client that accepts gzip.
 #[derive(Debug, Clone)]
 pub struct GZipMiddleware {
     minimum_size: usize,
@@ -46,7 +46,7 @@ pub struct GZipMiddleware {
 }
 
 impl GZipMiddleware {
-    // Starlette's defaults: bodies from 500 bytes, at level 9, chunks from 128 KiB compressed off the async workers
+    /// Starlette's defaults: bodies from 500 bytes, at level 9, with chunks from 128 KiB compressed on a blocking thread.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -57,28 +57,30 @@ impl GZipMiddleware {
         }
     }
 
-    // a whole body shorter than this is sent as it is; a streamed one is always compressed
+    /// Sends a whole body shorter than `bytes` as it is; a streamed body is always compressed.
     #[must_use]
     pub fn minimum_size(mut self, bytes: usize) -> Self {
         self.minimum_size = bytes;
         self
     }
 
-    // from 0, stored, to 9, smallest; a higher level counts as 9
+    /// The level from 0, stored, to 9, smallest; a higher level counts as 9.
     #[must_use]
     pub fn compress_level(mut self, level: u32) -> Self {
         self.level = Compression::new(level.min(9));
         self
     }
 
-    // a body or chunk this long is compressed on a blocking thread, so it holds up no other request
+    /// Compresses a body or chunk of at least `bytes` on a blocking thread, so it holds up no other request.
     #[must_use]
     pub fn thread_minimum_size(mut self, bytes: usize) -> Self {
         self.thread_minimum_size = bytes;
         self
     }
 
-    // in place of the defaults; a parameter such as `; charset` is ignored, and `audio/*` matches any audio type
+    /// Leaves responses of these content types uncompressed, in place of the defaults.
+    ///
+    /// A parameter such as `; charset` is ignored, and `audio/*` matches any audio type.
     #[must_use]
     pub fn exclude_content_types<ContentType: AsRef<str>>(
         mut self,

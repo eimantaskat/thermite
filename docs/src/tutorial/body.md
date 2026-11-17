@@ -1,7 +1,7 @@
 # Request body
 
 A client sends data to an API in the request body, usually as JSON.
-The body's shape is a struct that derives `Model`:
+The body's shape is a struct that derives [`Model`](../api/thermite/derive.Model.html):
 
 ```rust
 {{#include ../../../docs_src/src/bin/body.rs:imports}}

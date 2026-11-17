@@ -8,13 +8,27 @@ use thermite_core::{
 use crate::extract::FromRequest;
 use crate::response::IntoResponse;
 
-// what `#[derive(SecurityScheme)]` implements, along with FromRequest, on a newtype holding the credentials
+/// A way a request proves who sent it, like FastAPI's security classes; usually derived with [`#[derive(SecurityScheme)]`](derive@crate::SecurityScheme).
+///
+/// The derive implements it, with [`FromRequest`], on a newtype holding the credentials. A
+/// handler taking the newtype answers 401 without them; one taking `Option` of it gets `None`,
+/// like FastAPI's `auto_error=False`.
 pub trait SecurityScheme: Sized + Send {
+    /// The scheme as the docs show it.
     fn scheme() -> SecuritySchemeDescription;
 
-    // none when the request carries no credentials for this scheme
+    /// The credentials the request carries for this scheme, or `None` when it carries none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidCredentials`] for basic credentials that do not decode.
     fn authenticate(request: &Request) -> Result<Option<Self>, InvalidCredentials>;
 
+    /// The credentials the request carries for this scheme.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotAuthenticated`], FastAPI's 401, when there are none or they do not decode.
     fn require(request: &Request) -> Result<Self, NotAuthenticated> {
         match Self::authenticate(request) {
             Ok(Some(credentials)) => Ok(credentials),
@@ -25,7 +39,7 @@ pub trait SecurityScheme: Sized + Send {
     }
 }
 
-// FastAPI's 401 for missing credentials, which unlike FastAPI the docs list
+/// FastAPI's 401 for missing credentials, which unlike FastAPI the docs list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotAuthenticated(HttpError);
 

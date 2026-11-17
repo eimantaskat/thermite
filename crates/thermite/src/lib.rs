@@ -1,4 +1,38 @@
+//! A web framework in the style of FastAPI, for Rust.
+//!
+//! Handlers are async functions whose arguments say what they read from a request, such as
+//! [`Path`], [`Query`] and [`Json`], and whose output says what they answer. From those types
+//! Thermite validates every request, answering FastAPI's 422 when it does not match, and writes
+//! the app's OpenAPI document and Swagger UI docs.
+//!
+//! ```no_run
+//! use serde::Serialize;
+//! use thermite::{App, Json, Model, Server, get, routes};
+//!
+//! #[derive(Serialize, Model)]
+//! struct Message {
+//!     message: String,
+//! }
+//!
+//! #[get("/")]
+//! async fn root() -> Json<Message> {
+//!     Json(Message {
+//!         message: "Hello World".to_owned(),
+//!     })
+//! }
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let app = App::new().routes(routes![root])?;
+//!     Server::bind("127.0.0.1:8000").await?.serve(app).await?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! The [user guide](https://eimantaskat.github.io/thermite/) walks through building an app, from first steps to deployment.
+
 #![forbid(unsafe_code)]
+#![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod app;
 mod arity;

@@ -10,8 +10,9 @@ use crate::model::Model;
 use crate::rejection::ModelMismatch;
 
 macro_rules! parameter_extractors {
-    ($($extractor:ident),*) => {
+    ($($(#[$attribute:meta])* $extractor:ident),*) => {
         $(
+            $(#[$attribute])*
             #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
             pub struct $extractor<T>(pub T);
 
@@ -33,7 +34,53 @@ macro_rules! parameter_extractors {
     };
 }
 
-parameter_extractors!(Path, Query, Header, Cookie);
+parameter_extractors!(
+    /// The extractor of path parameters, a model whose fields take the `{name}` segments of their names.
+    ///
+    /// ```
+    /// use serde::Deserialize;
+    /// use thermite::{Model, Path, get};
+    ///
+    /// #[derive(Deserialize, Model)]
+    /// struct ItemPath {
+    ///     item_id: i64,
+    /// }
+    ///
+    /// #[get("/items/{item_id}")]
+    /// async fn read_item(Path(ItemPath { item_id }): Path<ItemPath>) -> String {
+    ///     format!("item {item_id}")
+    /// }
+    /// ```
+    Path,
+    /// The extractor of query parameters, a model whose fields are the parameters, like FastAPI's query parameters.
+    ///
+    /// A field that is an `Option` is optional, and `#[model(default = ...)]` gives a default.
+    ///
+    /// ```
+    /// use serde::Deserialize;
+    /// use thermite::{Model, Query, get};
+    ///
+    /// #[derive(Deserialize, Model)]
+    /// struct Search {
+    ///     q: Option<String>,
+    ///     #[model(default = 10)]
+    ///     limit: i64,
+    /// }
+    ///
+    /// #[get("/items")]
+    /// async fn read_items(Query(search): Query<Search>) -> String {
+    ///     format!("{:?}, at most {}", search.q, search.limit)
+    /// }
+    /// ```
+    Query,
+    /// The extractor of header parameters, a model whose fields are the headers.
+    ///
+    /// As in FastAPI, an underscore in a field's name reads a hyphen, so `user_agent` reads
+    /// `User-Agent`, and names match without regard to case.
+    Header,
+    /// The extractor of cookie parameters, a model whose fields are the cookies.
+    Cookie
+);
 
 // like FastAPI's Header, the field `user_agent` reads the header `user-agent`
 fn name_in_request(location: ParameterLocation, field_name: &str) -> Cow<'_, str> {

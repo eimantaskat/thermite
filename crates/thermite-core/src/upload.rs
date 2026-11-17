@@ -4,7 +4,7 @@ use bytes::Bytes;
 use http::HeaderMap;
 use serde_json::{Map, Value};
 
-// a file part of a multipart body, kept in memory
+/// A file part of a multipart body, kept in memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadedFile {
     filename: String,
@@ -13,7 +13,9 @@ pub struct UploadedFile {
     content: Bytes,
 }
 
-// the files of one request; a form's validated value names each by the marker it holds in its place
+/// The files of one request.
+///
+/// A form's validated value holds a marker in place of each file, which [`find`](Self::find) looks up.
 // most requests hold none, which `None` keeps free of the shared counter even an empty `Arc` touches
 #[derive(Debug, Clone, Default)]
 pub struct UploadedFiles(Option<Arc<[UploadedFile]>>);
@@ -36,31 +38,37 @@ impl UploadedFile {
         }
     }
 
+    /// The file's name, as the client sent it.
     #[must_use]
     pub fn filename(&self) -> &str {
         &self.filename
     }
 
+    /// The part's `Content-Type`, if it had one.
     #[must_use]
     pub fn content_type(&self) -> Option<&str> {
         self.content_type.as_deref()
     }
 
+    /// The part's headers.
     #[must_use]
     pub fn headers(&self) -> &HeaderMap {
         &self.headers
     }
 
+    /// The file's bytes.
     #[must_use]
     pub fn content(&self) -> &Bytes {
         &self.content
     }
 
+    /// The file's bytes, taken out of the file.
     #[must_use]
     pub fn into_content(self) -> Bytes {
         self.content
     }
 
+    /// The file's size in bytes.
     #[must_use]
     pub fn size(&self) -> usize {
         self.content.len()
@@ -85,13 +93,14 @@ impl UploadedFiles {
         Self((!files.is_empty()).then(|| files.into()))
     }
 
-    // the file a marker stands for
+    /// The file `marker` stands for, or `None` when it stands for none of them.
     #[must_use]
     pub fn find(&self, marker: &Value) -> Option<&UploadedFile> {
         let index = marker_index(marker)?;
         self.0.as_deref()?.get(usize::try_from(index).ok()?)
     }
 
+    /// Whether the request held no files.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_none()

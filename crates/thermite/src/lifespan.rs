@@ -13,26 +13,47 @@ use crate::requirements::{Requirements, StateType};
 use crate::resource::Resource;
 use crate::state::{FromState, StateMap};
 
+/// Why an app could not start, which the server reports as [`ServerError::Startup`](crate::ServerError::Startup).
+///
+/// Every state a route or resource takes is checked before any resource starts, so these
+/// mistakes are found before anything has to be undone.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartupError {
+    /// A route or resource takes a [`State<T>`](crate::State) that nothing adds.
     #[error("{needed_by} needs the state {state}, but no .state() or .resource() adds it")]
     MissingState {
+        /// The state's type.
         state: &'static str,
+        /// The route or resource that takes it.
         needed_by: String,
     },
+    /// A resource added twice, or added both as a resource and as state.
     #[error("the resource {resource} is added more than once, as a resource or as state")]
-    DuplicateResource { resource: &'static str },
+    DuplicateResource {
+        /// The resource's type.
+        resource: &'static str,
+    },
+    /// A resource whose `Needs` include itself.
     #[error("the resource {resource} needs itself")]
-    NeedsItself { resource: &'static str },
+    NeedsItself {
+        /// The resource's type.
+        resource: &'static str,
+    },
+    /// A resource that needs another one added after it, which has not started yet.
     #[error("the resource {resource} needs {needs}, which is added after it")]
     ResourceOrder {
+        /// The resource's type.
         resource: &'static str,
+        /// The type it needs.
         needs: &'static str,
     },
+    /// A resource's [`start`](crate::Resource::start) failed; those started before it are stopped.
     #[error("the resource {resource} failed to start")]
     Resource {
+        /// The resource's type.
         resource: &'static str,
+        /// The error it failed with.
         source: Box<dyn Error + Send + Sync>,
     },
 }

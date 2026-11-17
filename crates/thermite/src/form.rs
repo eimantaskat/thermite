@@ -8,7 +8,9 @@ use crate::model::{Model, ToSchema};
 use crate::rejection::ModelMismatch;
 use crate::upload::reading_files;
 
-// FastAPI's `Annotated[Model, Form()]`: each field of the model is a field of the form, urlencoded or multipart
+/// A form body, like FastAPI's `Annotated[Model, Form()]`: each field of the model is a field of the form, urlencoded or multipart.
+///
+/// A field of type [`UploadFile`](crate::UploadFile) takes a file, which makes the form multipart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Form<T>(pub T);
 

@@ -20,6 +20,43 @@ use crate::route::Route;
 use crate::router::Router;
 use crate::websocket::WebSocketHandler;
 
+/// An app, like FastAPI's `FastAPI`: its routes, state, resources, middleware and docs.
+///
+/// Handlers are added with [`routes`](Self::routes) and the [`routes!`](crate::routes) macro,
+/// or by method with [`get`](Self::get) and the others; a [`Server`](crate::Server) serves the
+/// app, and a [`TestClient`](crate::TestClient) tests it. Its OpenAPI document is at
+/// `/openapi.json` and its docs at `/docs`.
+///
+/// ```
+/// use serde::Serialize;
+/// use thermite::{App, Json, Model, RouteError, StatusCode, TestClient, get, routes};
+///
+/// #[derive(Serialize, Model)]
+/// struct Message {
+///     message: String,
+/// }
+///
+/// #[get("/")]
+/// async fn root() -> Json<Message> {
+///     Json(Message {
+///         message: "Hello World".to_owned(),
+///     })
+/// }
+///
+/// fn app() -> Result<App, RouteError> {
+///     App::new().title("Greeter").routes(routes![root])
+/// }
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let client = TestClient::start(app()?).await?;
+/// let response = client.get("/").send().await?;
+/// assert_eq!(response.status(), StatusCode::OK);
+/// assert_eq!(response.text()?, r#"{"message":"Hello World"}"#);
+/// client.stop().await;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Default)]
 pub struct App {
     router: thermite_core::Router,
@@ -32,61 +69,77 @@ pub struct App {
 }
 
 impl App {
+    /// An app with no routes, titled `Thermite`, version `0.1.0`.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Adds `value` as state, which handlers, dependencies and resources take as [`State<T>`](crate::State).
+    ///
+    /// Each type is one piece of state, so a second value of the same type replaces the first.
     #[must_use]
     pub fn state<T: Send + Sync + 'static>(mut self, value: T) -> Self {
         self.lifespan.add_state(value);
         self
     }
 
+    /// The app's title, shown at the top of the docs.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.openapi = self.openapi.title(title);
         self
     }
 
+    /// The app's version, shown beside its title.
     #[must_use]
     pub fn version(mut self, version: impl Into<String>) -> Self {
         self.openapi = self.openapi.version(version);
         self
     }
 
+    /// Serves the OpenAPI document at `path` in place of `/openapi.json`.
     #[must_use]
     pub fn openapi_path(mut self, path: impl Into<String>) -> Self {
         self.openapi = self.openapi.openapi_path(path);
         self
     }
 
+    /// Serves the docs page at `path` in place of `/docs`.
     #[must_use]
     pub fn docs_path(mut self, path: impl Into<String>) -> Self {
         self.openapi = self.openapi.docs_path(path);
         self
     }
 
+    /// Serves no OpenAPI document, and so no docs page either, which needs it.
     #[must_use]
     pub fn without_openapi(mut self) -> Self {
         self.openapi = self.openapi.without_openapi();
         self
     }
 
+    /// Serves no docs page, keeping the OpenAPI document.
     #[must_use]
     pub fn without_docs(mut self) -> Self {
         self.openapi = self.openapi.without_docs();
         self
     }
 
-    // wraps everything the app answers, the docs and 404s included, as in Starlette
+    /// Adds a middleware, which wraps everything the app answers, the docs and 404s included, as in Starlette.
+    ///
+    /// The middleware added last runs first.
     #[must_use]
     pub fn middleware(mut self, middleware: impl Middleware) -> Self {
         self.middleware.push(middleware);
         self
     }
 
-    // these run inside the middleware, which sees the replaced response, as in Starlette
+    /// Answers every response carrying an error of type `E` with what `handler` makes of it, like FastAPI's `exception_handler`.
+    ///
+    /// `E` can be [`HttpError`](crate::HttpError), [`RequestValidationError`], or an error type
+    /// of the app's own that its handlers return. Exception handlers run inside the middleware,
+    /// which sees the replaced response, as in Starlette.
     #[must_use]
     pub fn exception_handler<E, Output>(
         mut self,
@@ -104,13 +157,21 @@ impl App {
         self
     }
 
-    // resources start in the order added, so each can need the ones before it
+    /// Adds a [`Resource`], started before the first request and stopped after the last.
+    ///
+    /// Resources start in the order added, so each can need the ones before it, and stop in reverse.
     #[must_use]
     pub fn resource<T: Resource>(mut self) -> Self {
         self.lifespan.add_resource::<T>();
         self
     }
 
+    /// Adds `handler` as the route for `method` at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RouteError`] when the route's path or what its handler reads is invalid, or it
+    /// matches the same requests as a route already added.
     pub fn route<Function, Extractors>(
         mut self,
         method: Method,
@@ -125,8 +186,20 @@ impl App {
         Ok(self)
     }
 
-    method_routes!(Result<Self, RouteError>);
+    method_routes!(
+        ///
+        /// # Errors
+        ///
+        /// Returns a [`RouteError`] as [`route`](Self::route) does.
+        Result<Self, RouteError>
+    );
 
+    /// Adds `handler` as the WebSocket route at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RouteError`] when the route's path or what its handler reads is invalid, or it
+    /// matches the same handshakes as a WebSocket route already added.
     pub fn websocket<Function, Extractors>(
         mut self,
         path: impl Into<String>,
@@ -140,6 +213,11 @@ impl App {
         Ok(self)
     }
 
+    /// Adds the routes of handlers written with the route attributes, usually through [`routes!`](crate::routes).
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`RouteError`] of the first route that cannot be added.
     pub fn routes(mut self, routes: impl IntoIterator<Item = Route>) -> Result<Self, RouteError> {
         for route in routes {
             route.add_to(&mut self.router, &mut self.lifespan)?;
@@ -147,7 +225,13 @@ impl App {
         Ok(self)
     }
 
-    // routes come first wherever they were added, so a mount at `/` serves what no route answers
+    /// Serves `files` under `path`, like mounting Starlette's `StaticFiles`.
+    ///
+    /// Routes come first wherever they were added, so a mount at `/` serves what no route answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RouteError`] when the path is invalid or already mounted, or the directory does not exist.
     pub fn mount(
         mut self,
         path: impl Into<String>,
@@ -157,6 +241,11 @@ impl App {
         Ok(self)
     }
 
+    /// Adds the routes and mounts of `router`, with its prefix and tags, like FastAPI's `include_router`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`RouteError`] of the first route or mount that cannot be added.
     pub fn include_router(self, router: Router) -> Result<Self, RouteError> {
         let (included, mounts) = router.into_parts();
         mounts

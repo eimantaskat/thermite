@@ -1,4 +1,7 @@
+//! The procedural macros of Thermite, used through the `thermite` crate, which re-exports them.
+
 #![forbid(unsafe_code)]
+#![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod model;
 mod model_attributes;
@@ -11,6 +14,34 @@ use proc_macro::TokenStream;
 use route::RouteKind;
 use syn::{Attribute, DeriveInput, parse_macro_input};
 
+/// Derives `Model` for a struct with named fields, so its fields are validated and documented like a pydantic model's.
+///
+/// Each field's type gives its schema, through `ToSchema`. An `Option` field is optional and
+/// may be missing or null; `#[model(default = ...)]` gives a field a default, and
+/// `#[model(default)]` the type's plain default, such as `0` or an empty string. Serde's
+/// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
+/// with type parameters that implement `ToSchema`.
+///
+/// ```
+/// use serde::Deserialize;
+/// use thermite::{Json, Model, post};
+///
+/// #[derive(Deserialize, Model)]
+/// struct Item {
+///     name: String,
+///     description: Option<String>,
+///     price: f64,
+///     #[model(default = 1)]
+///     quantity: i64,
+///     #[model(default)]
+///     tags: Vec<String>,
+/// }
+///
+/// #[post("/items")]
+/// async fn create_item(Json(item): Json<Item>) -> String {
+///     format!("{} x {}", item.quantity, item.name)
+/// }
+/// ```
 #[proc_macro_derive(Model, attributes(model))]
 pub fn derive_model(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -21,6 +52,26 @@ pub fn derive_model(input: TokenStream) -> TokenStream {
 
 macro_rules! method_attributes {
     ($($name:ident $method:ident),*) => {$(
+        #[doc = concat!("Makes an async fn the handler of a `", stringify!($method), "` route at the path given, like FastAPI's `@app.", stringify!($name), "`.")]
+        #[doc = ""]
+        #[doc = "The function's arguments are extractors and its output a response; the path's"]
+        #[doc = "`{name}` segments are path parameters. The function's name gives the route's"]
+        #[doc = "summary and operation id in the docs, and [`routes!`](../thermite/macro.routes.html)"]
+        #[doc = "collects it into an app or router."]
+        #[doc = ""]
+        #[doc = "```"]
+        #[doc = concat!("use thermite::{App, RouteError, ", stringify!($name), ", routes};")]
+        #[doc = ""]
+        #[doc = concat!("#[", stringify!($name), "(\"/items\")]")]
+        #[doc = "async fn items() -> &'static str {"]
+        #[doc = "    \"the items\""]
+        #[doc = "}"]
+        #[doc = ""]
+        #[doc = "fn app() -> Result<App, RouteError> {"]
+        #[doc = "    App::new().routes(routes![items])"]
+        #[doc = "}"]
+        #[doc = "# assert!(app().is_ok());"]
+        #[doc = "```"]
         #[proc_macro_attribute]
         pub fn $name(path: TokenStream, function: TokenStream) -> TokenStream {
             route::expand(RouteKind::Method(stringify!($method)), path.into(), function.into())
@@ -30,6 +81,30 @@ macro_rules! method_attributes {
     )*};
 }
 
+/// Derives `SecurityScheme` and `FromRequest` for a newtype holding the credentials of the scheme named in `#[security(...)]`.
+///
+/// The scheme decides what the newtype holds:
+///
+/// - `api_key, header = "x-key"`, or `query = ...` or `cookie = ...`: the key, a `String`
+/// - `http_basic`: `HttpBasicCredentials`
+/// - `http_bearer`: `HttpAuthorizationCredentials`
+/// - `oauth2_password, token_url = "token"`: the bearer token, a `String`
+///
+/// `scheme_name = "..."` and `description = "..."` change how the docs list it. A handler
+/// taking the newtype answers 401 without credentials; one taking `Option` of it gets `None`.
+///
+/// ```
+/// use thermite::{SecurityScheme, get};
+///
+/// #[derive(SecurityScheme)]
+/// #[security(oauth2_password, token_url = "token")]
+/// struct Token(String);
+///
+/// #[get("/users/me")]
+/// async fn read_me(Token(token): Token) -> String {
+///     format!("the user of {token}")
+/// }
+/// ```
 #[proc_macro_derive(SecurityScheme, attributes(security))]
 pub fn derive_security_scheme(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -41,6 +116,23 @@ pub fn derive_security_scheme(input: TokenStream) -> TokenStream {
 method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head HEAD,
     options OPTIONS, trace TRACE);
 
+/// Makes an async fn the handler of a WebSocket route at the path given, like FastAPI's `@app.websocket`.
+///
+/// The function takes a `WebSocket` first, then extractors read from the handshake, and
+/// returns `()` or `Result<(), WebSocketDisconnect>`.
+///
+/// ```
+/// use thermite::{WebSocket, WebSocketDisconnect, websocket};
+///
+/// #[websocket("/ws")]
+/// async fn echo(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
+///     let mut connection = socket.accept().await?;
+///     loop {
+///         let text = connection.receive_text().await?;
+///         connection.send_text(text).await?;
+///     }
+/// }
+/// ```
 #[proc_macro_attribute]
 pub fn websocket(path: TokenStream, function: TokenStream) -> TokenStream {
     route::expand(RouteKind::WebSocket, path.into(), function.into())

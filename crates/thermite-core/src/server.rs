@@ -40,19 +40,48 @@ const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const LONGEST_HEADER_READ_TIMEOUT: Duration = Duration::from_hours(365 * 24);
 const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
+/// Why the server could not start or serve.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ServerError {
+    /// The address could not be bound, such as one already in use.
     #[error("could not bind to {address}")]
-    Bind { address: String, source: io::Error },
+    Bind {
+        /// The address as given.
+        address: String,
+        /// Why binding failed.
+        source: io::Error,
+    },
+    /// A listener from [`Server::from_std`] could not be used.
     #[error("could not serve on the given listener")]
     Listener(#[source] io::Error),
+    /// The bound address could not be read.
     #[error("could not read the bound address")]
     LocalAddress(#[source] io::Error),
+    /// The handler's [`startup`](crate::RequestHandler::startup) failed, so nothing was served.
     #[error("the app failed to start")]
     Startup(#[source] Box<dyn Error + Send + Sync>),
 }
 
+/// An HTTP/1.1 server, in the place uvicorn takes for FastAPI.
+///
+/// It serves any [`RequestHandler`], such as an app, and logs each request at the
+/// `info` level of `tracing`.
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// use thermite_core::{Request, Response, Server, ServerError};
+///
+/// # async fn serve() -> Result<(), ServerError> {
+/// let server = Server::bind("127.0.0.1:8000")
+///     .await?
+///     .with_shutdown_timeout(Duration::from_secs(8));
+/// server
+///     .serve(|_request: Request| async { Response::new("Hello".into()) })
+///     .await
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct Server {
     listener: TcpListener,
@@ -62,6 +91,11 @@ pub struct Server {
 }
 
 impl Server {
+    /// Listens on `address`, such as `"127.0.0.1:8000"`; port 0 picks a free port.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Bind`] when the address cannot be bound.
     pub async fn bind(address: impl ToSocketAddrs + Display) -> Result<Self, ServerError> {
         let shown_address = address.to_string();
         let listener = TcpListener::bind(address)
@@ -73,7 +107,11 @@ impl Server {
         Ok(Self::on(listener))
     }
 
-    // for a listener made elsewhere, such as one shared between processes
+    /// Serves on a listener made elsewhere, such as one shared between processes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Listener`] when the listener cannot be made non-blocking or handed to tokio.
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)] // tokio panics outside a runtime, which being async rules out
     pub async fn from_std(listener: std::net::TcpListener) -> Result<Self, ServerError> {
         listener
@@ -92,13 +130,17 @@ impl Server {
         }
     }
 
+    /// How long a graceful shutdown waits for requests in progress, 30 seconds by default.
     #[must_use]
     pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    // it also closes keep-alive connections left idle that long; None turns it off, as behind a gateway
+    /// How long a connection may take to send a request's headers, 30 seconds by default.
+    ///
+    /// It also closes keep-alive connections left idle that long. `None` turns it off, as
+    /// behind a gateway that keeps idle connections open.
     #[must_use]
     pub fn with_header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.header_read_timeout = timeout
@@ -107,24 +149,44 @@ impl Server {
         self
     }
 
-    // in bytes; it also bounds the JSON parsing and validation that run on the async worker threads
+    /// The largest request body in bytes, 2 MiB by default; a longer one is answered with 413.
+    ///
+    /// It also bounds the JSON parsing and validation that run on the async worker threads.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
         self
     }
 
+    /// The address the server listens on, which names the port picked for port 0.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::LocalAddress`] when the system cannot report it.
     pub fn local_address(&self) -> Result<SocketAddr, ServerError> {
         self.listener
             .local_addr()
             .map_err(ServerError::LocalAddress)
     }
 
+    /// Serves `handler` until the process ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Startup`] when the handler fails to start.
     pub async fn serve(self, handler: impl RequestHandler) -> Result<(), ServerError> {
         self.serve_with_shutdown(handler, pending::<()>).await
     }
 
-    // the first shutdown request is graceful, and a second one skips what is left of it, as in uvicorn
+    /// Serves `handler` until the future `shutdown_requested` returns finishes, then shuts down gracefully.
+    ///
+    /// The server stops accepting connections, lets requests in progress finish within the
+    /// shutdown timeout and closes WebSockets with 1012. As in uvicorn, a second shutdown
+    /// request skips what is left of the wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Startup`] when the handler fails to start.
     pub async fn serve_with_shutdown<Requested: Future<Output = ()>>(
         self,
         handler: impl RequestHandler,

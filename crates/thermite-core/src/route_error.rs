@@ -5,106 +5,249 @@ use http::{Method, StatusCode};
 
 use crate::description::ParameterLocation;
 
+/// Why a route, router or mount could not be added.
+///
+/// Each variant names the route's path, so the message says which route to fix.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RouteError {
+    /// A path that does not start with `/`.
     #[error("path `{path}` must start with `/`")]
-    MissingLeadingSlash { path: String },
+    MissingLeadingSlash {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A router prefix that does not start with `/`, or ends with one.
     #[error("prefix `{prefix}` of `{path}` must start with `/` and must not end with `/`")]
-    InvalidPrefix { prefix: String, path: String },
+    InvalidPrefix {
+        /// The prefix as given.
+        prefix: String,
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A path segment with braces that is not a single `{name}`.
     #[error("path `{path}` has an invalid parameter segment `{segment}`")]
-    InvalidParameter { path: String, segment: String },
+    InvalidParameter {
+        /// The route's path, prefix included.
+        path: String,
+        /// The segment as written in the path.
+        segment: String,
+    },
+    /// A path that names the same parameter twice.
     #[error("path `{path}` uses the parameter `{name}` more than once")]
-    DuplicateParameter { path: String, name: String },
+    DuplicateParameter {
+        /// The route's path, prefix included.
+        path: String,
+        /// The parameter's name.
+        name: String,
+    },
+    /// Two parameters declared with the same name in the same place.
     #[error("{location} parameter `{name}` of `{path}` is declared more than once")]
     DuplicateDeclaration {
+        /// The route's path, prefix included.
         path: String,
+        /// Where the parameter is read from.
         location: ParameterLocation,
+        /// The parameter's name.
         name: String,
     },
+    /// A path parameter declared without a `{name}` segment in the path.
     #[error("path `{path}` has no segment `{{{name}}}` for its path parameter `{name}`")]
-    UnknownPathParameter { path: String, name: String },
+    UnknownPathParameter {
+        /// The route's path, prefix included.
+        path: String,
+        /// The parameter's name.
+        name: String,
+    },
+    /// A `{name}` segment in the path with no path parameter declared for it.
     #[error("path `{path}` has the segment `{{{name}}}` but no path parameter `{name}`")]
-    UndeclaredPathParameter { path: String, name: String },
+    UndeclaredPathParameter {
+        /// The route's path, prefix included.
+        path: String,
+        /// The name in the segment.
+        name: String,
+    },
+    /// A path parameter declared as optional or with a default, which a path cannot leave out.
     #[error("path parameter `{name}` of `{path}` cannot be optional or have a default")]
-    OptionalPathParameter { path: String, name: String },
+    OptionalPathParameter {
+        /// The route's path, prefix included.
+        path: String,
+        /// The parameter's name.
+        name: String,
+    },
+    /// A parameter whose schema cannot be read from where it is declared.
     #[error("{location} parameter `{name}` of `{path}` must be {}", allowed_types(*.location))]
     UnsupportedParameterType {
+        /// The route's path, prefix included.
         path: String,
+        /// Where the parameter is read from.
         location: ParameterLocation,
+        /// The parameter's name.
         name: String,
     },
+    /// A header parameter whose name is not a valid header name.
     #[error("header parameter `{name}` of `{path}` is not a valid header name")]
-    InvalidHeaderName { path: String, name: String },
+    InvalidHeaderName {
+        /// The route's path, prefix included.
+        path: String,
+        /// The parameter's name.
+        name: String,
+    },
+    /// An API key scheme reading a header whose name is not a valid header name.
     #[error("an API key of `{path}` is read from `{name}`, which is not a valid header name")]
-    InvalidApiKeyHeader { path: String, name: String },
+    InvalidApiKeyHeader {
+        /// The route's path, prefix included.
+        path: String,
+        /// The header the API key is read from.
+        name: String,
+    },
+    /// A route declaring more than one body.
     #[error("`{path}` declares more than one body")]
-    DuplicateBody { path: String },
+    DuplicateBody {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A form body whose schema is not an object.
     #[error("the form body of `{path}` must be an object, whose fields are the form's")]
-    FormBodyNotObject { path: String },
+    FormBodyNotObject {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A form field that is neither a scalar, a file, nor a list of those.
     #[error("form field `{name}` of `{path}` must be a scalar or a file, or a list of them")]
-    UnsupportedFormFieldType { path: String, name: String },
+    UnsupportedFormFieldType {
+        /// The route's path, prefix included.
+        path: String,
+        /// The field's name.
+        name: String,
+    },
+    /// A JSON body whose schema holds a file.
     #[error("the JSON body of `{path}` holds a file, which only a form body can")]
-    FileInJsonBody { path: String },
+    FileInJsonBody {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// An object schema with the same field twice.
     #[error("{location} of `{path}` has the field `{name}` more than once in one object")]
     DuplicateField {
+        /// The route's path, prefix included.
         path: String,
+        /// Where the schema is used.
         location: SchemaLocation,
+        /// The field's name.
         name: String,
     },
+    /// A field default that its own schema refuses.
     #[error(
         "{location} of `{path}` has a default for `{name}` that is not a valid value of its schema"
     )]
     InvalidDefault {
+        /// The route's path, prefix included.
         path: String,
+        /// Where the schema is used.
         location: SchemaLocation,
+        /// The field's name.
         name: String,
     },
+    /// A reference to a model that no schema of the route defines.
     #[error("{location} of `{path}` refers to the model `{name}` outside any model of that name")]
     UnresolvedReference {
+        /// The route's path, prefix included.
         path: String,
+        /// Where the schema is used.
         location: SchemaLocation,
+        /// The model's name.
         name: String,
     },
+    /// Two different models with the same name, which OpenAPI cannot tell apart.
     #[error("{location} of `{path}` uses two different models named `{name}`")]
     ModelNameConflict {
+        /// The route's path, prefix included.
         path: String,
+        /// Where the schema is used.
         location: SchemaLocation,
+        /// The model's name.
         name: String,
     },
+    /// A WebSocket route added with a method other than GET.
     #[error("the WebSocket route `{path}` is opened with GET, not {method}")]
-    WebSocketMethod { method: Method, path: String },
+    WebSocketMethod {
+        /// The method of the route being added.
+        method: Method,
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A WebSocket route declaring a body.
     #[error("the WebSocket route `{path}` declares a body, which a handshake does not have")]
-    WebSocketBody { path: String },
+    WebSocketBody {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A static files mount path that does not start with `/`, or holds a parameter or an empty segment.
     #[error("the mount path `{path}` must start with `/` and hold no parameter or empty segment")]
-    InvalidMountPath { path: String },
+    InvalidMountPath {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// Two static files mounts at the same path.
     #[error("static files are mounted at `{path}` more than once")]
-    MountConflict { path: String },
+    MountConflict {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A static files mount whose directory does not exist or is not a directory.
     #[error(
         "the static files mounted at `{path}` come from `{}`, which is not a directory",
         .directory.display()
     )]
-    StaticDirectory { path: String, directory: PathBuf },
+    StaticDirectory {
+        /// The route's path, prefix included.
+        path: String,
+        /// The directory given to the mount.
+        directory: PathBuf,
+    },
+    /// A route that matches the same requests as one already added.
     #[error("{method} `{path}` matches the same requests as the route `{existing}`")]
     Conflict {
+        /// The method of the route being added.
         method: Method,
+        /// The route's path, prefix included.
         path: String,
+        /// The path of the route already added.
         existing: String,
     },
 }
 
-// what is wrong with a schema, wherever it is used
+/// What is wrong with a schema, wherever it is used.
+///
+/// A route turns it into a [`RouteError`] naming the route and where the schema sits.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SchemaProblem {
+    /// An object with the same field twice.
     #[error("has the field `{name}` more than once in one object")]
-    DuplicateField { name: String },
+    DuplicateField {
+        /// The field's name.
+        name: String,
+    },
+    /// Two different models with the same name.
     #[error("uses two different models named `{name}`")]
-    ModelNameConflict { name: String },
+    ModelNameConflict {
+        /// The model's name.
+        name: String,
+    },
+    /// A reference to a model that the schema does not define.
     #[error("refers to the model `{name}` outside any model of that name")]
-    UnresolvedReference { name: String },
+    UnresolvedReference {
+        /// The model's name.
+        name: String,
+    },
+    /// A field default that its own schema refuses.
     #[error("has a default for `{name}` that is not a valid value of its schema")]
-    InvalidDefault { name: String },
+    InvalidDefault {
+        /// The field's name.
+        name: String,
+    },
 }
 
 impl SchemaProblem {
@@ -135,11 +278,15 @@ impl SchemaProblem {
     }
 }
 
+/// Where a schema with a problem is used in a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SchemaLocation {
+    /// A parameter read from the given place.
     Parameter(ParameterLocation),
+    /// The request body.
     Body,
+    /// The response with the given status.
     Response(StatusCode),
 }
 

@@ -25,15 +25,24 @@ use crate::response::{IntoResponse, describe_responses};
     note = "a handler is an async fn whose arguments implement `FromRequest` and whose output implements `IntoResponse`",
     note = "a `Json<T>` output also needs `T: ToSchema`, which `#[derive(Model)]` provides"
 )]
+/// An async function that can answer a route: its arguments are extractors and its output a response.
+///
+/// It is implemented for every `async fn` of up to 16 arguments that implement
+/// [`FromRequest`](crate::FromRequest), returning something that implements
+/// [`IntoResponse`](crate::IntoResponse). `Extractors` is the tuple of argument types, which
+/// tells the implementations apart.
 pub trait Handler<Extractors>: Send + Sync + 'static {
+    /// Declares what the handler's arguments read and what its output answers.
     fn describe(&self, description: RouteDescription) -> RouteDescription;
 
+    /// Records what the handler's arguments need.
     fn require(requirements: &mut Requirements);
 
+    /// Extracts the arguments and calls the function, answering a rejection in its place.
     fn call(&self, request: Request, arguments: Arguments)
     -> impl Future<Output = Response> + Send;
 
-    // for what the types cannot show, such as a status chosen at runtime
+    /// Lists a response in the docs that the types cannot show, such as a status chosen at runtime.
     #[must_use]
     fn response(self, status: StatusCode, description: impl Into<String>) -> WithResponse<Self>
     where
@@ -42,6 +51,7 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
         WithResponse::new(self, ResponseDescription::new(status, description))
     }
 
+    /// Lists a response with a body of `Body` in the docs.
     #[must_use]
     fn response_with_body<Body: ToSchema>(
         self,

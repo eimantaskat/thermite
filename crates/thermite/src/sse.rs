@@ -17,18 +17,22 @@ use crate::response::{IntoResponse, SUCCESSFUL_RESPONSE};
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const PING: &[u8] = b": ping\n\n";
 
+/// Why a [`ServerSentEvent`] could not be built.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum EventError {
+    /// The data does not serialize to JSON.
     #[error("the event's data does not serialize to JSON")]
     Data(#[from] serde_json::Error),
+    /// An event name with a line break, which would end the field early.
     #[error("an event's name must be a single line")]
     MultilineEvent,
+    /// An id with a line break or a null character.
     #[error("an event's id must be a single line without a null character")]
     InvalidId,
 }
 
-// FastAPI's ServerSentEvent: one event of an EventSourceResponse
+/// FastAPI's `ServerSentEvent`: one event of an [`EventSourceResponse`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerSentEvent {
     comment: Option<String>,
@@ -39,23 +43,33 @@ pub struct ServerSentEvent {
 }
 
 impl ServerSentEvent {
+    /// An event with no fields.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    // as JSON, as FastAPI writes `data`
+    /// The event's data, written as JSON, as FastAPI writes `data`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventError::Data`] when `data` does not serialize.
     pub fn data(self, data: &impl Serialize) -> Result<Self, EventError> {
         Ok(self.raw_data(serde_json::to_string(data)?))
     }
 
-    // as it is, as FastAPI writes `raw_data`
+    /// The event's data, written as it is, as FastAPI writes `raw_data`; each line becomes a `data:` line.
     #[must_use]
     pub fn raw_data(mut self, data: impl Into<String>) -> Self {
         self.data = Some(data.into());
         self
     }
 
+    /// The event's name, which the browser dispatches it under in place of `message`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventError::MultilineEvent`] for a name with a line break.
     pub fn event(mut self, event: impl Into<String>) -> Result<Self, EventError> {
         let event = event.into();
         if event.contains(['\r', '\n']) {
@@ -65,6 +79,11 @@ impl ServerSentEvent {
         Ok(self)
     }
 
+    /// The event's id, which a reconnecting browser sends back as `Last-Event-ID`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventError::InvalidId`] for an id with a line break or a null character.
     pub fn id(mut self, id: impl Into<String>) -> Result<Self, EventError> {
         let id = id.into();
         if id.contains(['\r', '\n', '\0']) {
@@ -74,13 +93,14 @@ impl ServerSentEvent {
         Ok(self)
     }
 
-    // how long the browser waits before reconnecting, sent in whole milliseconds
+    /// How long the browser waits before reconnecting, sent in whole milliseconds.
     #[must_use]
     pub fn retry(mut self, retry: Duration) -> Self {
         self.retry = Some(retry);
         self
     }
 
+    /// A comment, which the browser ignores, such as to keep the connection open.
     #[must_use]
     pub fn comment(mut self, comment: impl Into<String>) -> Self {
         self.comment = Some(comment.into());
@@ -120,13 +140,14 @@ impl ServerSentEvent {
     }
 }
 
-// FastAPI's EventSourceResponse: a `text/event-stream` of events, pinged while idle
+/// FastAPI's `EventSourceResponse`: a `text/event-stream` of events, with a ping comment after 15 seconds without one.
 #[derive(Debug)]
 pub struct EventSourceResponse {
     body: Body,
 }
 
 impl EventSourceResponse {
+    /// A response sending the events of `events`.
     pub fn new<Events>(events: Events) -> Self
     where
         Events: Stream<Item = ServerSentEvent> + Send + 'static,
@@ -134,7 +155,7 @@ impl EventSourceResponse {
         Self::from_results(events.map(Ok::<_, Infallible>))
     }
 
-    // an error ends the stream early, closing the connection
+    /// A response sending the events of a stream that may fail; an error ends it early and closes the connection.
     pub fn from_results<Events, Error>(events: Events) -> Self
     where
         Events: Stream<Item = Result<ServerSentEvent, Error>> + Send + 'static,

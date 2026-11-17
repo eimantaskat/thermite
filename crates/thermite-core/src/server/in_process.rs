@@ -25,7 +25,9 @@ use streamed::Streamed;
 // enough for the frames of one message to pass without the two ends waiting on each other often
 const PIPE_CAPACITY: usize = 64 * 1024;
 
-// answers as the server does, without a socket, so tests can call a handler directly
+/// Answers requests as the [`Server`](crate::Server) does, without a socket, so tests can call a handler directly.
+///
+/// Like FastAPI's `TestClient`, a panic in the handler reaches the test by default.
 #[derive(Debug)]
 pub struct InProcessServer<Handler> {
     handler: Arc<Handler>,
@@ -40,13 +42,21 @@ enum Panics {
     Answer500,
 }
 
+/// How the app answered a WebSocket handshake.
 #[derive(Debug)]
 pub enum WebSocketHandshake {
+    /// The app accepted it, giving the client's end of the connection.
     Accepted(InProcessWebSocket),
+    /// The app denied it with this response, as a 403 or an `HttpError` raised before accepting.
     Denied(Response),
 }
 
 impl<Handler: RequestHandler> InProcessServer<Handler> {
+    /// Runs the handler's startup, then answers requests.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Startup`] when the handler fails to start.
     pub async fn start(handler: Handler) -> Result<Self, ServerError> {
         handler.startup().await.map_err(ServerError::Startup)?;
         Ok(Self {
@@ -56,25 +66,31 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         })
     }
 
+    /// The largest request body in bytes, as [`Server::with_body_limit`](crate::Server::with_body_limit) sets it.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
         self
     }
 
+    /// Answers a panic in the handler with a 500, as the server does, instead of letting it reach the test.
     #[must_use]
     pub fn catch_panics(mut self) -> Self {
         self.panics = Panics::Answer500;
         self
     }
 
-    // the body read whole, so a stream that fails gives its error instead of the response
+    /// Answers `request`, reading the whole body and running the background tasks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error a streamed body failed with, in place of the response.
     pub async fn send(&self, request: Request) -> Result<http::Response<Bytes>, BodyError> {
         let (parts, body) = self.send_streaming(request).await.into_parts();
         Ok(http::Response::from_parts(parts, body.into_bytes().await?))
     }
 
-    // the body left to be read chunk by chunk, running the background tasks once it ends
+    /// Answers `request`, leaving the body to be read chunk by chunk; the background tasks run once it ends.
     pub async fn send_streaming(&self, request: Request) -> Response {
         let head = request.method() == Method::HEAD;
         let mut response = self.call(request).await;
@@ -84,7 +100,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         response.map(|body| Body::from_stream(Streamed::new(body, tasks, panics)))
     }
 
-    // the WebSocket runs over an in-memory pipe, so both ends speak the protocol as on the wire
+    /// Sends a WebSocket handshake, over an in-memory pipe on which both ends speak the protocol as on the wire.
     pub async fn connect(&self, request: Request) -> WebSocketHandshake {
         let mut response = self.call(request).await;
         let Some(session) = take_session(&mut response) else {
@@ -113,6 +129,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         })
     }
 
+    /// Runs the handler's shutdown.
     pub async fn stop(self) {
         self.handler.shutdown().await;
     }
@@ -139,7 +156,9 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     }
 }
 
-// the client's end of a WebSocket the app accepted
+/// The client's end of a WebSocket the app accepted in process.
+///
+/// A call that finds the connection lost because the handler panicked raises that panic in the test.
 pub struct InProcessWebSocket {
     headers: HeaderMap,
     socket: Box<Socket>,
@@ -147,37 +166,59 @@ pub struct InProcessWebSocket {
 }
 
 impl InProcessWebSocket {
-    // those of the 101 that accepted the handshake
+    /// The headers of the 101 that accepted the handshake.
     #[must_use]
     pub fn headers(&self) -> &HeaderMap {
         &self.headers
     }
 
+    /// The next message from the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the app has closed the connection.
     pub async fn receive(&mut self) -> Result<Message, WebSocketDisconnect> {
         let received = self.socket.receive().await;
         self.reach_panic(&received).await;
         received
     }
 
+    /// The next message from the app, which must be text.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed, or with 1003 for a binary message.
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         let received = self.socket.receive_text().await;
         self.reach_panic(&received).await;
         received
     }
 
+    /// The next message from the app, which must be binary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] once the connection has closed, or with 1003 for a text message.
     pub async fn receive_bytes(&mut self) -> Result<Bytes, WebSocketDisconnect> {
         let received = self.socket.receive_bytes().await;
         self.reach_panic(&received).await;
         received
     }
 
+    /// Sends a message to the app.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
     pub async fn send(&mut self, message: Message) -> Result<(), WebSocketDisconnect> {
         let sent = self.socket.send(message).await;
         self.reach_panic(&sent).await;
         sent
     }
 
-    // like leaving Starlette's websocket_connect, which waits for the app and raises what it raised
+    /// Closes the connection and waits for the app's handler to finish, raising its panic if it panicked.
+    ///
+    /// Like leaving Starlette's `websocket_connect`. The answer says how the connection closed.
     pub async fn close(&mut self, code: CloseCode, reason: &str) -> WebSocketDisconnect {
         let closed = self.socket.close(code, reason).await;
         if let Some(mut running) = self.running.take() {

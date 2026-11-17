@@ -9,7 +9,9 @@ use crate::extract::FromRequest;
 use crate::handler::set_up;
 use crate::requirements::{RequestScope, Requirements};
 
-// a disconnect that ends the handler through `?` is how a WebSocket usually ends, as in Starlette
+/// What a WebSocket handler may return: `()`, or `Result<(), WebSocketDisconnect>`.
+///
+/// A disconnect that ends the handler through `?` is how a WebSocket usually ends, as in Starlette.
 pub trait WebSocketOutput {}
 
 impl WebSocketOutput for () {}
@@ -21,11 +23,18 @@ impl WebSocketOutput for Result<(), WebSocketDisconnect> {}
     label = "not a WebSocket handler",
     note = "a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, and returning `()` or `Result<(), WebSocketDisconnect>`"
 )]
+/// An async function that can handle a WebSocket route: it takes a [`WebSocket`](crate::WebSocket) first, then extractors.
+///
+/// The extractors read from the handshake, so a handler can take path and query parameters,
+/// headers, cookies and dependencies, but not a body.
 pub trait WebSocketHandler<Extractors>: Send + Sync + 'static {
+    /// Declares what the handler's extractors read.
     fn describe(&self, description: RouteDescription) -> RouteDescription;
 
+    /// Records what the handler's extractors need.
     fn require(requirements: &mut Requirements);
 
+    /// Extracts the arguments and runs the handler on the socket.
     fn call(
         &self,
         request: Request,

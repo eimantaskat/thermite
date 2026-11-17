@@ -5,7 +5,7 @@ use http::HeaderValue;
 const BOUNDARY: &str = "thermite-test-boundary-0c6e5b3f9a7d41e2";
 const CONTENT_TYPE: &str = "multipart/form-data; boundary=thermite-test-boundary-0c6e5b3f9a7d41e2";
 
-// a multipart form for `TestRequest::multipart`, like httpx's `data` and `files`
+/// A multipart form for [`TestRequest::multipart`](crate::TestRequest::multipart), like httpx's `data` and `files`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TestMultipart {
     parts: Vec<Part>,
@@ -19,11 +19,13 @@ struct Part {
 }
 
 impl TestMultipart {
+    /// A form with no parts.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Adds a text field.
     #[must_use]
     pub fn text(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.parts.push(Part {
@@ -34,6 +36,7 @@ impl TestMultipart {
         self
     }
 
+    /// Adds a file field, with its filename, content type and bytes.
     #[must_use]
     pub fn file(
         mut self,

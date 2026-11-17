@@ -10,6 +10,10 @@ use crate::schema::{Field, Schema};
 use crate::security::SecuritySchemeDescription;
 pub use response::ResponseDescription;
 
+/// A route as data: its method and path, what it reads from a request, and what it answers.
+///
+/// The core validates requests and writes the OpenAPI document from it, without knowing the
+/// handler's argument types. Front-ends build one per route.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteDescription {
     method: Method,
@@ -71,6 +75,7 @@ impl BodyEncoding {
 }
 
 impl RouteDescription {
+    /// A route for `method` at `path`, which declares nothing yet.
     #[must_use]
     pub fn new(method: Method, path: impl Into<String>) -> Self {
         Self {
@@ -85,20 +90,24 @@ impl RouteDescription {
         }
     }
 
-    // like a FastAPI route name, it gives the operation its summary and id in the docs
+    /// Names the route, which like a FastAPI route name gives the operation its summary and id in the docs.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
 
+    /// Adds a tag, which groups the operation in the docs.
     #[must_use]
     pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
         self.tags.push(tag.into());
         self
     }
 
-    // like FastAPI, a prefix starts with `/` and does not end with one, so joining never doubles a slash
+    /// Puts `prefix` in front of the path.
+    ///
+    /// As in FastAPI, a prefix starts with `/` and does not end with one; any other prefix makes
+    /// adding the route fail with [`RouteError::InvalidPrefix`](crate::RouteError::InvalidPrefix).
     #[must_use]
     pub fn with_prefix(mut self, prefix: impl AsRef<str>) -> Self {
         let prefix = prefix.as_ref();
@@ -110,24 +119,26 @@ impl RouteDescription {
         self
     }
 
+    /// Declares a parameter read from the path, query, headers or cookies.
     #[must_use]
     pub fn parameter(mut self, parameter: Parameter) -> Self {
         self.declarations.parameters.push(parameter);
         self
     }
 
+    /// Declares a JSON body validated against `schema`.
     #[must_use]
     pub fn body(self, schema: Schema) -> Self {
         self.declare_body(schema, BodyEncoding::Json(None))
     }
 
-    // the decoder is tried first on a JSON body, and validation runs only when it gives up
+    /// Declares a JSON body that `decoder` tries first, validated against `schema` only when it gives up.
     #[must_use]
     pub fn body_with_decoder(self, schema: Schema, decoder: impl BodyDecoder) -> Self {
         self.declare_body(schema, BodyEncoding::Json(Some(Decoder::new(decoder))))
     }
 
-    // each field of the object schema is read from the form, so the schema must be an object
+    /// Declares a form body, urlencoded or multipart, whose fields are those of the object `schema`.
     #[must_use]
     pub fn form_body(self, schema: Schema) -> Self {
         self.declare_body(schema, BodyEncoding::Form)
@@ -141,13 +152,14 @@ impl RouteDescription {
         self
     }
 
+    /// Adds a response to the docs.
     #[must_use]
     pub fn response(mut self, response: ResponseDescription) -> Self {
         self.responses.push(response);
         self
     }
 
-    // like FastAPI, a scheme the route reads more than once is listed once
+    /// Lists a security scheme the route requires; as in FastAPI, a scheme added twice is listed once.
     #[must_use]
     pub fn security(mut self, scheme: SecuritySchemeDescription) -> Self {
         if !self.security.contains(&scheme) {
@@ -156,7 +168,9 @@ impl RouteDescription {
         self
     }
 
-    // `describe` declares into an empty description, kept as a group of its own; its responses and schemes are the route's
+    /// Declares what a dependency reads, as a group of its own.
+    ///
+    /// `describe` declares into an empty description; its responses and schemes become the route's.
     #[must_use]
     pub fn dependency(mut self, describe: impl FnOnce(Self) -> Self) -> Self {
         let dependency = describe(Self::new(self.method.clone(), self.path.clone()));
@@ -165,11 +179,13 @@ impl RouteDescription {
         dependency.security.into_iter().fold(self, Self::security)
     }
 
+    /// The route's method.
     #[must_use]
     pub fn method(&self) -> &Method {
         &self.method
     }
 
+    /// The route's path, prefix included.
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
@@ -198,12 +214,17 @@ impl RouteDescription {
     }
 }
 
+/// Where in a request a parameter is read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ParameterLocation {
+    /// A `{name}` segment of the path.
     Path,
+    /// The query string.
     Query,
+    /// A header, matched without regard to case.
     Header,
+    /// A cookie.
     Cookie,
 }
 
@@ -234,6 +255,7 @@ impl fmt::Display for ParameterLocation {
     }
 }
 
+/// A parameter a route reads: where from, its name and its schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parameter {
     location: ParameterLocation,
@@ -243,6 +265,7 @@ pub struct Parameter {
 }
 
 impl Parameter {
+    /// A parameter read from `location`, named and typed by `field`.
     #[must_use]
     pub fn new(location: ParameterLocation, field: Field) -> Self {
         let header_name = match location {
@@ -256,33 +279,40 @@ impl Parameter {
         }
     }
 
+    /// A required path parameter.
     #[must_use]
     pub fn path(name: impl Into<String>, schema: Schema) -> Self {
         Self::new(ParameterLocation::Path, Field::new(name, schema))
     }
 
+    /// A required query parameter.
     #[must_use]
     pub fn query(name: impl Into<String>, schema: Schema) -> Self {
         Self::new(ParameterLocation::Query, Field::new(name, schema))
     }
 
-    // header names match case-insensitively, but errors report the name as declared
+    /// A required header parameter.
+    ///
+    /// The name matches without regard to case, but errors report it as declared.
     #[must_use]
     pub fn header(name: impl Into<String>, schema: Schema) -> Self {
         Self::new(ParameterLocation::Header, Field::new(name, schema))
     }
 
+    /// A required cookie parameter.
     #[must_use]
     pub fn cookie(name: impl Into<String>, schema: Schema) -> Self {
         Self::new(ParameterLocation::Cookie, Field::new(name, schema))
     }
 
+    /// Makes the parameter optional, like `q: str | None = None`.
     #[must_use]
     pub fn optional(mut self) -> Self {
         self.field = self.field.optional();
         self
     }
 
+    /// Gives the parameter a default, used when the request leaves it out.
     #[must_use]
     pub fn with_default(mut self, value: impl Into<Value>) -> Self {
         self.field = self.field.with_default(value);

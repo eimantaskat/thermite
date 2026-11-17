@@ -8,7 +8,7 @@ use thermite_core::{Body, BoxError, Response, ResponseDescription};
 
 use crate::response::{IntoResponse, SUCCESSFUL_RESPONSE, internal_server_error};
 
-// Starlette's StreamingResponse: a body written chunk by chunk as the stream produces it
+/// Starlette's `StreamingResponse`: a body written chunk by chunk as the stream produces it.
 #[derive(Debug)]
 pub struct StreamingResponse {
     body: Body,
@@ -16,6 +16,7 @@ pub struct StreamingResponse {
 }
 
 impl StreamingResponse {
+    /// A response streaming the chunks of `chunks`.
     pub fn new<Chunks>(chunks: Chunks) -> Self
     where
         Chunks: Stream + Send + 'static,
@@ -24,7 +25,10 @@ impl StreamingResponse {
         Self::from_results(chunks.map(Ok::<_, Infallible>))
     }
 
-    // an error ends the response early, closing the connection, as an exception does in Starlette once the status is sent
+    /// A response streaming the chunks of a stream that may fail.
+    ///
+    /// An error ends the response early and closes the connection, as an exception does in
+    /// Starlette once the status is sent.
     pub fn from_results<Chunks, Chunk, Error>(chunks: Chunks) -> Self
     where
         Chunks: Stream<Item = Result<Chunk, Error>> + Send + 'static,
@@ -37,6 +41,7 @@ impl StreamingResponse {
         }
     }
 
+    /// The response's `Content-Type`, with `; charset=utf-8` added to a text type.
     #[must_use]
     pub fn media_type(mut self, media_type: impl Into<String>) -> Self {
         self.media_type = Some(media_type.into());

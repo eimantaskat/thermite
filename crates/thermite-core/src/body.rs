@@ -8,15 +8,16 @@ use std::task::{Context, Poll};
 use bytes::{Bytes, BytesMut};
 use futures_util::stream::{Stream, StreamExt};
 
+/// Any error, boxed, as a streamed body or a startup may fail with.
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
-// the error a streamed body failed with, as a type of its own so that `?` converts it
+/// The error a streamed body failed with.
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
 pub struct BodyError(BoxError);
 
 impl BodyError {
-    // what the stream failed with, for a test to downcast
+    /// The error the stream failed with, which a test can downcast.
     #[must_use]
     pub fn get_ref(&self) -> &(dyn Error + Send + Sync + 'static) {
         self.0.as_ref()
@@ -25,7 +26,7 @@ impl BodyError {
 
 type ChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, BoxError>> + Send>>;
 
-// the body of a response: whole, or written chunk by chunk as a stream produces it
+/// The body of a response: whole, or written chunk by chunk as a stream produces it.
 #[derive(Default)]
 pub struct Body(Inner);
 
@@ -42,12 +43,16 @@ impl Default for Inner {
 }
 
 impl Body {
+    /// A body with no bytes.
     #[must_use]
     pub fn empty() -> Self {
         Self::default()
     }
 
-    // an error ends the body early, so the connection is closed, since the status was sent before it
+    /// A body written chunk by chunk as `chunks` produces them.
+    ///
+    /// An error from the stream ends the body early and closes the connection,
+    /// since the status was already sent.
     pub fn from_stream<Chunks, Chunk, StreamError>(chunks: Chunks) -> Self
     where
         Chunks: Stream<Item = Result<Chunk, StreamError>> + Send + 'static,
@@ -61,7 +66,7 @@ impl Body {
         Self(Inner::Stream(Mutex::new(Box::pin(chunks))))
     }
 
-    // `None` for a body still to be streamed
+    /// The whole body, or `None` for a body still to be streamed.
     #[must_use]
     pub fn as_bytes(&self) -> Option<&Bytes> {
         match &self.0 {
@@ -70,16 +75,24 @@ impl Body {
         }
     }
 
+    /// Whether the body is written from a stream.
     #[must_use]
     pub fn is_stream(&self) -> bool {
         matches!(self.0, Inner::Stream(_))
     }
 
+    /// The next chunk, or `None` once the body has ended.
     pub async fn chunk(&mut self) -> Option<Result<Bytes, BodyError>> {
         self.next().await.map(|chunk| chunk.map_err(BodyError))
     }
 
-    // a stream of one chunk gives that chunk without copying it
+    /// Reads the whole body, streaming it if needed.
+    ///
+    /// A stream of one chunk gives that chunk without copying it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error the stream failed with.
     pub async fn into_bytes(mut self) -> Result<Bytes, BodyError> {
         let Some(first) = self.chunk().await.transpose()? else {
             return Ok(Bytes::new());
