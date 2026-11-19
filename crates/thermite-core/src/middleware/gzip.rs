@@ -14,6 +14,7 @@ use super::vary::append_vary;
 use super::{Middleware, Next};
 use crate::body::{Body, BoxError};
 use crate::handler::{Request, Response};
+use crate::response::allows_body;
 
 // Starlette's: formats already compressed, and event streams, which a compressor would hold back
 const DEFAULT_EXCLUDED_CONTENT_TYPES: [&str; 14] = [
@@ -98,9 +99,7 @@ impl GZipMiddleware {
         let status = response.status();
         response.headers().contains_key(CONTENT_ENCODING)
             || status == StatusCode::PARTIAL_CONTENT
-            || status.is_informational()
-            || status == StatusCode::NO_CONTENT
-            || status == StatusCode::NOT_MODIFIED
+            || !allows_body(status)
             || self.excludes(response.headers())
     }
 

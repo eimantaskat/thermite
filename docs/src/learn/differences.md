@@ -14,7 +14,8 @@ Each item links to the page that explains it.
 ## Responses
 
 - A handler returning a `String` sends it as plain text, where FastAPI's `return "x"` sends the JSON string `"x"`. [Response models and status codes](../tutorial/response-model.md)
-- A status chosen with `(StatusCode, body)` isn't listed in the docs, where FastAPI's `status_code=` is, and `#[post]` takes only the path, so a status listed by hand goes through `App::post(path, handler.response(...))`. [Response models and status codes](../tutorial/response-model.md)
+- A status chosen as the handler runs, with `(StatusCode, body)`, isn't listed in the docs; `status = 201` on the attribute is, as FastAPI's `status_code=` is. [Response models and status codes](../tutorial/response-model.md)
+- Two responses `responses(...)` lists at one status, or one beside the handler's own, are merged into one entry whose descriptions are joined with "or" and whose bodies are `anyOf`, where FastAPI's `responses=` entry replaces the description of the route's own. [Response models and status codes](../tutorial/response-model.md#other-responses-in-the-docs)
 - There is no `Response` parameter to add headers or cookies to, nor `set_cookie`; the handler builds a `Response` instead. `RedirectResponse`, `HTMLResponse` and `FileResponse` aren't there either. [Return a response directly](../advanced/response-directly.md)
 - A handler can't stream by yielding; it returns a `StreamingResponse` or an `EventSourceResponse` built from a stream. Both are listed in the docs as a 200 without content, where FastAPI lists a streamed response as JSON and events as `text/event-stream` with a schema for them. [Stream data](../advanced/stream-data.md), [Server-sent events](../advanced/server-sent-events.md)
 

@@ -127,6 +127,14 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// A response listed with a body at a status sent without one, such as 204, which FastAPI refuses too.
+    #[error("`{path}` lists a body for {status}, a status sent without one")]
+    BodyForBodilessStatus {
+        /// The route's path, prefix included.
+        path: String,
+        /// The response's status.
+        status: StatusCode,
+    },
     /// An object schema with the same field twice.
     #[error("{location} of `{path}` has the field `{name}` more than once in one object")]
     DuplicateField {

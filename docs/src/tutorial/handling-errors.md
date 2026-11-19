@@ -41,7 +41,7 @@ This reads like FastAPI's `raise`: the rest of the handler runs only when the it
 ### In the docs
 
 Which `HttpError` a handler returns is decided as it runs, so the docs list only the 200 and the 422.
-A 404 can be listed by hand with `response(StatusCode::NOT_FOUND, "Item not found")`, as [Response models and status codes](response-model.md) shows.
+A 404 can be listed by hand with `responses(404 = "Item not found")` on the attribute, as [Response models and status codes](response-model.md#other-responses-in-the-docs) shows.
 
 ## Your own errors
 

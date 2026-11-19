@@ -569,6 +569,48 @@ mod tests {
     }
 
     #[test]
+    fn a_route_status_moves_the_listed_success_to_it() {
+        let responses = responses(
+            items()
+                .response(
+                    ResponseDescription::new(StatusCode::OK, "Successful Response")
+                        .with_schema(Schema::integer()),
+                )
+                .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
+                .with_status(StatusCode::CREATED),
+        );
+
+        assert_eq!(
+            responses,
+            json!({
+                "201": { "description": "Successful Response", "content": json_content(json!({ "type": "integer" })) },
+                "404": { "description": "Missing" }
+            })
+        );
+        assert_eq!(statuses(&responses), ["201", "404"]);
+    }
+
+    #[test]
+    fn a_route_status_without_a_listed_success_takes_the_place_of_the_default() {
+        let created = responses(
+            items()
+                .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
+                .with_status(StatusCode::CREATED),
+        );
+        let emptied = responses(items().with_status(StatusCode::NO_CONTENT));
+
+        assert_eq!(statuses(&created), ["201", "404"]);
+        assert_eq!(
+            created["201"],
+            json!({ "description": "Successful Response", "content": json_content(json!({})) })
+        );
+        assert_eq!(
+            emptied,
+            json!({ "204": { "description": "Successful Response" } })
+        );
+    }
+
+    #[test]
     fn lists_each_description_and_body_a_status_can_carry_once() {
         let responses = responses(
             items()

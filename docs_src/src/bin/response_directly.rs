@@ -5,8 +5,7 @@ use serde::Serialize;
 use thermite::http::HeaderValue;
 use thermite::http::header::{CONTENT_TYPE, LOCATION, SET_COOKIE};
 use thermite::{
-    App, Body, Handler, IntoResponse, Json, Model, Response, RouteError, Server, StatusCode, get,
-    routes,
+    App, Body, IntoResponse, Json, Model, Response, RouteError, Server, StatusCode, get, routes,
 };
 // ANCHOR_END: imports
 
@@ -34,6 +33,7 @@ struct Message {
     message: String,
 }
 
+#[get("/headers", responses(200 = ("Successful Response", Message)))]
 async fn get_headers() -> Response {
     let message = Message {
         message: "Hello World".to_owned(),
@@ -77,12 +77,12 @@ async fn redirect_typer() -> (StatusCode, Response) {
 
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new()
-        .routes(routes![get_legacy_data, create_cookie, redirect_typer])?
-        .get(
-            "/headers",
-            get_headers.response_with_body::<Message>(StatusCode::OK, "Successful Response"),
-        )
+    App::new().routes(routes![
+        get_headers,
+        get_legacy_data,
+        create_cookie,
+        redirect_typer
+    ])
 }
 // ANCHOR_END: app
 

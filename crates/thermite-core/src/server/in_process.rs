@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use futures_util::FutureExt;
 use http::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
-use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use http::{HeaderMap, HeaderValue, Method};
 use tokio::task::{JoinError, JoinHandle};
 use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -14,6 +14,7 @@ use super::{DEFAULT_BODY_LIMIT, ServerError, content_too_large};
 use crate::background::{run_in_order, take_background_tasks};
 use crate::body::{Body, BodyError};
 use crate::handler::{Request, RequestHandler, Response};
+use crate::response::allows_body;
 use crate::websocket::{
     CLOSE_TIMEOUT, CloseCode, Message, Shutdown, Socket, WebSocketDisconnect, take_session,
 };
@@ -271,9 +272,7 @@ impl fmt::Debug for InProcessWebSocket {
 // what hyper adds to or removes from a response on the wire, other than the date
 fn frame_like_hyper(response: &mut Response, head: bool) {
     let status = response.status();
-    let bodiless = status.is_informational()
-        || status == StatusCode::NO_CONTENT
-        || status == StatusCode::NOT_MODIFIED;
+    let bodiless = !allows_body(status);
     // hyper keeps a transfer encoding only on a response it sends a body with
     if head || bodiless {
         response.headers_mut().remove(TRANSFER_ENCODING);

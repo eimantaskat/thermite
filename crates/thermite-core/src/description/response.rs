@@ -28,6 +28,13 @@ impl ResponseDescription {
         self
     }
 
+    /// Moves the response to `status`.
+    #[must_use]
+    pub fn with_status(mut self, status: StatusCode) -> Self {
+        self.status = status;
+        self
+    }
+
     /// The response's status.
     #[must_use]
     pub fn status(&self) -> StatusCode {
@@ -40,5 +47,22 @@ impl ResponseDescription {
 
     pub(crate) fn schema(&self) -> Option<&Schema> {
         self.schema.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_status_keeps_the_description_and_body() {
+        let success = ResponseDescription::new(StatusCode::OK, "Successful Response")
+            .with_schema(Schema::integer());
+
+        let moved = success.with_status(StatusCode::CREATED);
+
+        assert_eq!(moved.status(), StatusCode::CREATED);
+        assert_eq!(moved.description(), "Successful Response");
+        assert_eq!(moved.schema(), Some(&Schema::integer()));
     }
 }

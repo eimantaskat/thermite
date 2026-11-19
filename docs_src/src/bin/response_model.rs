@@ -3,7 +3,7 @@ use std::error::Error;
 
 use serde::{Deserialize, Serialize};
 use thermite::{
-    App, Handler, HttpError, Json, Model, RouteError, Server, StatusCode, post, routes,
+    App, HttpError, Json, Model, Path, RouteError, Server, StatusCode, get, post, routes,
 };
 // ANCHOR_END: imports
 
@@ -46,17 +46,41 @@ struct Item {
     price: f64,
 }
 
-async fn create_item(Json(item): Json<Item>) -> (StatusCode, Json<Item>) {
-    (StatusCode::CREATED, Json(item))
+#[post("/items", status = 201)]
+async fn create_item(Json(item): Json<Item>) -> Json<Item> {
+    Json(item)
 }
 // ANCHOR_END: status
 
+// ANCHOR: responses
+#[derive(Serialize, Model)]
+struct Message {
+    message: String,
+}
+
+#[derive(Deserialize, Model)]
+struct ItemPath {
+    item_id: i64,
+}
+
+#[get("/items/{item_id}", responses(404 = ("Item not found", Message)))]
+async fn read_item(Path(path): Path<ItemPath>) -> Result<Json<Item>, (StatusCode, Json<Message>)> {
+    if path.item_id != 1 {
+        let message = Message {
+            message: "Item not found".to_owned(),
+        };
+        return Err((StatusCode::NOT_FOUND, Json(message)));
+    }
+    Ok(Json(Item {
+        name: "Foo".to_owned(),
+        price: 45.2,
+    }))
+}
+// ANCHOR_END: responses
+
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![create_user])?.post(
-        "/items",
-        create_item.response_with_body::<Item>(StatusCode::CREATED, "Successful Response"),
-    )
+    App::new().routes(routes![create_user, create_item, read_item])
 }
 // ANCHOR_END: app
 
@@ -172,6 +196,31 @@ mod shown_tests {
             .flat_map(|responses| responses.keys())
             .collect();
         assert_eq!(statuses, ["201", "413", "422"]);
+        assert_eq!(
+            paths["/items/{item_id}"]["get"]["responses"]["404"],
+            json!({
+              "description": "Item not found",
+              "content": {
+                "application/json": {
+                  "schema": {"$ref": "#/components/schemas/Message"}
+                }
+              }
+            })
+        );
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn answers_404_with_the_listed_message() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let found = client.get("/items/1").send().await?;
+        let missing = client.get("/items/2").send().await?;
+
+        assert_eq!(found.text()?, r#"{"name":"Foo","price":45.2}"#);
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(missing.text()?, r#"{"message":"Item not found"}"#);
         client.stop().await;
         Ok(())
     }

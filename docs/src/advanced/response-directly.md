@@ -83,8 +83,7 @@ The docs show such a route with the default 200 of any JSON, as FastAPI does for
 }
 ```
 
-`response_with_body::<Message>(status, description)` adds what the type can't show, here that `/headers` sends a `Message`, the counterpart of FastAPI's `responses=` on the route.
-`#[get]` takes only the path, so a route with an added response goes through `App::get(path, handler)`, and `get_headers` has no attribute.
+`responses(200 = ("Successful Response", Message))` on `get_headers`' attribute adds what the type can't show, that `/headers` sends a `Message`, as FastAPI's `responses=` on the route does.
 `cargo run -p docs_src --bin response_directly` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
 
 ## Testing it

@@ -42,7 +42,7 @@ What changes on the way:
 - Parameters are read from a struct, one for the path and one for the query, instead of from the function's signature.
 - The dictionary FastAPI returns becomes a struct of its own, `ItemRead`, so the docs know its fields.
 - `raise` becomes `return Err(...)`, and the handler's return type says it can fail.
-- `status_code=201` becomes a `(StatusCode, body)` pair; unlike FastAPI's, it isn't listed in the docs, as [Response models and status codes](../tutorial/response-model.md) explains.
+- `status_code=201` becomes `status = 201` on the attribute, [Response models and status codes](../tutorial/response-model.md).
 - `uvicorn main:app` becomes the `main` function.
 
 `cargo run -p docs_src --bin fastapi_to_thermite` runs it.
@@ -59,7 +59,8 @@ What changes on the way:
 | --- | --- |
 | `app = FastAPI()` | `App::new()`, [First steps](../tutorial/first-steps.md) |
 | `@app.get("/")` | `#[get("/")]` on the function, then `App::new().routes(routes![...])` |
-| `@app.get(...)` with `responses=` | `App::get(path, handler.response_with_body::<T>(status, description))`, or `.response(status, description)` without a body, from the `Handler` trait, [Response models](../tutorial/response-model.md) |
+| `@app.get(...)` with `responses=` | `#[get(path, responses(404 = "Item not found", 409 = ("Taken", Conflict)))]`, [Response models](../tutorial/response-model.md#other-responses-in-the-docs) |
+| `app.post(path, status_code=201)(handler)` | `App::post(path, handler.status(StatusCode::CREATED))`, with `.response(...)` and `.response_with_body::<T>(...)` from the `Handler` trait |
 | `FastAPI(title=..., version=...)` | `App::new().title(...).version(...)`, [Metadata and docs URLs](../tutorial/metadata.md) |
 | `docs_url=`, `openapi_url=` | `.docs_path(...)`, `.openapi_path(...)` |
 | `APIRouter(prefix=..., tags=[...])` | `Router::new().prefix(...).tag(...)`, [Bigger applications](../tutorial/bigger-applications.md) |
@@ -87,7 +88,8 @@ What changes on the way:
 | FastAPI | Thermite |
 | --- | --- |
 | `return item` with `response_model=Item` | Return `Json<Item>`, [Response models and status codes](../tutorial/response-model.md) |
-| `status_code=201` | Return `(StatusCode::CREATED, Json(item))` |
+| `status_code=201` | `#[post("/items", status = 201)]` |
+| `response.status_code = 202` in the handler | Return `(StatusCode::ACCEPTED, Json(item))` |
 | `Response`, `JSONResponse` | `Response`, built with `Response::new(Body::from(...))`, [Return a response directly](../advanced/response-directly.md) |
 | `StreamingResponse` | `StreamingResponse`, [Stream data](../advanced/stream-data.md) |
 | `EventSourceResponse` | `EventSourceResponse` of `ServerSentEvent`s, [Server-sent events](../advanced/server-sent-events.md) |

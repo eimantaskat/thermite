@@ -1,4 +1,5 @@
 mod with_response;
+mod with_status;
 
 use std::any::type_name;
 use std::future::Future;
@@ -10,13 +11,14 @@ use thermite_core::{
     RouteHandler, attach_background_tasks, response_error,
 };
 pub use with_response::WithResponse;
+pub use with_status::WithStatus;
 
 use crate::arity::for_each_arity;
 use crate::dependency::DependencyCache;
 use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::requirements::{RequestScope, Requirements};
-use crate::response::{IntoResponse, describe_responses};
+use crate::response::{IntoResponse, describe_responses, own_status};
 
 // `Extractors` is the tuple of argument types, so one function type can only match one impl
 #[diagnostic::on_unimplemented(
@@ -41,6 +43,35 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
     /// Extracts the arguments and calls the function, answering a rejection in its place.
     fn call(&self, request: Request, arguments: Arguments)
     -> impl Future<Output = Response> + Send;
+
+    /// Answers with `status` where the handler returns data, like FastAPI's `status_code`.
+    ///
+    /// The data the handler returns, such as a [`Json`](crate::Json), text or `()`, is sent
+    /// with `status`, and the docs list its success there in place of 200. A status the
+    /// handler gives itself, with `(StatusCode, body)` or a [`Response`] it builds, is kept, and
+    /// so is an error. A status sent without a body, such as 204, is sent without one.
+    ///
+    /// As in FastAPI, a stream is sent with its own 200, though the docs list it at `status`.
+    ///
+    /// ```
+    /// use thermite::{App, Handler, RouteError, StatusCode};
+    ///
+    /// async fn create_item() -> &'static str {
+    ///     "created"
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().post("/items", create_item.status(StatusCode::CREATED))
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    fn status(self, status: StatusCode) -> WithStatus<Self>
+    where
+        Self: Sized,
+    {
+        WithStatus::new(self, status)
+    }
 
     /// Lists a response in the docs that the types cannot show, such as a status chosen at runtime.
     #[must_use]
@@ -109,7 +140,7 @@ macro_rules! impl_handler {
                             }
                             response
                         }
-                        Err(rejection) => rejection,
+                        Err(rejection) => own_status(rejection),
                     }
                 }
             }

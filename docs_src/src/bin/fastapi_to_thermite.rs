@@ -41,9 +41,9 @@ async fn read_item(
     Ok(Json(ItemRead { item_id, q }))
 }
 
-#[post("/items")]
-async fn create_item(Json(item): Json<Item>) -> (StatusCode, Json<Item>) {
-    (StatusCode::CREATED, Json(item))
+#[post("/items", status = 201)]
+async fn create_item(Json(item): Json<Item>) -> Json<Item> {
+    Json(item)
 }
 
 fn app() -> Result<App, RouteError> {

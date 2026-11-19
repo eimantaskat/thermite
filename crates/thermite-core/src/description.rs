@@ -2,10 +2,11 @@ mod response;
 
 use std::fmt;
 
-use http::{HeaderName, Method};
+use http::{HeaderName, Method, StatusCode};
 use serde_json::Value;
 
 use crate::decoder::{BodyDecoder, Decoder};
+use crate::response::allows_body;
 use crate::schema::{Field, Schema};
 use crate::security::SecuritySchemeDescription;
 pub use response::ResponseDescription;
@@ -156,6 +157,36 @@ impl RouteDescription {
     #[must_use]
     pub fn response(mut self, response: ResponseDescription) -> Self {
         self.responses.push(response);
+        self
+    }
+
+    /// Lists the route's success at `status`, like FastAPI's `status_code`: the responses listed at 200 so far move to it.
+    ///
+    /// When none was listed, the docs get a "Successful Response" at `status` in place of the
+    /// default 200, without a body when `status` is sent without one, such as 204.
+    #[must_use]
+    pub fn with_status(mut self, status: StatusCode) -> Self {
+        self.responses = self
+            .responses
+            .into_iter()
+            .map(|response| match response.status() {
+                StatusCode::OK => response.with_status(status),
+                _ => response,
+            })
+            .collect();
+        if !self
+            .responses
+            .iter()
+            .any(|response| response.status() == status)
+        {
+            let success = ResponseDescription::new(status, "Successful Response");
+            let success = if allows_body(status) {
+                success.with_schema(Schema::any())
+            } else {
+                success
+            };
+            self.responses.insert(0, success);
+        }
         self
     }
 

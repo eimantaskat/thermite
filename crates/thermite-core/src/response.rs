@@ -17,6 +17,13 @@ pub(crate) fn json_response(status: StatusCode, body: impl Into<Bytes>) -> Respo
     response
 }
 
+// not a 1xx, a 204 or a 304, which HTTP sends without a body
+pub(crate) fn allows_body(status: StatusCode) -> bool {
+    !(status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED)
+}
+
 pub(crate) fn internal_server_error() -> Response {
     plain_text(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
 }
@@ -52,6 +59,20 @@ pub fn response_error(response: &Response) -> Option<&(dyn Error + Send + Sync +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_1xx_204_or_304_is_sent_without_a_body() {
+        let without: Vec<_> = (100..600)
+            .filter_map(|code| StatusCode::from_u16(code).ok())
+            .filter(|status| !allows_body(*status))
+            .map(|status| status.as_u16())
+            .collect();
+
+        assert_eq!(
+            without,
+            [(100..200).collect::<Vec<_>>(), vec![204, 304]].concat()
+        );
+    }
 
     #[test]
     fn a_response_answers_no_error_until_one_is_attached() {

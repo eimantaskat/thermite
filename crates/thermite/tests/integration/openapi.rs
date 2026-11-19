@@ -566,6 +566,57 @@ async fn documents_responses_added_by_hand_to_a_route_that_still_runs() -> TestR
     Ok(())
 }
 
+async fn echo_tag(Json(tag): Json<Tag>) -> Json<Tag> {
+    Json(tag)
+}
+
+#[tokio::test]
+async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult {
+    let app = App::new()
+        .post("/tags", echo_tag.status(StatusCode::CREATED))?
+        .delete(
+            "/tags",
+            (|_: Json<Tag>| async {})
+                .status(StatusCode::NO_CONTENT)
+                .response(StatusCode::NOT_FOUND, "Tag not found"),
+        )?
+        .put("/text", (|| async { "set" }).status(StatusCode::ACCEPTED))?;
+    let server = RunningServer::start(app).await?;
+    let client = reqwest::Client::new();
+
+    let invalid = client.post(server.url("/tags")).body("{}").send().await?;
+    let document = document(&server).await?;
+    server.stop().await?;
+
+    let tag = json!({
+        "description": "Successful Response",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tag"}}}
+    });
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        document["paths"]["/tags"]["post"]["responses"],
+        json!({
+            "201": tag,
+            "413": content_too_large_response(),
+            "422": validation_error_response()
+        })
+    );
+    assert_eq!(
+        document["paths"]["/tags"]["delete"]["responses"],
+        json!({
+            "204": {"description": "Successful Response"},
+            "404": {"description": "Tag not found"},
+            "413": content_too_large_response(),
+            "422": validation_error_response()
+        })
+    );
+    assert_eq!(
+        document["paths"]["/text"]["put"]["responses"],
+        json!({"202": successful_response()})
+    );
+    Ok(())
+}
+
 #[derive(Serialize, Model)]
 struct Problem {
     message: String,

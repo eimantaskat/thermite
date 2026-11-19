@@ -1,8 +1,8 @@
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use thermite::{
-    App, Method, Model, Path, RouteError, Router, StatusCode, TestClient, delete, get, head,
-    options, patch, post, put, routes, trace,
+    App, HttpError, Json, Method, Model, Path, RouteError, Router, StatusCode, TestClient, delete,
+    get, head, options, patch, post, put, routes, trace,
 };
 
 use crate::support::TestResult;
@@ -202,4 +202,138 @@ fn reports_a_path_the_core_rejects_when_the_routes_are_added() {
         Err(RouteError::MissingLeadingSlash { path }) if path == "items"
     ));
     assert!(matches!(conflict, Err(RouteError::Conflict { .. })));
+}
+
+#[derive(Serialize, Deserialize, Model)]
+struct Item {
+    name: String,
+}
+
+#[derive(Serialize, Model)]
+struct Conflict {
+    detail: String,
+}
+
+#[post("/items", status = 201)]
+async fn create_item(Json(item): Json<Item>) -> Result<Json<Item>, HttpError> {
+    if item.name == "taken" {
+        return Err(HttpError::new(StatusCode::CONFLICT, "Taken"));
+    }
+    Ok(Json(item))
+}
+
+#[delete(
+    "/items/{item_id}",
+    status = StatusCode::NO_CONTENT,
+    responses(
+        404 = "Item not found",
+        StatusCode::CONFLICT = ("Item in use", Conflict),
+    ),
+)]
+async fn delete_item(Path(path): Path<ItemPath>) -> Result<(), HttpError> {
+    match path.item_id {
+        1 => Ok(()),
+        _ => Err(HttpError::new(StatusCode::NOT_FOUND, "Item not found")),
+    }
+}
+
+#[get("/items", responses(200 = ("Every item", Item)))]
+async fn list_items() -> Json<Vec<String>> {
+    Json(Vec::new())
+}
+
+#[tokio::test]
+async fn answers_returned_data_with_the_status_the_attribute_gives() -> TestResult {
+    let app = App::new().routes(routes![create_item, delete_item])?;
+    let client = TestClient::start(app).await?;
+
+    let created = client
+        .post("/items")
+        .json(&json!({"name": "hammer"}))
+        .send()
+        .await?;
+    let taken = client
+        .post("/items")
+        .json(&json!({"name": "taken"}))
+        .send()
+        .await?;
+    let deleted = client.delete("/items/1").send().await?;
+    let missing = client.delete("/items/2").send().await?;
+    client.stop().await;
+
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(created.text()?, r#"{"name":"hammer"}"#);
+    assert_eq!(taken.status(), StatusCode::CONFLICT);
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn documents_the_status_and_responses_the_attribute_lists() -> TestResult {
+    let app = App::new().routes(routes![create_item, delete_item, list_items])?;
+    let client = TestClient::start(app).await?;
+
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+    client.stop().await;
+
+    let responses = |path: &str, method: &str| document["paths"][path][method]["responses"].clone();
+    let statuses = |responses: &Value| -> Vec<String> {
+        responses
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.keys().cloned())
+            .collect()
+    };
+    let created = responses("/items", "post");
+    let deleted = responses("/items/{item_id}", "delete");
+    let listed = responses("/items", "get");
+    assert_eq!(statuses(&created), ["201", "413", "422"]);
+    assert_eq!(
+        created["201"]["content"]["application/json"]["schema"],
+        json!({"$ref": "#/components/schemas/Item"})
+    );
+    assert_eq!(statuses(&deleted), ["204", "404", "409", "422"]);
+    assert_eq!(
+        deleted["204"],
+        json!({"description": "Successful Response"})
+    );
+    assert_eq!(deleted["404"], json!({"description": "Item not found"}));
+    assert_eq!(
+        deleted["409"],
+        json!({
+            "description": "Item in use",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict"}}}
+        })
+    );
+    // a 200 listed by `responses` is merged with the output's, as any two at one status are
+    assert_eq!(
+        listed,
+        json!({
+            "200": {
+                "description": "Successful Response or Every item",
+                "content": {"application/json": {"schema": {"anyOf": [
+                    {"type": "array", "items": {"type": "string"}},
+                    {"$ref": "#/components/schemas/Item"}
+                ]}}}
+            }
+        })
+    );
+    Ok(())
+}
+
+// FastAPI refuses a response model on a 204 route too
+#[post("/items/echo", status = 204)]
+async fn echo_item(Json(item): Json<Item>) -> Json<Item> {
+    Json(item)
+}
+
+#[test]
+fn refuses_a_returned_body_at_a_status_sent_without_one() {
+    let added = App::new().routes(routes![echo_item]);
+
+    assert_eq!(
+        added.err().map(|error| error.to_string()),
+        Some("`/items/echo` lists a body for 204 No Content, a status sent without one".to_owned())
+    );
 }

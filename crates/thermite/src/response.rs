@@ -6,6 +6,20 @@ use thermite_core::{Response, ResponseDescription, RouteDescription};
 
 pub(crate) const SUCCESSFUL_RESPONSE: &str = "Successful Response";
 
+// on returned data only, whose status a route's `status` replaces as FastAPI's `status_code` does
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DefaultStatus;
+
+pub(crate) fn returned_data(mut response: Response) -> Response {
+    response.extensions_mut().insert(DefaultStatus);
+    response
+}
+
+pub(crate) fn own_status(mut response: Response) -> Response {
+    response.extensions_mut().remove::<DefaultStatus>();
+    response
+}
+
 /// What a handler can return, turned into the response.
 ///
 /// It is implemented for [`Json`](crate::Json), text, a [`StatusCode`], `()`, a
@@ -22,9 +36,10 @@ pub trait IntoResponse {
     fn into_response(self) -> Response;
 }
 
+// a response the handler builds keeps its status, even one built from returned data
 impl IntoResponse for Response {
     fn into_response(self) -> Response {
-        self
+        own_status(self)
     }
 }
 
@@ -44,7 +59,7 @@ impl IntoResponse for () {
     }
 
     fn into_response(self) -> Response {
-        Response::default()
+        returned_data(Response::default())
     }
 }
 
@@ -58,13 +73,13 @@ impl IntoResponse for StatusCode {
 
 impl IntoResponse for &'static str {
     fn into_response(self) -> Response {
-        plain_text(Response::new(self.into()))
+        returned_data(plain_text(Response::new(self.into())))
     }
 }
 
 impl IntoResponse for String {
     fn into_response(self) -> Response {
-        plain_text(Response::new(self.into()))
+        returned_data(plain_text(Response::new(self.into())))
     }
 }
 
@@ -84,7 +99,7 @@ impl<Body: IntoResponse> IntoResponse for (StatusCode, Body) {
         if response.status().is_success() {
             *response.status_mut() = status;
         }
-        response
+        own_status(response)
     }
 }
 
@@ -98,7 +113,7 @@ impl<Success: IntoResponse, Failure: IntoResponse> IntoResponse for Result<Succe
     fn into_response(self) -> Response {
         match self {
             Ok(success) => success.into_response(),
-            Err(failure) => failure.into_response(),
+            Err(failure) => own_status(failure.into_response()),
         }
     }
 }

@@ -1,8 +1,9 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use syn::{Error, ItemFn, LitStr};
+use syn::{Error, ItemFn};
 
 use crate::attributes_named;
+use crate::route_arguments::RouteArguments;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RouteKind<'method> {
@@ -12,10 +13,11 @@ pub(crate) enum RouteKind<'method> {
 
 pub(crate) fn expand(
     kind: RouteKind<'_>,
-    path: TokenStream,
+    arguments: TokenStream,
     function: TokenStream,
 ) -> syn::Result<TokenStream> {
-    let path: LitStr = syn::parse2(path)?;
+    let arguments: RouteArguments = syn::parse2(arguments)?;
+    let path = &arguments.path;
     let function: ItemFn = syn::parse2(function)?;
     let signature = &function.sig;
     if let Some(receiver) = signature.receiver() {
@@ -35,9 +37,18 @@ pub(crate) fn expand(
     let route = match kind {
         RouteKind::Method(method) => {
             let method = Ident::new(method, Span::call_site());
-            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #name) }
+            let handler = handler(&arguments, name);
+            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) }
         }
-        RouteKind::WebSocket => quote! { ::thermite::Route::websocket(#path, #name) },
+        RouteKind::WebSocket => {
+            if let Some(setting) = arguments.first_setting {
+                return Err(Error::new(
+                    setting,
+                    "a WebSocket route takes only its path, since it answers no status",
+                ));
+            }
+            quote! { ::thermite::Route::websocket(#path, #name) }
+        }
     };
     let conditions: Vec<_> = attributes_named(&function.attrs, "cfg").collect();
     // a braced struct lives only in the type namespace, so it can share the function's name
@@ -58,6 +69,24 @@ pub(crate) fn expand(
             }
         }
     })
+}
+
+// the status goes on first, so a 200 listed by `responses` is not moved to it
+fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
+    let mut handler = quote!(#name);
+    if let Some(status) = &arguments.status {
+        handler = quote!(::thermite::Handler::status(#handler, #status));
+    }
+    for response in &arguments.responses {
+        let status = &response.status;
+        let description = &response.description;
+        handler = if let Some(body) = &response.body {
+            quote!(::thermite::Handler::response_with_body::<#body>(#handler, #status, #description))
+        } else {
+            quote!(::thermite::Handler::response(#handler, #status, #description))
+        };
+    }
+    handler
 }
 
 #[cfg(test)]
@@ -134,6 +163,70 @@ mod tests {
     }
 
     #[test]
+    fn wraps_the_handler_in_its_status_then_its_responses_in_order() {
+        let function = quote! {
+            async fn create_item() {}
+        };
+        let arguments = quote! {
+            "/items",
+            status = StatusCode::CREATED,
+            responses(404 = "Missing", 409 = ("Taken", Conflict))
+        };
+
+        let (missing, taken) = (status_tokens(404), status_tokens(409));
+        let expected = quote! {
+            ::thermite::Route::new(
+                ::thermite::Method::GET,
+                "/items",
+                ::thermite::Handler::response_with_body::<Conflict>(
+                    ::thermite::Handler::response(
+                        ::thermite::Handler::status(create_item, StatusCode::CREATED),
+                        #missing,
+                        "Missing"
+                    ),
+                    #taken,
+                    "Taken"
+                )
+            )
+        };
+        assert!(expanded(arguments, function).contains(&expected.to_string()));
+    }
+
+    fn status_tokens(number: u16) -> TokenStream {
+        quote! {
+            const {
+                match ::thermite::StatusCode::from_u16(#number) {
+                    ::core::result::Result::Ok(status) => status,
+                    ::core::result::Result::Err(_) => ::thermite::StatusCode::OK,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_status_or_responses_on_a_websocket_route() {
+        for arguments in [
+            quote!("/chat", status = 101),
+            quote!("/chat", responses(403 = "Refused")),
+        ] {
+            let error = expand(
+                RouteKind::WebSocket,
+                arguments,
+                quote!(
+                    async fn chat() {}
+                ),
+            )
+            .unwrap_err()
+            .to_string();
+
+            assert_eq!(
+                error,
+                "a WebSocket route takes only its path, since it answers no status"
+            );
+        }
+    }
+
+    #[test]
     fn leaves_out_the_route_wherever_the_function_is_left_out() {
         let function = quote! {
             #[cfg(feature = "admin")]
@@ -161,7 +254,10 @@ mod tests {
             error(quote!(home), function.clone()),
             "expected string literal"
         );
-        assert_eq!(error(quote!("/", "/home"), function), "unexpected token");
+        assert_eq!(
+            error(quote!("/", "/home"), function),
+            "expected `status = ...` or `responses(...)`"
+        );
     }
 
     #[test]

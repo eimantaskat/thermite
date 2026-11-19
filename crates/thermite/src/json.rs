@@ -13,7 +13,7 @@ use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::rejection::ModelMismatch;
 use crate::response::{
-    IntoResponse, SUCCESSFUL_RESPONSE, internal_server_error, with_content_type,
+    IntoResponse, SUCCESSFUL_RESPONSE, internal_server_error, returned_data, with_content_type,
 };
 
 /// A JSON body: as an argument, the request body validated against `T`'s model; as an output, `T` answered as JSON.
@@ -80,7 +80,10 @@ impl<T: Serialize + ToSchema> IntoResponse for Json<T> {
 
     fn into_response(self) -> Response {
         match serde_json::to_vec(&self.0) {
-            Ok(body) => with_content_type(Response::new(body.into()), "application/json"),
+            Ok(body) => returned_data(with_content_type(
+                Response::new(body.into()),
+                "application/json",
+            )),
             Err(error) => {
                 tracing::error!("`{}` does not serialize to JSON: {error}", type_name::<T>());
                 internal_server_error()

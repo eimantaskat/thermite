@@ -5,6 +5,7 @@ use crate::description::{
     Body, BodyEncoding, Declarations, Parameter, ParameterLocation, ResponseDescription,
     RouteDescription,
 };
+use crate::response::allows_body;
 use crate::route_error::{RouteError, SchemaLocation};
 use crate::schema::Schema;
 use crate::security::SecuritySchemeDescription;
@@ -57,6 +58,12 @@ pub(super) fn check_description(
     }
     for response in &responses {
         if let Some(schema) = response.schema() {
+            if !allows_body(response.status()) {
+                return Err(RouteError::BodyForBodilessStatus {
+                    path,
+                    status: response.status(),
+                });
+            }
             check_schema(schema, SchemaLocation::Response(response.status()), &path)?;
         }
     }
@@ -724,6 +731,39 @@ mod tests {
             })
         );
         assert_eq!(check(&repeated), Ok(()));
+    }
+
+    #[test]
+    fn rejects_a_body_for_a_status_sent_without_one() {
+        for status in [
+            StatusCode::CONTINUE,
+            StatusCode::NO_CONTENT,
+            StatusCode::NOT_MODIFIED,
+        ] {
+            let listed = items("/items").response(
+                ResponseDescription::new(status, "Nothing").with_schema(Schema::integer()),
+            );
+            let moved = items("/items")
+                .response(
+                    ResponseDescription::new(StatusCode::OK, "Successful Response")
+                        .with_schema(Schema::integer()),
+                )
+                .with_status(status);
+
+            for description in [listed, moved] {
+                assert_eq!(
+                    check(&description),
+                    Err(RouteError::BodyForBodilessStatus {
+                        path: "/items".to_owned(),
+                        status
+                    })
+                );
+            }
+        }
+        let without_body = items("/items")
+            .response(ResponseDescription::new(StatusCode::NO_CONTENT, "Deleted"))
+            .with_status(StatusCode::NO_CONTENT);
+        assert!(check(&without_body).is_ok());
     }
 
     #[test]

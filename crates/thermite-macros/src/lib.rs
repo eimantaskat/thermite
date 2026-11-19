@@ -7,6 +7,7 @@ mod model;
 mod model_attributes;
 mod rename_rule;
 mod route;
+mod route_arguments;
 mod security_scheme;
 mod serde_attributes;
 
@@ -58,6 +59,13 @@ macro_rules! method_attributes {
         #[doc = "`{name}` segments are path parameters. The function's name gives the route's"]
         #[doc = "summary and operation id in the docs, and [`routes!`](../thermite/macro.routes.html)"]
         #[doc = "collects it into an app or router."]
+        #[doc = ""]
+        #[doc = "After the path, `status = 201` (or a `StatusCode`) sends the data the handler returns"]
+        #[doc = "with that status and lists it there in the docs, like FastAPI's `status_code=`, as"]
+        #[doc = "[`Handler::status`](../thermite/trait.Handler.html#method.status) does."]
+        #[doc = "`responses(404 = \"Item not found\", 409 = (\"Taken\", Conflict))` lists more responses in"]
+        #[doc = "the docs, each a status and a description, with a body type in parentheses, like"]
+        #[doc = "FastAPI's `responses=`."]
         #[doc = ""]
         #[doc = "```"]
         #[doc = concat!("use thermite::{App, RouteError, ", stringify!($name), ", routes};")]
@@ -119,7 +127,8 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 /// Makes an async fn the handler of a WebSocket route at the path given, like FastAPI's `@app.websocket`.
 ///
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
-/// returns `()` or `Result<(), WebSocketDisconnect>`.
+/// returns `()` or `Result<(), WebSocketDisconnect>`. The attribute takes only the path, since a
+/// WebSocket answers no status of its own.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

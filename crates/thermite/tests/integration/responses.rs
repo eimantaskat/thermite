@@ -1,7 +1,12 @@
+use std::future::{Future, ready};
+
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
 use thermite::http::header::CONTENT_TYPE;
-use thermite::{App, Json, Model, Schema, StatusCode, ToSchema};
+use thermite::{
+    App, Arguments, FromRequest, Handler, IntoResponse, Json, Model, Request, Response, Schema,
+    StatusCode, TestClient, ToSchema,
+};
 
 use crate::support::{RunningServer, TestResult};
 
@@ -82,4 +87,128 @@ async fn answers_500_when_a_json_response_does_not_serialize() -> TestResult {
         assert_eq!(response.text().await?, "Internal Server Error");
     }
     server.stop().await
+}
+
+#[tokio::test]
+async fn a_route_status_answers_returned_data_with_it() -> TestResult {
+    let app = App::new()
+        .post(
+            "/items",
+            (|| async { Json(Created { id: 7 }) }).status(StatusCode::CREATED),
+        )?
+        .post("/text", (|| async { "made" }).status(StatusCode::CREATED))?
+        .delete("/items", (|| async {}).status(StatusCode::NO_CONTENT))?
+        .delete(
+            "/text",
+            (|| async { "gone" }).status(StatusCode::NO_CONTENT),
+        )?;
+    let client = TestClient::start(app).await?;
+
+    let json = client.post("/items").send().await?;
+    let text = client.post("/text").send().await?;
+    let empty = client.delete("/items").send().await?;
+    let emptied = client.delete("/text").send().await?;
+
+    assert_eq!(json.status(), StatusCode::CREATED);
+    assert_eq!(json.headers()[CONTENT_TYPE], "application/json");
+    assert_eq!(json.text()?, r#"{"id":7}"#);
+    assert_eq!(text.status(), StatusCode::CREATED);
+    assert_eq!(text.text()?, "made");
+    assert_eq!(empty.status(), StatusCode::NO_CONTENT);
+    assert_eq!(emptied.status(), StatusCode::NO_CONTENT);
+    assert_eq!(emptied.text()?, "");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_route_status_leaves_a_status_the_handler_chose_itself() -> TestResult {
+    let app = App::new()
+        .post(
+            "/accepted",
+            (|| async { (StatusCode::ACCEPTED, Json(Created { id: 7 })) })
+                .status(StatusCode::CREATED),
+        )?
+        .post(
+            "/built",
+            (|| async { Response::new("by hand".into()) }).status(StatusCode::CREATED),
+        )?
+        .post(
+            "/missing",
+            (|| async { find(2) }).status(StatusCode::CREATED),
+        )?
+        .post("/found", (|| async { find(1) }).status(StatusCode::CREATED))?
+        .post(
+            "/broken",
+            (|| async { Json(Unserializable) }).status(StatusCode::CREATED),
+        )?;
+    let client = TestClient::start(app).await?;
+
+    let accepted = client.post("/accepted").send().await?;
+    let built = client.post("/built").send().await?;
+    let missing = client.post("/missing").send().await?;
+    let found = client.post("/found").send().await?;
+    let broken = client.post("/broken").send().await?;
+
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    assert_eq!(built.status(), StatusCode::OK);
+    assert_eq!(built.text()?, "by hand");
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(found.status(), StatusCode::CREATED);
+    assert_eq!(broken.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    client.stop().await;
+    Ok(())
+}
+
+struct Refused;
+
+impl FromRequest for Refused {
+    type Rejection = &'static str;
+
+    fn from_request(
+        _: &Request,
+        _: &Arguments,
+    ) -> impl Future<Output = Result<Self, &'static str>> + Send {
+        ready(Err("refused"))
+    }
+}
+
+#[tokio::test]
+async fn a_route_status_leaves_responses_built_from_data_and_failures() -> TestResult {
+    let app = App::new()
+        .post(
+            "/moved",
+            (|| async {
+                let mut response = Json(Created { id: 7 }).into_response();
+                *response.status_mut() = StatusCode::NOT_FOUND;
+                response
+            })
+            .status(StatusCode::CREATED),
+        )?
+        .post(
+            "/built",
+            (|| async { Json(Created { id: 7 }).into_response() }).status(StatusCode::CREATED),
+        )?
+        .post(
+            "/failed",
+            (|| async { Err::<Json<Created>, _>("failed") }).status(StatusCode::CREATED),
+        )?
+        .post(
+            "/refused",
+            (|_: Refused| async {}).status(StatusCode::CREATED),
+        )?;
+    let client = TestClient::start(app).await?;
+
+    let moved = client.post("/moved").send().await?;
+    let built = client.post("/built").send().await?;
+    let failed = client.post("/failed").send().await?;
+    let refused = client.post("/refused").send().await?;
+
+    assert_eq!(moved.status(), StatusCode::NOT_FOUND);
+    assert_eq!(built.status(), StatusCode::OK);
+    assert_eq!(failed.status(), StatusCode::OK);
+    assert_eq!(refused.status(), StatusCode::OK);
+    assert_eq!(refused.text()?, "refused");
+    client.stop().await;
+    Ok(())
 }

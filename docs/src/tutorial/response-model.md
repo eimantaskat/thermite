@@ -57,24 +57,19 @@ A returned `String` is sent as plain text, where FastAPI's `return "x"` sends th
 
 ## Status codes
 
-FastAPI's `status_code=201` is a status returned beside the body:
+FastAPI's `status_code=201` is `status = 201` on the route attribute:
 
 ```rust
 {{#include ../../../docs_src/src/bin/response_model.rs:status}}
 ```
 
-`StatusCode` holds the named statuses, `StatusCode::CREATED` for 201, `StatusCode::NO_CONTENT` for 204 and so on.
+The `Item` the handler returns is sent with a 201.
+The status can also be one of `StatusCode`'s named constants, `status = StatusCode::CREATED`, as FastAPI's `status.HTTP_201_CREATED`; a number that is not a status, such as `status = 42`, does not compile.
+As in FastAPI, the route's status applies to the data a handler returns, a `Json`, text or `()`; an error keeps its own status, and so does a status the handler picks as it runs, with `(StatusCode, body)` or a `Response`.
+A stream also keeps its 200, as in FastAPI, though the docs list it at the route's status.
+A status sent without a body, such as `status = 204`, is sent without one.
 
-A handler could choose the status as it runs, so Thermite can't tell from the type which one it sends, and the docs would list none.
-`response_with_body` says it for the docs:
-
-```rust
-{{#include ../../../docs_src/src/bin/response_model.rs:app}}
-```
-
-`response_with_body::<Item>(status, description)` lists a response with `Item`'s schema; `response(status, description)` lists one without a body, such as a 204.
-They come from the `Handler` trait, which every handler function implements. A trait's methods can only be called where the trait is imported, which is why `Handler` is in the `use` line.
-The docs now list a 201 and no 200, beside the 413 and 422 any route with a body can answer:
+The docs list the 201 in place of the 200, beside the 413 and 422 any route with a body can answer:
 
 ```json
 "201": {
@@ -87,7 +82,17 @@ The docs now list a 201 and no 200, beside the 413 and 422 any route with a body
 }
 ```
 
-The `#[post]` attribute takes only the path for now, so a route that lists responses by hand is added with `.post(path, handler)`, which every method has: `.get`, `.put`, `.delete` and the rest.
+## Other responses in the docs
+
+A handler can answer statuses its types don't show, such as a 404 from a `Response` it builds; FastAPI's `responses=` lists them, and so does `responses(...)` on the attribute:
+
+```rust
+{{#include ../../../docs_src/src/bin/response_model.rs:responses}}
+```
+
+Each entry is a status, a number or a `StatusCode`, and a description, with the body's type beside it in parentheses when the response has one.
+A route added without an attribute, with `.post(path, handler)`, gets the same from the `Handler` trait: `handler.status(StatusCode::CREATED)`, `.response(status, description)` and `.response_with_body::<T>(status, description)`.
+A trait's methods can only be called where the trait is imported, so these need `Handler` in the `use` line.
 
 ## Testing it
 
