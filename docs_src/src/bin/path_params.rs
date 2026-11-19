@@ -46,9 +46,43 @@ async fn read_current_user() -> Json<User> {
 }
 // ANCHOR_END: users
 
+// ANCHOR: models
+#[derive(Deserialize, Serialize, Model)]
+#[serde(rename_all = "lowercase")]
+enum ModelName {
+    Alexnet,
+    Resnet,
+    Lenet,
+}
+
+#[derive(Deserialize, Model)]
+struct ModelPath {
+    model_name: ModelName,
+}
+
+#[derive(Serialize, Model)]
+struct ModelMessage {
+    model_name: ModelName,
+    message: String,
+}
+
+#[get("/models/{model_name}")]
+async fn get_model(Path(ModelPath { model_name }): Path<ModelPath>) -> Json<ModelMessage> {
+    let message = match model_name {
+        ModelName::Alexnet => "Deep Learning FTW!",
+        ModelName::Lenet => "LeCNN all the images",
+        ModelName::Resnet => "Have some residuals",
+    };
+    Json(ModelMessage {
+        model_name,
+        message: message.to_owned(),
+    })
+}
+// ANCHOR_END: models
+
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![read_item, read_user, read_current_user])
+    App::new().routes(routes![read_item, read_user, read_current_user, get_model])
 }
 // ANCHOR_END: app
 
@@ -139,6 +173,38 @@ mod shown_tests {
                 "schema": {"type": "integer", "title": "Item Id"}
               }
             ])
+        );
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_model_name_is_one_of_the_enum_values() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let alexnet = client.get("/models/alexnet").send().await?;
+        let vgg = client.get("/models/vgg").send().await?;
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+        assert_eq!(
+            alexnet.text()?,
+            r#"{"model_name":"alexnet","message":"Deep Learning FTW!"}"#
+        );
+        assert_eq!(
+            vgg.text()?,
+            concat!(
+                r#"{"detail":[{"type":"enum","loc":["path","model_name"],"#,
+                r#""msg":"Input should be 'alexnet', 'resnet' or 'lenet'","input":"vgg","#,
+                r#""ctx":{"expected":"'alexnet', 'resnet' or 'lenet'"}}]}"#
+            )
+        );
+        assert_eq!(
+            openapi["components"]["schemas"]["ModelName"],
+            json!({"enum": ["alexnet", "resnet", "lenet"], "title": "ModelName", "type": "string"})
+        );
+        assert_eq!(
+            openapi["paths"]["/models/{model_name}"]["get"]["parameters"][0]["schema"],
+            json!({"$ref": "#/components/schemas/ModelName"})
         );
         client.stop().await;
         Ok(())

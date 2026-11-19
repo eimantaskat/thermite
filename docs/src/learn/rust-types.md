@@ -34,7 +34,7 @@ In Rust the same mistake doesn't compile: `+` on a `String` takes only text.
 
 | Python | Rust | Notes |
 | --- | --- | --- |
-| `int` | `i64` | Rust also has `i32`, `u8`, `u64` and others; Thermite's models take `i64` |
+| `int` | `i64` | Rust also has `i32`, `u8`, `u64` and others, which a model keeps to their range |
 | `float` | `f64` | |
 | `bool` | `bool` | `true` and `false`, in lowercase |
 | `str` | `String`, or `&str` when borrowed | Always UTF-8 |
@@ -63,7 +63,7 @@ A type with another inside it is written with angle brackets: `Vec<String>` is P
 | `set[str]` | `HashSet<String>` |
 | `dict[str, float]` | `HashMap<String, f64>` |
 
-Sets and maps are in `std::collections`, and they have no schema in Thermite yet, so a model can't hold one; a handler can still use them inside.
+Sets and maps are in `std::collections`, and a model can hold them, as [Extra data types](../tutorial/extra-data-types.md) shows.
 
 ## Optional values
 
@@ -114,11 +114,11 @@ As in Pydantic, a value that is close enough is converted: a request to `POST /u
 answers
 
 ```json
-{"id":123,"name":"John Doe","signup_ts":"2017-06-01 12:22","friends":[1,2,3]}
+{"id":123,"name":"John Doe","signup_ts":"2017-06-01T12:22:00","friends":[1,2,3]}
 ```
 
 The text `"123"` became the number `123`, and one that can't be read as a number answers 422, as [Request body](../tutorial/body.md) shows.
-Dates have no type yet, so `signup_ts` stays text.
+`signup_ts` is a `NaiveDateTime` from the [chrono](https://docs.rs/chrono) crate, a date and time without a time zone, which [Extra data types](../tutorial/extra-data-types.md) covers.
 
 ```rust
 {{#include ../../../docs_src/src/bin/rust_types.rs:app}}

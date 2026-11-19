@@ -17,6 +17,8 @@ thermite-macros = { path = "crates/thermite-macros" }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.1"
+# dates and times for models, behind thermite's `chrono` feature; only the types are needed
+chrono = { version = "0.4.45", default-features = false }
 # async_tokio for awaiting in benchmarks; plotters and rayon only draw charts and analyse in parallel
 criterion = { version = "0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 # random session tokens for the full example, already built for argon2
@@ -48,6 +50,8 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # logs for the full example, without colours so they read well in container logs
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 trybuild = "1.0.122"
+# UUIDs for models, behind thermite's `uuid` feature; only the type is needed
+uuid = { version = "1.25.0", default-features = false }
 
 # a password takes seconds to hash unoptimized, so the full example's tests would crawl
 [profile.dev.package.argon2]

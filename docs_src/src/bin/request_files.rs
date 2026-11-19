@@ -15,7 +15,7 @@ struct Upload {
 struct Uploaded {
     filename: String,
     content_type: Option<String>,
-    size: i64,
+    size: usize,
 }
 
 impl Uploaded {
@@ -23,7 +23,7 @@ impl Uploaded {
         Self {
             filename: file.filename().to_owned(),
             content_type: file.content_type().map(str::to_owned),
-            size: i64::try_from(file.size()).unwrap_or(i64::MAX),
+            size: file.size(),
         }
     }
 }

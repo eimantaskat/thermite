@@ -11,8 +11,12 @@ help: the trait `DefaultValue` is not implemented for `Tag`
    | ^^^^^^^^^^
    = note: give the value instead, as `#[model(default = ...)]`
    = help: the following other types implement trait `DefaultValue`:
+             BTreeMap<std::string::String, T>
+             BTreeSet<T>
+             HashMap<std::string::String, T, State>
+             HashSet<T, State>
              Vec<T>
              bool
              f64
-             i64
-             std::string::String
+             i16
+           and $N others

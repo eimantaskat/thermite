@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+mod enumeration;
 mod model;
 mod model_attributes;
 mod rename_rule;
@@ -23,6 +24,11 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
 /// with type parameters that implement `ToSchema`.
 ///
+/// On an enum of unit variants it implements `ToSchema` instead, as a string enum like
+/// pydantic's `class Color(str, Enum)`: a value must be one of the variants' names, renamed by
+/// serde's `rename` and `rename_all` as serde reads them, and the docs list the names under the
+/// enum's own.
+///
 /// ```
 /// use serde::Deserialize;
 /// use thermite::{Json, Model, post};
@@ -41,6 +47,13 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// #[post("/items")]
 /// async fn create_item(Json(item): Json<Item>) -> String {
 ///     format!("{} x {}", item.quantity, item.name)
+/// }
+///
+/// #[derive(Deserialize, Model)]
+/// #[serde(rename_all = "lowercase")]
+/// enum Size {
+///     Small,
+///     Large,
 /// }
 /// ```
 #[proc_macro_derive(Model, attributes(model))]

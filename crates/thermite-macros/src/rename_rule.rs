@@ -40,7 +40,7 @@ impl RenameRule {
     }
 
     // serde's rules for field names, which start out in snake_case
-    pub(crate) fn apply(self, field: &str) -> String {
+    pub(crate) fn apply_to_field(self, field: &str) -> String {
         match self {
             Self::Lower | Self::Snake => field.to_owned(),
             Self::Upper | Self::ScreamingSnake => field.to_ascii_uppercase(),
@@ -56,6 +56,36 @@ impl RenameRule {
             Self::ScreamingKebab => field.to_ascii_uppercase().replace('_', "-"),
         }
     }
+
+    // serde's rules for enum variants, which start out in PascalCase
+    pub(crate) fn apply_to_variant(self, variant: &str) -> String {
+        match self {
+            Self::Pascal => variant.to_owned(),
+            Self::Lower => variant.to_ascii_lowercase(),
+            Self::Upper => variant.to_ascii_uppercase(),
+            Self::Camel => {
+                let mut characters = variant.chars();
+                characters.next().map_or_else(String::new, |first| {
+                    first.to_ascii_lowercase().to_string() + characters.as_str()
+                })
+            }
+            Self::Snake => snake_case(variant),
+            Self::ScreamingSnake => snake_case(variant).to_ascii_uppercase(),
+            Self::Kebab => snake_case(variant).replace('_', "-"),
+            Self::ScreamingKebab => snake_case(variant).to_ascii_uppercase().replace('_', "-"),
+        }
+    }
+}
+
+fn snake_case(variant: &str) -> String {
+    let mut snake = String::with_capacity(variant.len() + 4);
+    for (index, character) in variant.char_indices() {
+        if index > 0 && character.is_uppercase() {
+            snake.push('_');
+        }
+        snake.push(character.to_ascii_lowercase());
+    }
+    snake
 }
 
 fn pascal_case(field: &str) -> String {
@@ -84,7 +114,7 @@ mod tests {
 
     #[test]
     fn renames_snake_case_fields_like_serde() {
-        let renamed = RULES.map(|(name, rule)| (name, rule.apply("user_id_2")));
+        let renamed = RULES.map(|(name, rule)| (name, rule.apply_to_field("user_id_2")));
 
         assert_eq!(
             renamed,
@@ -103,7 +133,27 @@ mod tests {
 
     #[test]
     fn camel_case_of_only_underscores_is_empty() {
-        assert_eq!(RenameRule::Camel.apply("_"), "");
+        assert_eq!(RenameRule::Camel.apply_to_field("_"), "");
+        assert_eq!(RenameRule::Camel.apply_to_variant(""), "");
+    }
+
+    #[test]
+    fn renames_pascal_case_variants_like_serde() {
+        let renamed = RULES.map(|(name, rule)| (name, rule.apply_to_variant("LightRed2")));
+
+        assert_eq!(
+            renamed,
+            [
+                ("lowercase", "lightred2".to_owned()),
+                ("UPPERCASE", "LIGHTRED2".to_owned()),
+                ("PascalCase", "LightRed2".to_owned()),
+                ("camelCase", "lightRed2".to_owned()),
+                ("snake_case", "light_red2".to_owned()),
+                ("SCREAMING_SNAKE_CASE", "LIGHT_RED2".to_owned()),
+                ("kebab-case", "light-red2".to_owned()),
+                ("SCREAMING-KEBAB-CASE", "LIGHT-RED2".to_owned()),
+            ]
+        );
     }
 
     #[test]

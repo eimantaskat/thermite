@@ -2,6 +2,8 @@ mod app;
 mod background_tasks;
 mod body_decoding;
 mod cors;
+#[cfg(all(feature = "chrono", feature = "uuid"))]
+mod dates_and_uuids;
 mod dependencies;
 mod derive;
 mod exceptions;
@@ -13,6 +15,7 @@ mod openapi;
 mod responses;
 mod route_attributes;
 mod routers;
+mod schema_types;
 mod security;
 mod state;
 mod static_files;

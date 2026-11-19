@@ -17,6 +17,7 @@
 - [Query parameters](tutorial/query-params.md)
 - [Request body](tutorial/body.md)
 - [Nested models](tutorial/nested-models.md)
+- [Extra data types](tutorial/extra-data-types.md)
 - [Header and cookie parameters](tutorial/header-cookie-params.md)
 - [Response models and status codes](tutorial/response-model.md)
 - [Form data](tutorial/request-forms.md)

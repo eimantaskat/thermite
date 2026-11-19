@@ -8,10 +8,12 @@ publish = false
 
 # each file in src/bin is the whole program a page shows, with its tests beside it
 [dependencies]
+chrono = { workspace = true, features = ["serde"] }
 futures-util.workspace = true
 serde = { workspace = true, features = ["derive"] }
-thermite.workspace = true
+thermite = { workspace = true, features = ["chrono", "uuid"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 reqwest.workspace = true

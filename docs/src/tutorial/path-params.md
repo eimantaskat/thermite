@@ -36,7 +36,8 @@ The `3` came in as text, and Thermite parsed it into an `i64` before the handler
 `/items/4.2` fails the same way, since `4.2` is not an integer.
 [Handling errors](handling-errors.md) covers the 422 body in full.
 
-Integers are `i64` and floats `f64`; the other widths, such as `u32`, aren't supported yet.
+Integers are `i64`, Pydantic's `int`, and floats `f64`.
+The other integer types, such as `u8` or `u32`, work too and keep to their range: `/items/300` for a `u8` answers a 422 saying the input "should be less than or equal to 255".
 A text parameter is a `String`.
 
 The docs list the parameter with its type:
@@ -68,6 +69,42 @@ Thermite always tries the fixed segment first, in whatever order the routes are 
 ```rust
 {{#include ../../../docs_src/src/bin/path_params.rs:app}}
 ```
+
+## Predefined values
+
+FastAPI takes a path parameter from a fixed set of values with a `str` `Enum`.
+In Thermite it is a Rust `enum` that derives `Model`:
+
+```rust
+{{#include ../../../docs_src/src/bin/path_params.rs:models}}
+```
+
+A Rust `enum` is a type whose value is exactly one of its variants, here `ModelName::Alexnet`, `ModelName::Resnet` or `ModelName::Lenet`.
+Serde reads each variant from its name, and `#[serde(rename_all = "lowercase")]` makes those names `alexnet`, `resnet` and `lenet`, the values of FastAPI's `ModelName`; `#[serde(rename = "...")]` on a variant picks a name of its own.
+
+`match` takes the variant apart where FastAPI compares with `is` and `==`.
+The compiler checks that every variant has an arm, so a variant added to `ModelName` later doesn't build until `get_model` handles it.
+The `match` only compares `model_name` with each variant and binds nothing out of it, so the value isn't moved and can still go into the response afterwards.
+
+[http://127.0.0.1:8000/models/alexnet](http://127.0.0.1:8000/models/alexnet) answers:
+
+```json
+{"model_name":"alexnet","message":"Deep Learning FTW!"}
+```
+
+Any other value answers a 422 that lists the allowed ones:
+
+```json
+{"detail":[{"type":"enum","loc":["path","model_name"],"msg":"Input should be 'alexnet', 'resnet' or 'lenet'","input":"vgg","ctx":{"expected":"'alexnet', 'resnet' or 'lenet'"}}]}
+```
+
+The docs describe the enum once, under its name, and the parameter refers to it, so Swagger UI offers the three values in a drop-down:
+
+```json
+"ModelName": {"enum": ["alexnet", "resnet", "lenet"], "title": "ModelName", "type": "string"}
+```
+
+An enum derives `Model` only when every variant is a plain name; a variant holding data, such as `Custom(String)`, doesn't compile.
 
 ## Mistakes caught at startup
 

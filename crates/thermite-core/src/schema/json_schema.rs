@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Field, Kind, Presence, Schema};
+use super::{Field, IntegerRange, Kind, Presence, Schema, json_integer};
 
 pub(crate) type JsonSchema = Map<String, Value>;
 
@@ -29,18 +29,19 @@ impl<'schema> Components<'schema> {
             .collect()
     }
 
-    fn model(
+    // a model or an enumeration, described the first time it is met
+    fn named(
         &mut self,
         name: &'schema str,
-        model: &'schema Schema,
-        fields: &'schema [Field],
+        named: &'schema Schema,
+        describe: impl FnOnce(&mut Self) -> Result<JsonSchema, NameConflict>,
     ) -> Result<JsonSchema, NameConflict> {
         match self.schemas.get(name) {
-            Some((Some(known), _)) if *known == model => {}
+            Some((Some(known), _)) if *known == named => {}
             Some(_) => return Err(NameConflict(name.to_owned())),
             None => {
-                let schema = object(fields, Some(name), self)?;
-                self.schemas.insert(name, (Some(model), schema));
+                let schema = describe(self)?;
+                self.schemas.insert(name, (Some(named), schema));
             }
         }
         Ok(reference(name))
@@ -55,18 +56,48 @@ impl Schema {
     ) -> Result<JsonSchema, NameConflict> {
         Ok(match &self.0 {
             Kind::String => of_type("string"),
-            Kind::Integer => of_type("integer"),
+            Kind::Integer(None) => of_type("integer"),
+            Kind::Integer(Some(IntegerRange { minimum, maximum })) => entries([
+                ("maximum", json_integer(*maximum)),
+                ("minimum", json_integer(*minimum)),
+                ("type", "integer".into()),
+            ]),
             Kind::Number => of_type("number"),
             Kind::Boolean => of_type("boolean"),
             Kind::Array(items) => entries([
                 ("items", Value::Object(items.json_schema(components)?)),
                 ("type", "array".into()),
             ]),
+            Kind::Set(items) => entries([
+                ("items", Value::Object(items.json_schema(components)?)),
+                ("type", "array".into()),
+                ("uniqueItems", true.into()),
+            ]),
+            Kind::Map(values) => entries([
+                (
+                    "additionalProperties",
+                    Value::Object(values.json_schema(components)?),
+                ),
+                ("type", "object".into()),
+            ]),
             Kind::Object { name: None, fields } => object(fields, None, components)?,
             Kind::Object {
                 name: Some(name),
                 fields,
-            } => components.model(name, self, fields)?,
+            } => components.named(name, self, |components| {
+                object(fields, Some(name), components)
+            })?,
+            Kind::Enumeration { name, values } => components.named(name, self, |_| {
+                Ok(entries([
+                    ("enum", values.clone().into()),
+                    ("title", name.as_str().into()),
+                    ("type", "string".into()),
+                ]))
+            })?,
+            Kind::Date => of_format("date"),
+            Kind::Time => of_format("time"),
+            Kind::DateTime(_) => of_format("date-time"),
+            Kind::Uuid => of_format("uuid"),
             // the model it repeats encloses it, so the components describe that model
             Kind::Reference(name) => reference(name),
             Kind::Any => JsonSchema::new(),
@@ -153,6 +184,10 @@ fn of_type(name: &str) -> JsonSchema {
     entries([("type", name.into())])
 }
 
+fn of_format(format: &str) -> JsonSchema {
+    entries([("format", format.into()), ("type", "string".into())])
+}
+
 pub(crate) fn entries<const N: usize>(pairs: [(&str, Value); N]) -> JsonSchema {
     pairs
         .into_iter()
@@ -194,6 +229,79 @@ mod tests {
         let (schema, _) = document(&Schema::array(Schema::any()));
 
         assert_eq!(schema, json!({"items": {}, "type": "array"}));
+    }
+
+    #[test]
+    fn describes_the_other_types_as_pydantic_does() {
+        let cases = [
+            (Schema::integer(), json!({"type": "integer"})),
+            (
+                Schema::integer_between(-128, 127),
+                json!({"maximum": 127, "minimum": -128, "type": "integer"}),
+            ),
+            (
+                Schema::integer_between(i128::MIN, i128::MAX),
+                json!({"maximum": u64::MAX, "minimum": i64::MIN, "type": "integer"}),
+            ),
+            (
+                Schema::set(Schema::string()),
+                json!({"items": {"type": "string"}, "type": "array", "uniqueItems": true}),
+            ),
+            (
+                Schema::map(Schema::number()),
+                json!({"additionalProperties": {"type": "number"}, "type": "object"}),
+            ),
+            (Schema::date(), json!({"format": "date", "type": "string"})),
+            (Schema::time(), json!({"format": "time", "type": "string"})),
+            (
+                Schema::date_time(),
+                json!({"format": "date-time", "type": "string"}),
+            ),
+            (
+                Schema::naive_date_time(),
+                json!({"format": "date-time", "type": "string"}),
+            ),
+            (Schema::uuid(), json!({"format": "uuid", "type": "string"})),
+        ];
+
+        for (schema, expected) in cases {
+            assert_eq!(document(&schema).0, expected);
+        }
+    }
+
+    #[test]
+    fn describes_an_enumeration_once_by_name() {
+        let color = Schema::enumeration("Color", ["red", "green"]);
+        let paint = Schema::object([
+            Field::new("main", color.clone()),
+            Field::new("trim", color).with_default("red"),
+        ]);
+
+        let (schema, components) = document(&paint);
+
+        assert_eq!(
+            schema["properties"],
+            json!({
+                "main": {"$ref": "#/components/schemas/Color"},
+                "trim": {"$ref": "#/components/schemas/Color", "default": "red"}
+            })
+        );
+        assert_eq!(
+            components,
+            json!({"Color": {"enum": ["red", "green"], "title": "Color", "type": "string"}})
+        );
+    }
+
+    #[test]
+    fn an_enumeration_and_a_model_cannot_share_a_name() {
+        let model = Schema::model("Color", []);
+        let enumeration = Schema::enumeration("Color", ["red"]);
+        let mut components = Components::default();
+
+        model.json_schema(&mut components).unwrap();
+        let conflict = enumeration.json_schema(&mut components).err();
+
+        assert_eq!(conflict, Some(NameConflict("Color".to_owned())));
     }
 
     #[test]

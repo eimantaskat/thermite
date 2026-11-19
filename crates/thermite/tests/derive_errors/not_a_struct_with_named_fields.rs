@@ -1,9 +1,9 @@
 use thermite::Model;
 
 #[derive(Model)]
-enum Choice {
-    Yes,
-    No,
+enum Shape {
+    Point,
+    Circle(f64),
 }
 
 #[derive(Model)]

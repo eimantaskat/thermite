@@ -30,6 +30,14 @@
 //! ```
 //!
 //! The [user guide](https://eimantaskat.github.io/thermite/) walks through building an app, from first steps to deployment.
+//!
+//! # Features
+//!
+//! Both are off by default, so an app that does not use them does not build their crates.
+//!
+//! - `chrono`: models can hold chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
+//!   `DateTime`, read as pydantic reads dates and times
+//! - `uuid`: models can hold a `Uuid`
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]

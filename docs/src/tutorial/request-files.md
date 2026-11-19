@@ -16,8 +16,7 @@ Uploading `notes.txt`, holding `hello`, answers:
 {"filename":"notes.txt","content_type":"text/plain","size":5}
 ```
 
-`size()` is a `usize`, Rust's type for sizes and indexes, while a field in a response model is an `i64` (the other integer types aren't supported yet).
-`i64::try_from` converts it, failing for a size too large to fit, which can't happen for a file held in memory, so `unwrap_or(i64::MAX)` fills that case in.
+`size()` is a `usize`, Rust's type for sizes and indexes, which a model can hold as it is; the docs list it as an integer from 0 up to the largest `usize`.
 
 `content_type()` returns an `Option<&str>`, borrowed from the file, and `.map(str::to_owned)` turns it into an `Option<String>` the response owns.
 

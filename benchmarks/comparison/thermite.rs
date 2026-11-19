@@ -33,7 +33,7 @@ struct ItemView {
 
 #[derive(Serialize, Model)]
 struct Count {
-    count: i64,
+    count: usize,
 }
 
 #[derive(Serialize, Model)]
@@ -69,9 +69,7 @@ async fn create_item(Json(item): Json<Item>) -> Json<Item> {
 
 #[post("/items/batch")]
 async fn create_items(Json(items): Json<Vec<Item>>) -> Json<Count> {
-    // only i64 has a schema, and no body holds more items than it counts
-    let count = i64::try_from(items.len()).unwrap_or(i64::MAX);
-    Json(Count { count })
+    Json(Count { count: items.len() })
 }
 
 // usage: comparison <address> <worker threads>, where 1 runs everything on one thread

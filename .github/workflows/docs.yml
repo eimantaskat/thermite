@@ -25,7 +25,7 @@ jobs:
           ! grep -E '(ERROR|WARN) ' mdbook.log
       # the API reference is served beside the book, under /api/
       - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --no-deps -p thermite -p thermite-core -p thermite-macros
+      - run: cargo doc --no-deps --all-features -p thermite -p thermite-core -p thermite-macros
         env:
           RUSTDOCFLAGS: -D warnings
       # rustdoc writes no index of its own for several crates, so /api/ leads to thermite's

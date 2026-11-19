@@ -1,10 +1,10 @@
-error: `Model` can only be derived for structs with named fields
- --> tests/derive_errors/not_a_struct_with_named_fields.rs:4:6
+error: an enum deriving `Model` holds only unit variants, read as strings
+ --> tests/derive_errors/not_a_struct_with_named_fields.rs:6:5
   |
-4 | enum Choice {
-  |      ^^^^^^
+6 |     Circle(f64),
+  |     ^^^^^^^^^^^
 
-error: `Model` can only be derived for structs with named fields
+error: `Model` can only be derived for structs with named fields and enums with unit variants
   --> tests/derive_errors/not_a_struct_with_named_fields.rs:10:8
    |
 10 | struct Pair(i64, i64);

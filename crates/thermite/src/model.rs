@@ -1,3 +1,9 @@
+#[cfg(feature = "chrono")]
+mod chrono;
+mod standard;
+#[cfg(feature = "uuid")]
+mod uuid;
+
 use std::any::type_name;
 use std::cell::RefCell;
 
@@ -10,8 +16,11 @@ use thermite_core::{Field, Schema, Value};
 )]
 /// A type with a schema, which validation checks against and the docs show.
 ///
-/// It is implemented for `String`, `i64`, `f64`, `bool`, [`Value`], `Vec<T>` and every [`Model`];
-/// a model's `Option` field is an optional field of the inner type's schema.
+/// It is implemented for `String`, every integer type up to 64 bits, `f64`, `bool`, [`Value`],
+/// `Vec<T>`, `HashSet<T>` and `BTreeSet<T>`, `HashMap<String, T>` and `BTreeMap<String, T>`,
+/// every [`Model`] and every enum deriving it. With the `chrono` feature it is also implemented
+/// for chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and `DateTime`, and with the `uuid`
+/// feature for `Uuid`. A model's `Option` field is an optional field of the inner type's schema.
 pub trait ToSchema {
     /// The type's schema.
     fn schema() -> Schema;
@@ -89,43 +98,6 @@ fn schema_name(type_name: &str) -> String {
     name
 }
 
-impl ToSchema for String {
-    fn schema() -> Schema {
-        Schema::string()
-    }
-}
-
-// other integer widths wait for range constraints, so a validated value always fits
-impl ToSchema for i64 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-
-impl ToSchema for f64 {
-    fn schema() -> Schema {
-        Schema::number()
-    }
-}
-
-impl ToSchema for bool {
-    fn schema() -> Schema {
-        Schema::boolean()
-    }
-}
-
-impl ToSchema for Value {
-    fn schema() -> Schema {
-        Schema::any()
-    }
-}
-
-impl<T: ToSchema> ToSchema for Vec<T> {
-    fn schema() -> Schema {
-        Schema::array(T::schema())
-    }
-}
-
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no plain default",
     label = "`#[model(default)]` needs a type with a plain default",
@@ -135,37 +107,6 @@ impl<T: ToSchema> ToSchema for Vec<T> {
 pub trait DefaultValue {
     /// The default, as a JSON value.
     fn default_value() -> Value;
-}
-
-impl DefaultValue for String {
-    fn default_value() -> Value {
-        Value::from("")
-    }
-}
-
-impl DefaultValue for i64 {
-    fn default_value() -> Value {
-        Value::from(0)
-    }
-}
-
-impl DefaultValue for f64 {
-    fn default_value() -> Value {
-        Value::from(0.0)
-    }
-}
-
-impl DefaultValue for bool {
-    fn default_value() -> Value {
-        Value::from(false)
-    }
-}
-
-// empty whatever the items are, so a list of files, which have no JSON value, takes it too
-impl<T> DefaultValue for Vec<T> {
-    fn default_value() -> Value {
-        Value::Array(Vec::new())
-    }
 }
 
 #[cfg(test)]
@@ -184,19 +125,6 @@ mod tests {
                 Field::new("tags", Vec::<String>::schema()).with_default(Vec::<String>::new()),
             ]
         }
-    }
-
-    #[test]
-    fn maps_rust_types_to_schemas() {
-        assert_eq!(String::schema(), Schema::string());
-        assert_eq!(i64::schema(), Schema::integer());
-        assert_eq!(f64::schema(), Schema::number());
-        assert_eq!(bool::schema(), Schema::boolean());
-        assert_eq!(Value::schema(), Schema::any());
-        assert_eq!(
-            Vec::<Vec<bool>>::schema(),
-            Schema::array(Schema::array(Schema::boolean()))
-        );
     }
 
     struct Page<T>(T);

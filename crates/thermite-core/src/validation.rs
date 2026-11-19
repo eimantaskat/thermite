@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, OnceLock};
 
@@ -21,13 +22,29 @@ pub(crate) enum ErrorKind {
     BoolType,
     BoolParsing,
     ListType,
+    SetType,
+    DictType,
     ModelAttributesType,
     JsonInvalid,
     UploadFileType,
+    GreaterThanEqual,
+    LessThanEqual,
+    Enum,
+    DateType,
+    DateParsing,
+    TimeType,
+    TimeParsing,
+    DatetimeType,
+    DatetimeParsing,
+    DatetimeFromDateParsing,
+    TimezoneAware,
+    TimezoneNaive,
+    UuidType,
+    UuidParsing,
 }
 
 impl ErrorKind {
-    // the same `type` and `msg` pairs that pydantic reports
+    // the same `type` and `msg` pairs that pydantic reports, a `{key}` in the message standing for that key of the context
     fn type_and_message(self) -> (&'static str, &'static str) {
         match self {
             Self::Missing => ("missing", "Field required"),
@@ -57,6 +74,8 @@ impl ErrorKind {
                 "Input should be a valid boolean, unable to interpret input",
             ),
             Self::ListType => ("list_type", "Input should be a valid list"),
+            Self::SetType => ("set_type", "Input should be a valid set"),
+            Self::DictType => ("dict_type", "Input should be a valid dictionary"),
             Self::ModelAttributesType => (
                 "model_attributes_type",
                 "Input should be a valid dictionary or object to extract fields from",
@@ -66,6 +85,41 @@ impl ErrorKind {
                 "value_error",
                 "Value error, Expected UploadFile, received: <class 'str'>",
             ),
+            Self::GreaterThanEqual => (
+                "greater_than_equal",
+                "Input should be greater than or equal to {ge}",
+            ),
+            Self::LessThanEqual => (
+                "less_than_equal",
+                "Input should be less than or equal to {le}",
+            ),
+            Self::Enum => ("enum", "Input should be {expected}"),
+            Self::DateType => ("date_type", "Input should be a valid date"),
+            Self::DateParsing => (
+                "date_parsing",
+                "Input should be a valid date in the format YYYY-MM-DD, {error}",
+            ),
+            Self::TimeType => ("time_type", "Input should be a valid time"),
+            Self::TimeParsing => (
+                "time_parsing",
+                "Input should be in a valid time format, {error}",
+            ),
+            Self::DatetimeType => ("datetime_type", "Input should be a valid datetime"),
+            Self::DatetimeParsing => (
+                "datetime_parsing",
+                "Input should be a valid datetime, {error}",
+            ),
+            Self::DatetimeFromDateParsing => (
+                "datetime_from_date_parsing",
+                "Input should be a valid datetime or date, {error}",
+            ),
+            Self::TimezoneAware => ("timezone_aware", "Input should have timezone info"),
+            Self::TimezoneNaive => ("timezone_naive", "Input should not have timezone info"),
+            Self::UuidType => (
+                "uuid_type",
+                "UUID input should be a string, bytes or UUID object",
+            ),
+            Self::UuidParsing => ("uuid_parsing", "Input should be a valid UUID, {error}"),
         }
     }
 }
@@ -74,6 +128,8 @@ impl ErrorKind {
 enum LocationItem<'text> {
     Source(&'static str),
     Key(&'text Arc<str>),
+    // a key of a map, copied into an error only when one is reported
+    Member(&'text str),
     Index(usize),
 }
 
@@ -169,6 +225,13 @@ impl<'parent> Location<'parent> {
         }
     }
 
+    pub(crate) fn member<'child>(&'child self, key: &'child str) -> Location<'child> {
+        Location {
+            parent: Some(self),
+            item: LocationItem::Member(key),
+        }
+    }
+
     pub(crate) fn index(&self, index: usize) -> Location<'_> {
         Location {
             parent: Some(self),
@@ -185,6 +248,7 @@ impl<'parent> Location<'parent> {
         segments.extend(self.ancestors().map(|location| match location.item {
             LocationItem::Source(source) => Segment::Source(source),
             LocationItem::Key(key) => Segment::Key(Arc::clone(key)),
+            LocationItem::Member(key) => Segment::Key(Arc::from(key)),
             LocationItem::Index(index) => Segment::Index(index),
         }));
         segments.reverse();
@@ -232,8 +296,14 @@ impl ValidationError {
         self
     }
 
+    fn message(&self) -> Cow<'static, str> {
+        let (_, template) = self.kind.type_and_message();
+        render(template, self.context.as_ref())
+    }
+
     fn to_json(&self) -> Value {
-        let (kind, message) = self.kind.type_and_message();
+        let (kind, _) = self.kind.type_and_message();
+        let message = self.message();
         let location: Vec<Value> = self.location.iter().map(Segment::to_json).collect();
         let mut error = json!({
             "type": kind,
@@ -251,7 +321,7 @@ impl ValidationError {
 // written straight from the errors, since building a `Value` per error first doubles the work
 impl fmt::Display for ValidationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (kind, message) = self.kind.type_and_message();
+        let (kind, _) = self.kind.type_and_message();
         write!(formatter, r#"{{"type":"{kind}","loc":["#)?;
         for (index, segment) in self.location.iter().enumerate() {
             if index > 0 {
@@ -259,12 +329,43 @@ impl fmt::Display for ValidationError {
             }
             write!(formatter, "{segment}")?;
         }
-        write!(formatter, r#"],"msg":"{message}","input":{}"#, self.input)?;
+        formatter.write_str(r#"],"msg":"#)?;
+        write_json_string(formatter, &self.message())?;
+        write!(formatter, r#","input":{}"#, self.input)?;
         if let Some(context) = &self.context {
             write!(formatter, r#","ctx":{context}"#)?;
         }
         formatter.write_str("}")
     }
+}
+
+// fills each `{key}` with the context's value, text as it is and anything else as JSON, the way pydantic does
+fn render(template: &'static str, context: Option<&Value>) -> Cow<'static, str> {
+    let Some(context) = context
+        .and_then(Value::as_object)
+        .filter(|_| template.contains('{'))
+    else {
+        return Cow::Borrowed(template);
+    };
+    let mut message = String::new();
+    let mut rest = template;
+    while let Some((before, after)) = rest.split_once('{')
+        && let Some((key, after)) = after.split_once('}')
+    {
+        message.push_str(before);
+        match context.get(key) {
+            Some(Value::String(text)) => message.push_str(text),
+            Some(value) => message.push_str(&value.to_string()),
+            None => {
+                message.push('{');
+                message.push_str(key);
+                message.push('}');
+            }
+        }
+        rest = after;
+    }
+    message.push_str(rest);
+    Cow::Owned(message)
 }
 
 // keeps going after a failure so the response lists every problem, like FastAPI
@@ -360,7 +461,7 @@ mod tests {
     use super::*;
     use crate::response::response_error;
 
-    const KINDS: [ErrorKind; 14] = [
+    const KINDS: [ErrorKind; 31] = [
         ErrorKind::Missing,
         ErrorKind::StringType,
         ErrorKind::IntType,
@@ -375,6 +476,23 @@ mod tests {
         ErrorKind::ListType,
         ErrorKind::ModelAttributesType,
         ErrorKind::JsonInvalid,
+        ErrorKind::SetType,
+        ErrorKind::DictType,
+        ErrorKind::UploadFileType,
+        ErrorKind::GreaterThanEqual,
+        ErrorKind::LessThanEqual,
+        ErrorKind::Enum,
+        ErrorKind::DateType,
+        ErrorKind::DateParsing,
+        ErrorKind::TimeType,
+        ErrorKind::TimeParsing,
+        ErrorKind::DatetimeType,
+        ErrorKind::DatetimeParsing,
+        ErrorKind::DatetimeFromDateParsing,
+        ErrorKind::TimezoneAware,
+        ErrorKind::TimezoneNaive,
+        ErrorKind::UuidType,
+        ErrorKind::UuidParsing,
     ];
 
     #[test]
@@ -426,7 +544,88 @@ mod tests {
                     "Input should be a valid dictionary or object to extract fields from"
                 ),
                 ("json_invalid", "JSON decode error"),
+                ("set_type", "Input should be a valid set"),
+                ("dict_type", "Input should be a valid dictionary"),
+                (
+                    "value_error",
+                    "Value error, Expected UploadFile, received: <class 'str'>"
+                ),
+                (
+                    "greater_than_equal",
+                    "Input should be greater than or equal to {ge}"
+                ),
+                (
+                    "less_than_equal",
+                    "Input should be less than or equal to {le}"
+                ),
+                ("enum", "Input should be {expected}"),
+                ("date_type", "Input should be a valid date"),
+                (
+                    "date_parsing",
+                    "Input should be a valid date in the format YYYY-MM-DD, {error}"
+                ),
+                ("time_type", "Input should be a valid time"),
+                (
+                    "time_parsing",
+                    "Input should be in a valid time format, {error}"
+                ),
+                ("datetime_type", "Input should be a valid datetime"),
+                (
+                    "datetime_parsing",
+                    "Input should be a valid datetime, {error}"
+                ),
+                (
+                    "datetime_from_date_parsing",
+                    "Input should be a valid datetime or date, {error}"
+                ),
+                ("timezone_aware", "Input should have timezone info"),
+                ("timezone_naive", "Input should not have timezone info"),
+                (
+                    "uuid_type",
+                    "UUID input should be a string, bytes or UUID object"
+                ),
+                ("uuid_parsing", "Input should be a valid UUID, {error}"),
             ]
+        );
+    }
+
+    #[test]
+    fn fills_a_message_from_its_context() {
+        let enumeration =
+            ValidationError::at(ErrorKind::Enum, json!(["query", "color"]), json!("x"))
+                .with_context(json!({"expected": "'red' or \"blue\""}));
+        let bound = ValidationError::at(ErrorKind::LessThanEqual, json!(["body"]), json!(300))
+            .with_context(json!({"le": 255}));
+        let unknown = ValidationError::at(ErrorKind::DateParsing, json!(["body"]), json!(""))
+            .with_context(json!({"other": 1}));
+
+        assert_eq!(
+            enumeration.to_json()["msg"],
+            "Input should be 'red' or \"blue\""
+        );
+        assert_eq!(
+            enumeration.to_string(),
+            r#"{"type":"enum","loc":["query","color"],"msg":"Input should be 'red' or \"blue\"","input":"x","ctx":{"expected":"'red' or \"blue\""}}"#
+        );
+        assert_eq!(
+            bound.to_json()["msg"],
+            "Input should be less than or equal to 255"
+        );
+        assert_eq!(
+            unknown.to_json()["msg"],
+            "Input should be a valid date in the format YYYY-MM-DD, {error}"
+        );
+    }
+
+    #[test]
+    fn locates_a_map_member_by_its_key() {
+        let body = Location::root("body");
+
+        let error = ValidationError::new(ErrorKind::IntType, &body.member("ada"), json!(null));
+
+        assert_eq!(
+            error,
+            ValidationError::at(ErrorKind::IntType, json!(["body", "ada"]), json!(null))
         );
     }
 

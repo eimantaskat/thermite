@@ -4,6 +4,7 @@
 // ANCHOR: imports
 use std::error::Error;
 
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use thermite::{App, Json, Model, RouteError, Server, post, routes};
 // ANCHOR_END: imports
@@ -58,7 +59,7 @@ struct User {
     id: i64,
     #[model(default = "John Doe")]
     name: String,
-    signup_ts: Option<String>,
+    signup_ts: Option<NaiveDateTime>,
     #[model(default)]
     friends: Vec<i64>,
 }
@@ -117,7 +118,7 @@ mod tests {
 
         assert_eq!(
             response.text()?,
-            r#"{"id":123,"name":"John Doe","signup_ts":"2017-06-01 12:22","friends":[1,2,3]}"#
+            r#"{"id":123,"name":"John Doe","signup_ts":"2017-06-01T12:22:00","friends":[1,2,3]}"#
         );
         client.stop().await;
         Ok(())

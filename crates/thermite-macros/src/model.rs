@@ -6,19 +6,15 @@ use syn::{
     Data, DeriveInput, Error, Field, Fields, GenericArgument, PathArguments, Type, parse_quote,
 };
 
+use crate::enumeration;
 use crate::model_attributes::DefaultSetting;
 use crate::serde_attributes::{self, SerdeContainer};
 use crate::{attributes_named, model_attributes};
 
-const NAMED_FIELDS_ONLY: &str = "`Model` can only be derived for structs with named fields";
+const NAMED_FIELDS_ONLY: &str =
+    "`Model` can only be derived for structs with named fields and enums with unit variants";
 
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
-    let Data::Struct(data) = &input.data else {
-        return Err(Error::new(input.ident.span(), NAMED_FIELDS_ONLY));
-    };
-    let Fields::Named(named) = &data.fields else {
-        return Err(Error::new(input.ident.span(), NAMED_FIELDS_ONLY));
-    };
     if let Some(attribute) = attributes_named(&input.attrs, "model").next() {
         return Err(Error::new_spanned(
             attribute,
@@ -26,6 +22,14 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         ));
     }
     let container = serde_attributes::container(&input.attrs)?;
+    let named = match &input.data {
+        Data::Struct(data) => match &data.fields {
+            Fields::Named(named) => named,
+            _ => return Err(Error::new(input.ident.span(), NAMED_FIELDS_ONLY)),
+        },
+        Data::Enum(data) => return enumeration::expand(input, data, &container),
+        Data::Union(_) => return Err(Error::new(input.ident.span(), NAMED_FIELDS_ONLY)),
+    };
     let declarations = named
         .named
         .iter()
@@ -59,7 +63,7 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
     let name = serde.rename.unwrap_or_else(|| {
         let name = ident.unraw().to_string();
         match container.rename_all {
-            Some(rule) => rule.apply(&name),
+            Some(rule) => rule.apply_to_field(&name),
             None => name,
         }
     });
@@ -204,9 +208,9 @@ mod tests {
 
     #[test]
     fn rejects_anything_but_a_struct_with_named_fields() {
-        let enumeration = parse_quote!(
-            enum Choice {
-                Yes,
+        let union = parse_quote!(
+            union Bits {
+                whole: u32,
             }
         );
         let tuple = parse_quote!(
@@ -216,7 +220,7 @@ mod tests {
             struct Nothing;
         );
 
-        for input in [enumeration, tuple, unit] {
+        for input in [union, tuple, unit] {
             assert_eq!(error(&input), NAMED_FIELDS_ONLY);
         }
     }

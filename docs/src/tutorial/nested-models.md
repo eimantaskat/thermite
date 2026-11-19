@@ -103,10 +103,10 @@ The three routes are listed in `app()`, and `main` is the same as in [First step
 {{#include ../../../docs_src/src/bin/nested_models.rs:app}}
 ```
 
-## Types without a schema yet
+## Other types in a model
 
-Sets (`HashSet`), maps (`HashMap`, Pydantic's `dict[str, float]`), enums, dates and UUIDs have no schema yet, so a model that uses one doesn't compile.
-The compiler names the type and says it "has no schema, so it cannot be validated or documented".
+Sets (`HashSet`), maps (`HashMap`, Pydantic's `dict[str, float]`), dates and UUIDs can be fields too, as [Extra data types](extra-data-types.md) shows, and so can an enum, as [Path parameters](path-params.md#predefined-values) shows.
+A type with no schema, such as a tuple, doesn't compile: the compiler names the type and says it "has no schema, so it cannot be validated or documented".
 
 `thermite::Value`, any JSON value, is accepted anywhere and documented as such.
 
