@@ -1,4 +1,5 @@
 mod coerce;
+mod constraints;
 mod date_time;
 mod json_schema;
 mod uuid;
@@ -11,11 +12,18 @@ use serde_json::{Number, Value};
 use crate::route_error::SchemaProblem;
 use crate::validation::Location;
 
+use constraints::{Constraints, Pattern};
+
+pub use constraints::Limit;
 pub(crate) use json_schema::{Components, JsonSchema, NameConflict, entries, title};
 
 /// The shape of a value, which validation checks and coerces against and the docs show as JSON Schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Schema(Kind);
+pub struct Schema {
+    kind: Kind,
+    // boxed, since most schemas have none and are walked on every request
+    constraints: Option<Box<Constraints>>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {
@@ -65,16 +73,23 @@ enum Offset {
 }
 
 impl Schema {
+    fn of(kind: Kind) -> Self {
+        Self {
+            kind,
+            constraints: None,
+        }
+    }
+
     /// A string.
     #[must_use]
     pub fn string() -> Self {
-        Self(Kind::String)
+        Self::of(Kind::String)
     }
 
     /// An integer; in a parameter or form field, text such as `"42"` is coerced to one.
     #[must_use]
     pub fn integer() -> Self {
-        Self(Kind::Integer(None))
+        Self::of(Kind::Integer(None))
     }
 
     /// An integer from `minimum` to `maximum`, both included, such as the range of a `u8`.
@@ -85,7 +100,7 @@ impl Schema {
     #[must_use]
     pub fn integer_between(minimum: i128, maximum: i128) -> Self {
         let clamp = |bound: i128| bound.clamp(i128::from(i64::MIN), i128::from(u64::MAX));
-        Self(Kind::Integer(Some(IntegerRange {
+        Self::of(Kind::Integer(Some(IntegerRange {
             minimum: clamp(minimum),
             maximum: clamp(maximum),
         })))
@@ -94,31 +109,31 @@ impl Schema {
     /// A number, integer or not.
     #[must_use]
     pub fn number() -> Self {
-        Self(Kind::Number)
+        Self::of(Kind::Number)
     }
 
     /// A boolean; in a parameter or form field, pydantic's words such as `"yes"` and `"off"` are coerced to one.
     #[must_use]
     pub fn boolean() -> Self {
-        Self(Kind::Boolean)
+        Self::of(Kind::Boolean)
     }
 
     /// A list whose items are all `items`.
     #[must_use]
     pub fn array(items: Schema) -> Self {
-        Self(Kind::Array(Box::new(items)))
+        Self::of(Kind::Array(Box::new(items)))
     }
 
     /// A list whose items are all `items`, like pydantic's `set`; the docs mark its items as unique.
     #[must_use]
     pub fn set(items: Schema) -> Self {
-        Self(Kind::Set(Box::new(items)))
+        Self::of(Kind::Set(Box::new(items)))
     }
 
     /// An object whose keys are any strings and whose values are all `values`, like pydantic's `dict[str, ...]`.
     #[must_use]
     pub fn map(values: Schema) -> Self {
-        Self(Kind::Map(Box::new(values)))
+        Self::of(Kind::Map(Box::new(values)))
     }
 
     /// One of the strings `values`, like a pydantic `str` enum, documented once in the docs' components under `name`.
@@ -127,7 +142,7 @@ impl Schema {
         name: impl Into<String>,
         values: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
-        Self(Kind::Enumeration {
+        Self::of(Kind::Enumeration {
             name: name.into(),
             values: values.into_iter().map(Into::into).collect(),
         })
@@ -136,7 +151,7 @@ impl Schema {
     /// A date written `YYYY-MM-DD`, like pydantic's `date`.
     #[must_use]
     pub fn date() -> Self {
-        Self(Kind::Date)
+        Self::of(Kind::Date)
     }
 
     /// A time of day without an offset, written `HH:MM[:SS[.ffffff]]`, like pydantic's `time`.
@@ -144,7 +159,7 @@ impl Schema {
     /// Validation writes it out in full, as `HH:MM:SS`, with the fraction when there is one.
     #[must_use]
     pub fn time() -> Self {
-        Self(Kind::Time)
+        Self::of(Kind::Time)
     }
 
     /// A date and time with its offset from UTC, like pydantic's `AwareDatetime`.
@@ -154,25 +169,25 @@ impl Schema {
     /// reads one. Validation writes it out as RFC 3339, with `Z` for UTC.
     #[must_use]
     pub fn date_time() -> Self {
-        Self(Kind::DateTime(Offset::Required))
+        Self::of(Kind::DateTime(Offset::Required))
     }
 
     /// A date and time without an offset, like pydantic's `NaiveDatetime`, written out as `YYYY-MM-DDTHH:MM:SS`.
     #[must_use]
     pub fn naive_date_time() -> Self {
-        Self(Kind::DateTime(Offset::Refused))
+        Self::of(Kind::DateTime(Offset::Refused))
     }
 
     /// A UUID, read in any form pydantic reads one and written out hyphenated in lowercase.
     #[must_use]
     pub fn uuid() -> Self {
-        Self(Kind::Uuid)
+        Self::of(Kind::Uuid)
     }
 
     /// An object with `fields`, shown inline in the docs.
     #[must_use]
     pub fn object(fields: impl IntoIterator<Item = Field>) -> Self {
-        Self(Kind::Object {
+        Self::of(Kind::Object {
             name: None,
             fields: fields.into_iter().collect(),
         })
@@ -181,7 +196,7 @@ impl Schema {
     /// An object named `name`, documented once in the docs' components and referred to by name.
     #[must_use]
     pub fn model(name: impl Into<String>, fields: impl IntoIterator<Item = Field>) -> Self {
-        Self(Kind::Object {
+        Self::of(Kind::Object {
             name: Some(name.into()),
             fields: fields.into_iter().collect(),
         })
@@ -190,24 +205,110 @@ impl Schema {
     /// The nearest enclosing model called `name`, for a model that holds itself, such as a tree.
     #[must_use]
     pub fn reference(name: impl Into<String>) -> Self {
-        Self(Kind::Reference(name.into()))
+        Self::of(Kind::Reference(name.into()))
     }
 
     /// Any JSON value, like pydantic's `Any`.
     #[must_use]
     pub fn any() -> Self {
-        Self(Kind::Any)
+        Self::of(Kind::Any)
     }
 
     /// An uploaded file, which only a form body can hold.
     #[must_use]
     pub fn file() -> Self {
-        Self(Kind::File)
+        Self::of(Kind::File)
+    }
+
+    /// Requires a value greater than `limit`, like pydantic's `gt`; for integers and numbers.
+    ///
+    /// A value that is not fails with `greater_than`, and the docs show the limit as
+    /// `exclusiveMinimum`. On an integer the limit must be a whole number, or adding the route
+    /// fails with [`RouteError::InvalidConstraint`](crate::RouteError::InvalidConstraint), as it
+    /// does for any constraint on a type it does not apply to.
+    ///
+    /// ```
+    /// use thermite_core::Schema;
+    ///
+    /// let quantity = Schema::integer().greater_than(0).less_than_or_equal(100);
+    /// let price = Schema::number().greater_than(0.0).multiple_of(0.01);
+    /// ```
+    #[must_use]
+    pub fn greater_than(mut self, limit: impl Into<Limit>) -> Self {
+        self.constraints_mut().greater_than = Some(limit.into());
+        self
+    }
+
+    /// Requires a value greater than or equal to `limit`, like pydantic's `ge`, shown as `minimum`.
+    ///
+    /// On an integer of a narrower range, such as a `u8`'s, the stricter of the two is shown.
+    #[must_use]
+    pub fn greater_than_or_equal(mut self, limit: impl Into<Limit>) -> Self {
+        self.constraints_mut().greater_than_or_equal = Some(limit.into());
+        self
+    }
+
+    /// Requires a value less than `limit`, like pydantic's `lt`, shown as `exclusiveMaximum`.
+    #[must_use]
+    pub fn less_than(mut self, limit: impl Into<Limit>) -> Self {
+        self.constraints_mut().less_than = Some(limit.into());
+        self
+    }
+
+    /// Requires a value less than or equal to `limit`, like pydantic's `le`, shown as `maximum`.
+    ///
+    /// On an integer of a narrower range, such as a `u8`'s, the stricter of the two is shown.
+    #[must_use]
+    pub fn less_than_or_equal(mut self, limit: impl Into<Limit>) -> Self {
+        self.constraints_mut().less_than_or_equal = Some(limit.into());
+        self
+    }
+
+    /// Requires a multiple of `divisor`, like pydantic's `multiple_of`, shown as `multipleOf`.
+    ///
+    /// A number passes when it is within `1e-9` of a multiple, as in pydantic, so `0.3` is a
+    /// multiple of `0.1`. The divisor must be greater than 0.
+    #[must_use]
+    pub fn multiple_of(mut self, divisor: impl Into<Limit>) -> Self {
+        self.constraints_mut().multiple_of = Some(divisor.into());
+        self
+    }
+
+    /// Requires at least `length` characters of a string, or items of a list, set or map, like pydantic's `min_length`.
+    ///
+    /// A string's length counts characters, not bytes. A set counts its items once each, after
+    /// they are validated, so `["a", "a"]` is one item.
+    #[must_use]
+    pub fn min_length(mut self, length: usize) -> Self {
+        self.constraints_mut().min_length = Some(length);
+        self
+    }
+
+    /// Allows at most `length` characters of a string, or items of a list, set or map, like pydantic's `max_length`.
+    #[must_use]
+    pub fn max_length(mut self, length: usize) -> Self {
+        self.constraints_mut().max_length = Some(length);
+        self
+    }
+
+    /// Requires a string matching the regular expression `pattern`, like pydantic's `pattern`.
+    ///
+    /// The pattern is searched for anywhere in the string, so `^` and `$` anchor it to the whole.
+    /// Its syntax is the [regex](https://docs.rs/regex) crate's, the engine pydantic uses too.
+    /// A pattern that does not compile fails when the route is added.
+    #[must_use]
+    pub fn pattern(mut self, pattern: impl Into<String>) -> Self {
+        self.constraints_mut().pattern = Some(Pattern::new(pattern.into()));
+        self
+    }
+
+    fn constraints_mut(&mut self) -> &mut Constraints {
+        self.constraints.get_or_insert_default()
     }
 
     pub(crate) fn is_scalar(&self) -> bool {
         !matches!(
-            self.0,
+            self.kind,
             Kind::Array(_)
                 | Kind::Set(_)
                 | Kind::Map(_)
@@ -219,7 +320,7 @@ impl Schema {
 
     // a set is sent as a list too, so wherever a list's items are read, a set's are
     fn list_items(&self) -> Option<&Schema> {
-        match &self.0 {
+        match &self.kind {
             Kind::Array(items) | Kind::Set(items) => Some(items),
             _ => None,
         }
@@ -228,16 +329,16 @@ impl Schema {
     // a form field holds text or files, one or a list of them
     pub(crate) fn is_form_field(&self) -> bool {
         let one = self.list_items().unwrap_or(self);
-        one.is_scalar() || one.0 == Kind::File
+        one.is_scalar() || one.kind == Kind::File
     }
 
     // a field read as files, where a part sent without a filename stands for none
     pub(crate) fn takes_files(&self) -> bool {
-        self.list_items().unwrap_or(self).0 == Kind::File
+        self.list_items().unwrap_or(self).kind == Kind::File
     }
 
     pub(crate) fn contains_file(&self) -> bool {
-        match &self.0 {
+        match &self.kind {
             Kind::File => true,
             Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => items.contains_file(),
             Kind::Object { fields, .. } => fields.iter().any(|field| field.schema.contains_file()),
@@ -267,14 +368,49 @@ impl Schema {
                 name: name.to_owned(),
             });
         }
+        // before the defaults too, which are validated against the constraints
+        if let Some(reason) = self.invalid_constraint(None) {
+            return Some(SchemaProblem::InvalidConstraint { reason });
+        }
         self.invalid_default()
             .map(|name| SchemaProblem::InvalidDefault {
                 name: name.to_owned(),
             })
     }
 
+    // `field` is the name of the field holding the schema, for the message
+    pub(crate) fn invalid_constraint(&self, field: Option<&str>) -> Option<String> {
+        if let Some(problem) = self
+            .constraints
+            .as_deref()
+            .and_then(|constraints| constraints.problem(&self.kind))
+        {
+            return Some(problem.describe(field));
+        }
+        match &self.kind {
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+                items.invalid_constraint(field)
+            }
+            Kind::Object { fields, .. } => fields
+                .iter()
+                .find_map(|field| field.schema.invalid_constraint(Some(field.name()))),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_constraints(&self) -> bool {
+        self.constraints.is_some()
+            || match &self.kind {
+                Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => items.has_constraints(),
+                Kind::Object { fields, .. } => {
+                    fields.iter().any(|field| field.schema.has_constraints())
+                }
+                _ => false,
+            }
+    }
+
     pub(crate) fn duplicate_field(&self) -> Option<&str> {
-        match &self.0 {
+        match &self.kind {
             Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => items.duplicate_field(),
             Kind::Object { fields, .. } => {
                 let mut seen = HashSet::new();
@@ -301,7 +437,7 @@ impl Schema {
         &'schema self,
         seen: &mut HashMap<&'schema str, &'schema Schema>,
     ) -> Option<&'schema str> {
-        match &self.0 {
+        match &self.kind {
             Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
                 items.conflicting_model_name_among(seen)
             }
@@ -328,7 +464,7 @@ impl Schema {
     }
 
     fn unresolved_reference_within(&self, models: &Models<'_>) -> Option<&str> {
-        match &self.0 {
+        match &self.kind {
             Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
                 items.unresolved_reference_within(models)
             }
@@ -348,7 +484,7 @@ impl Schema {
     }
 
     fn invalid_default_within(&self, models: &Models<'_>) -> Option<&str> {
-        match &self.0 {
+        match &self.kind {
             Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
                 items.invalid_default_within(models)
             }
@@ -367,7 +503,7 @@ impl Schema {
     }
 
     pub(crate) fn fields(&self) -> Option<&[Field]> {
-        match &self.0 {
+        match &self.kind {
             Kind::Object { fields, .. } => Some(fields),
             _ => None,
         }
@@ -446,6 +582,10 @@ impl Field {
 
     pub(crate) fn invalid_default(&self) -> Option<&str> {
         self.invalid_default_within(&Models::default())
+    }
+
+    pub(crate) fn invalid_constraint(&self) -> Option<String> {
+        self.schema.invalid_constraint(Some(&self.name))
     }
 
     // a default skips validation on its way to serde, so it must already be what validation returns

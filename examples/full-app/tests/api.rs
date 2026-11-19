@@ -108,10 +108,10 @@ async fn refuses_a_password_shorter_than_8_characters() -> TestResult {
         .send()
         .await?;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         response.text()?,
-        r#"{"detail":"The password must be at least 8 characters long"}"#
+        r#"{"detail":[{"type":"string_too_short","loc":["body","password"],"msg":"String should have at least 8 characters","input":"short","ctx":{"min_length":8}}]}"#
     );
     client.stop().await;
     Ok(())
@@ -360,7 +360,11 @@ async fn refuses_a_negative_skip_or_limit() -> TestResult {
             .send()
             .await?;
 
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            response.json::<Value>()?["detail"][0]["type"],
+            "greater_than_equal"
+        );
     }
     client.stop().await;
     Ok(())

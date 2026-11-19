@@ -37,6 +37,8 @@ hyper-util = { version = "0.1.21", default-features = false }
 proc-macro2 = "1.0.107"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 quote = "1.0.47"
+# the engine pydantic-core uses, so a field's `pattern` matches as it does in pydantic
+regex = { version = "1.13.1", default-features = false, features = ["perf", "std", "unicode"] }
 reqwest = { version = "0.13.5", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["std"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std", "preserve_order"] }

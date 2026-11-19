@@ -39,7 +39,7 @@ pub use openapi::{Docs, OpenApi, OpenApiError};
 pub use response::{attach_error, response_error};
 pub use route_error::{RouteError, SchemaLocation, SchemaProblem};
 pub use router::Router;
-pub use schema::{Field, Schema};
+pub use schema::{Field, Limit, Schema};
 pub use security::{
     ApiKeyLocation, HttpAuthorizationCredentials, HttpBasicCredentials, InvalidCredentials,
     SecuritySchemeDescription, read_api_key, read_basic_credentials, read_bearer_credentials,

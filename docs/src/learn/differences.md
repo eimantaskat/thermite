@@ -7,7 +7,9 @@ Each item links to the page that explains it.
 ## Types and validation
 
 - Integers are 64 bits at most: a number beyond an `i64`, or the type's own range for the other widths, answers 422, where Pydantic's `int` takes any size. [Extra data types](../tutorial/extra-data-types.md#integer-widths)
-- Pydantic's `Field(gt=0)`, `max_length` and FastAPI's `Query(min_length=3)` have no counterpart yet, so such checks go in the handler. [Request body](../tutorial/body.md#checks-a-model-cant-express-yet)
+- A field's default must be within its own limits, such as `gt` or `max_length`, or `app()` returns an error, where Pydantic only checks a default when asked to. [Validations](../tutorial/validations.md#fields-of-a-body)
+- A limit on a type it can't apply to, such as `max_length` on a `bool`, is refused when the route is added rather than when the model is defined. [Validations](../tutorial/validations.md#where-a-limit-doesnt-fit)
+- Limits apply to a field as a whole; Pydantic's `list[Annotated[str, Field(max_length=3)]]`, which limits each item, has no counterpart, nor do `gt` on a date or Pydantic's `max_digits` and `decimal_places`. [Validations](../tutorial/validations.md)
 - A date and time is either with its time zone (`DateTime`) or without (`NaiveDateTime`), where Pydantic's `datetime` takes both; a `time` with an offset is refused, since `NaiveTime` can't hold one. [Extra data types](../tutorial/extra-data-types.md)
 - Pydantic's `timedelta` has no counterpart, since chrono's `TimeDelta` can't be read by serde; a number of seconds stands in for it. [Extra data types](../tutorial/extra-data-types.md)
 - A `date` is read only from `YYYY-MM-DD` text, and a `time` only from text, where Pydantic also takes a timestamp for either. [Extra data types](../tutorial/extra-data-types.md)

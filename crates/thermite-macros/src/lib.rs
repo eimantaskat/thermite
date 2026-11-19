@@ -24,6 +24,11 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
 /// with type parameters that implement `ToSchema`.
 ///
+/// `#[model(...)]` also takes pydantic's `Field` constraints: `gt`, `ge`, `lt`, `le` and
+/// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,
+/// and `pattern` for strings. On an `Option` field they apply to the value inside it. A
+/// constraint on a type it does not apply to fails when the route is added.
+///
 /// On an enum of unit variants it implements `ToSchema` instead, as a string enum like
 /// pydantic's `class Color(str, Enum)`: a value must be one of the variants' names, renamed by
 /// serde's `rename` and `rename_all` as serde reads them, and the docs list the names under the
@@ -35,10 +40,12 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 ///
 /// #[derive(Deserialize, Model)]
 /// struct Item {
+///     #[model(min_length = 1, max_length = 50)]
 ///     name: String,
 ///     description: Option<String>,
+///     #[model(gt = 0.0)]
 ///     price: f64,
-///     #[model(default = 1)]
+///     #[model(default = 1, ge = 1)]
 ///     quantity: i64,
 ///     #[model(default)]
 ///     tags: Vec<String>,

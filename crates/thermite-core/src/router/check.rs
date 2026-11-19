@@ -54,6 +54,9 @@ pub(super) fn check_description(
             check_form_fields(body, &path)?;
         } else if body.contains_file() {
             return Err(RouteError::FileInJsonBody { path });
+        } else if body.has_constraints() {
+            // a decoder checks types but not constraints, so such a body is always validated
+            inputs.encoding = BodyEncoding::Json(None);
         }
     }
     for response in &responses {
@@ -195,6 +198,13 @@ fn check_parameter(
             path,
             location: parameter.location(),
             name,
+        });
+    }
+    if let Some(reason) = field.invalid_constraint() {
+        return Err(RouteError::InvalidConstraint {
+            path,
+            location: SchemaLocation::Parameter(parameter.location()),
+            reason,
         });
     }
     if field.invalid_default().is_some() {
@@ -640,6 +650,58 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn rejects_a_constraint_that_does_not_apply_wherever_it_is() {
+        let parameter =
+            items("/items").parameter(Parameter::query("limit", Schema::boolean().max_length(3)));
+        let body = items("/items").body(Schema::object([Field::new(
+            "name",
+            Schema::string().pattern("("),
+        )]));
+        let response = items("/items").response(
+            ResponseDescription::new(StatusCode::OK, "Successful Response")
+                .with_schema(Schema::integer().multiple_of(0)),
+        );
+
+        assert_eq!(
+            check(&parameter),
+            Err(RouteError::InvalidConstraint {
+                path: "/items".to_owned(),
+                location: SchemaLocation::Parameter(ParameterLocation::Query),
+                reason: "`max_length` of `limit` applies only to strings, lists, sets and maps"
+                    .to_owned()
+            })
+        );
+        assert_eq!(
+            check(&parameter).unwrap_err().to_string(),
+            "query parameter of `/items` has an invalid constraint: \
+             `max_length` of `limit` applies only to strings, lists, sets and maps"
+        );
+        assert!(matches!(
+            check(&body),
+            Err(RouteError::InvalidConstraint { location: SchemaLocation::Body, reason, .. })
+                if reason.starts_with("`pattern` of `name` is not a valid regular expression")
+        ));
+        assert!(matches!(
+            check(&response),
+            Err(RouteError::InvalidConstraint { location: SchemaLocation::Response(StatusCode::OK), reason, .. })
+                if reason == "`multiple_of` must be greater than 0"
+        ));
+    }
+
+    // the default is validated too, constraints and all
+    #[test]
+    fn rejects_a_default_its_constraints_refuse() {
+        let description = items("/items").parameter(
+            Parameter::query("limit", Schema::integer().greater_than(0)).with_default(0),
+        );
+
+        assert!(matches!(
+            check(&description),
+            Err(RouteError::InvalidDefault { name, .. }) if name == "limit"
+        ));
     }
 
     #[test]

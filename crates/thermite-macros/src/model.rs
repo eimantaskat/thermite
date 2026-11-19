@@ -89,9 +89,14 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
             ));
         }
     };
+    // like pydantic's, the constraints of an `Option` field apply to the value inside it
+    let constraints = model.constraints.iter().map(|constraint| {
+        let (method, value) = (&constraint.method, &constraint.value);
+        quote!(.#method(#value))
+    });
     let schema =
         quote_spanned!(schema_type.span()=> <#schema_type as ::thermite::ToSchema>::schema());
-    Ok(quote!(::thermite::Field::new(#name, #schema) #presence))
+    Ok(quote!(::thermite::Field::new(#name, #schema #(#constraints)*) #presence))
 }
 
 // spotted by name, as serde does, so an alias of Option counts as a required field
@@ -257,6 +262,34 @@ mod tests {
     }
 
     #[test]
+    fn applies_constraints_to_the_schema_inside_an_option() {
+        let input = parse_quote! {
+            struct Item {
+                #[model(max_length = 50)]
+                description: Option<String>,
+                #[model(gt = 0, default = 1)]
+                quantity: u32,
+            }
+        };
+
+        let expanded = expanded(&input);
+
+        assert!(
+            expanded.contains(
+                "Field :: new (\"description\" , < String as :: thermite :: ToSchema > :: schema () \
+                 . max_length (50)) . optional ()"
+            ),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains(
+                "< u32 as :: thermite :: ToSchema > :: schema () . greater_than (0i64)) . with_default (1)"
+            ),
+            "{expanded}"
+        );
+    }
+
+    #[test]
     fn rejects_a_default_on_an_option_field() {
         let valued = parse_quote! {
             struct Item {
@@ -306,6 +339,6 @@ mod tests {
             error(&serde_field),
             "`#[serde(skip)]` is not supported by `#[derive(Model)]`"
         );
-        assert_eq!(error(&model_field), model_attributes::EXPECTED_DEFAULT);
+        assert_eq!(error(&model_field), model_attributes::EXPECTED_SETTING);
     }
 }

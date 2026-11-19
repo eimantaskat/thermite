@@ -397,6 +397,25 @@ mod tests {
     }
 
     #[test]
+    fn a_body_with_constraints_is_validated_instead_of_decoded() {
+        let description = RouteDescription::new(Method::POST, "/items")
+            .body_with_decoder(Schema::integer().greater_than(0), Integer);
+
+        let valid = extract(&description, &request("/items", None, "42")).unwrap();
+        let invalid = extract(&description, &request("/items", None, "0"));
+
+        assert_eq!(valid.body(), Some(&json!(42)));
+        assert_eq!(decoded(&valid), None);
+        assert_eq!(
+            invalid.err(),
+            Some(vec![
+                ValidationError::at(ErrorKind::GreaterThan, json!(["body"]), json!(0))
+                    .with_context(json!({"gt": 0}))
+            ])
+        );
+    }
+
+    #[test]
     fn a_body_the_decoder_gives_up_on_is_validated() {
         let coerced = extract(&with_decoded_body(), &request("/items", None, "\"7\"")).unwrap();
         let invalid = extract(&with_decoded_body(), &request("/items", None, "\"x\""));

@@ -54,7 +54,7 @@ Async libraries, such as `tokio::fs` or an async database driver, wait without b
 `move` gives the closure its own copy of `limit`, since it runs on another thread and may outlive the handler.
 The `?` after `.await` is for the task itself, which fails if the function panicked or the runtime shut down before it ran, and `thermite::Error` takes that error as it takes [your own errors](../tutorial/handling-errors.md#your-own-errors), answering 500.
 
-A limit over ten million answers 422 with `{"detail":"limit must be at most 10000000"}`, since one request could otherwise keep a blocking thread busy for minutes; a check that a model can't express goes in the handler, as on [Request body](../tutorial/body.md#checks-a-model-cant-express-yet).
+`#[model(le = 10_000_000)]` refuses a limit over ten million with a 422, since one request could otherwise keep a blocking thread busy for minutes, as [Validations](../tutorial/validations.md) shows.
 
 A task of a few microseconds isn't worth sending away, but one that may take milliseconds is, such as hashing a password or resizing an image.
 

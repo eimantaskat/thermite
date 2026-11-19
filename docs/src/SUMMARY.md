@@ -16,6 +16,7 @@
 - [Path parameters](tutorial/path-params.md)
 - [Query parameters](tutorial/query-params.md)
 - [Request body](tutorial/body.md)
+- [Validations](tutorial/validations.md)
 - [Nested models](tutorial/nested-models.md)
 - [Extra data types](tutorial/extra-data-types.md)
 - [Header and cookie parameters](tutorial/header-cookie-params.md)

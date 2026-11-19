@@ -144,11 +144,7 @@ Both routes are listed in `app()`, and `main` is the same as in [First steps](fi
 {{#include ../../../docs_src/src/bin/body.rs:app}}
 ```
 
-
-## Checks a model can't express yet
-
-Pydantic's `Field(gt=0)` and `max_length`, and FastAPI's `Query(min_length=3)`, have no counterpart yet.
-Until they do, check the value in the handler and answer with an error, as [Handling errors](handling-errors.md) shows.
+Limits on a field, such as Pydantic's `Field(gt=0)` and `max_length`, go in `#[model(...)]`, as [Validations](validations.md) shows.
 
 ## Testing it
 

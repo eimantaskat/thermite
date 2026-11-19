@@ -29,6 +29,14 @@ pub(crate) enum ErrorKind {
     UploadFileType,
     GreaterThanEqual,
     LessThanEqual,
+    GreaterThan,
+    LessThan,
+    MultipleOf,
+    StringTooShort,
+    StringTooLong,
+    StringPatternMismatch,
+    TooShort,
+    TooLong,
     Enum,
     DateType,
     DateParsing,
@@ -92,6 +100,29 @@ impl ErrorKind {
             Self::LessThanEqual => (
                 "less_than_equal",
                 "Input should be less than or equal to {le}",
+            ),
+            Self::GreaterThan => ("greater_than", "Input should be greater than {gt}"),
+            Self::LessThan => ("less_than", "Input should be less than {lt}"),
+            Self::MultipleOf => ("multiple_of", "Input should be a multiple of {multiple_of}"),
+            Self::StringTooShort => (
+                "string_too_short",
+                "String should have at least {min_length} character{expected_plural}",
+            ),
+            Self::StringTooLong => (
+                "string_too_long",
+                "String should have at most {max_length} character{expected_plural}",
+            ),
+            Self::StringPatternMismatch => (
+                "string_pattern_mismatch",
+                "String should match pattern '{pattern}'",
+            ),
+            Self::TooShort => (
+                "too_short",
+                "{field_type} should have at least {min_length} item{expected_plural} after validation, not {actual_length}",
+            ),
+            Self::TooLong => (
+                "too_long",
+                "{field_type} should have at most {max_length} item{expected_plural} after validation, not {actual_length}",
             ),
             Self::Enum => ("enum", "Input should be {expected}"),
             Self::DateType => ("date_type", "Input should be a valid date"),
@@ -353,10 +384,24 @@ fn render(template: &'static str, context: Option<&Value>) -> Cow<'static, str> 
         && let Some((key, after)) = after.split_once('}')
     {
         message.push_str(before);
-        match context.get(key) {
-            Some(Value::String(text)) => message.push_str(text),
-            Some(value) => message.push_str(&value.to_string()),
-            None => {
+        match (key, context.get(key)) {
+            (_, Some(Value::String(text))) => message.push_str(text),
+            // as pydantic-core writes a float limit, through Rust's Display: `0` for 0.0, `10.5`
+            (_, Some(Value::Number(number))) if number.is_f64() => {
+                let _ = write!(message, "{}", number.as_f64().unwrap_or_default());
+            }
+            // a set that stopped counting once past its limit
+            ("actual_length", Some(Value::Null)) => message.push_str("more"),
+            (_, Some(value)) => message.push_str(&value.to_string()),
+            ("expected_plural", None) => {
+                let length = context
+                    .get("min_length")
+                    .or_else(|| context.get("max_length"));
+                if length.and_then(Value::as_u64) != Some(1) {
+                    message.push('s');
+                }
+            }
+            (_, None) => {
                 message.push('{');
                 message.push_str(key);
                 message.push('}');
@@ -461,7 +506,7 @@ mod tests {
     use super::*;
     use crate::response::response_error;
 
-    const KINDS: [ErrorKind; 31] = [
+    const KINDS: [ErrorKind; 39] = [
         ErrorKind::Missing,
         ErrorKind::StringType,
         ErrorKind::IntType,
@@ -481,6 +526,14 @@ mod tests {
         ErrorKind::UploadFileType,
         ErrorKind::GreaterThanEqual,
         ErrorKind::LessThanEqual,
+        ErrorKind::GreaterThan,
+        ErrorKind::LessThan,
+        ErrorKind::MultipleOf,
+        ErrorKind::StringTooShort,
+        ErrorKind::StringTooLong,
+        ErrorKind::StringPatternMismatch,
+        ErrorKind::TooShort,
+        ErrorKind::TooLong,
         ErrorKind::Enum,
         ErrorKind::DateType,
         ErrorKind::DateParsing,
@@ -507,87 +560,107 @@ mod tests {
 
     #[test]
     fn uses_the_type_and_message_pairs_of_pydantic() {
-        let pairs = KINDS.map(ErrorKind::type_and_message);
-
-        assert_eq!(
-            pairs,
-            [
-                ("missing", "Field required"),
-                ("string_type", "Input should be a valid string"),
-                ("int_type", "Input should be a valid integer"),
-                (
-                    "int_parsing",
-                    "Input should be a valid integer, unable to parse string as an integer"
-                ),
-                (
-                    "int_from_float",
-                    "Input should be a valid integer, got a number with a fractional part"
-                ),
-                (
-                    "int_parsing_size",
-                    "Unable to parse input string as an integer, exceeded maximum size"
-                ),
-                ("float_type", "Input should be a valid number"),
-                (
-                    "float_parsing",
-                    "Input should be a valid number, unable to parse string as a number"
-                ),
-                ("finite_number", "Input should be a finite number"),
-                ("bool_type", "Input should be a valid boolean"),
-                (
-                    "bool_parsing",
-                    "Input should be a valid boolean, unable to interpret input"
-                ),
-                ("list_type", "Input should be a valid list"),
-                (
-                    "model_attributes_type",
-                    "Input should be a valid dictionary or object to extract fields from"
-                ),
-                ("json_invalid", "JSON decode error"),
-                ("set_type", "Input should be a valid set"),
-                ("dict_type", "Input should be a valid dictionary"),
-                (
-                    "value_error",
-                    "Value error, Expected UploadFile, received: <class 'str'>"
-                ),
-                (
-                    "greater_than_equal",
-                    "Input should be greater than or equal to {ge}"
-                ),
-                (
-                    "less_than_equal",
-                    "Input should be less than or equal to {le}"
-                ),
-                ("enum", "Input should be {expected}"),
-                ("date_type", "Input should be a valid date"),
-                (
-                    "date_parsing",
-                    "Input should be a valid date in the format YYYY-MM-DD, {error}"
-                ),
-                ("time_type", "Input should be a valid time"),
-                (
-                    "time_parsing",
-                    "Input should be in a valid time format, {error}"
-                ),
-                ("datetime_type", "Input should be a valid datetime"),
-                (
-                    "datetime_parsing",
-                    "Input should be a valid datetime, {error}"
-                ),
-                (
-                    "datetime_from_date_parsing",
-                    "Input should be a valid datetime or date, {error}"
-                ),
-                ("timezone_aware", "Input should have timezone info"),
-                ("timezone_naive", "Input should not have timezone info"),
-                (
-                    "uuid_type",
-                    "UUID input should be a string, bytes or UUID object"
-                ),
-                ("uuid_parsing", "Input should be a valid UUID, {error}"),
-            ]
-        );
+        assert_eq!(KINDS.map(ErrorKind::type_and_message), PYDANTIC_PAIRS);
     }
+
+    const PYDANTIC_PAIRS: [(&str, &str); 39] = [
+        ("missing", "Field required"),
+        ("string_type", "Input should be a valid string"),
+        ("int_type", "Input should be a valid integer"),
+        (
+            "int_parsing",
+            "Input should be a valid integer, unable to parse string as an integer",
+        ),
+        (
+            "int_from_float",
+            "Input should be a valid integer, got a number with a fractional part",
+        ),
+        (
+            "int_parsing_size",
+            "Unable to parse input string as an integer, exceeded maximum size",
+        ),
+        ("float_type", "Input should be a valid number"),
+        (
+            "float_parsing",
+            "Input should be a valid number, unable to parse string as a number",
+        ),
+        ("finite_number", "Input should be a finite number"),
+        ("bool_type", "Input should be a valid boolean"),
+        (
+            "bool_parsing",
+            "Input should be a valid boolean, unable to interpret input",
+        ),
+        ("list_type", "Input should be a valid list"),
+        (
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        ),
+        ("json_invalid", "JSON decode error"),
+        ("set_type", "Input should be a valid set"),
+        ("dict_type", "Input should be a valid dictionary"),
+        (
+            "value_error",
+            "Value error, Expected UploadFile, received: <class 'str'>",
+        ),
+        (
+            "greater_than_equal",
+            "Input should be greater than or equal to {ge}",
+        ),
+        (
+            "less_than_equal",
+            "Input should be less than or equal to {le}",
+        ),
+        ("greater_than", "Input should be greater than {gt}"),
+        ("less_than", "Input should be less than {lt}"),
+        ("multiple_of", "Input should be a multiple of {multiple_of}"),
+        (
+            "string_too_short",
+            "String should have at least {min_length} character{expected_plural}",
+        ),
+        (
+            "string_too_long",
+            "String should have at most {max_length} character{expected_plural}",
+        ),
+        (
+            "string_pattern_mismatch",
+            "String should match pattern '{pattern}'",
+        ),
+        (
+            "too_short",
+            "{field_type} should have at least {min_length} item{expected_plural} after validation, not {actual_length}",
+        ),
+        (
+            "too_long",
+            "{field_type} should have at most {max_length} item{expected_plural} after validation, not {actual_length}",
+        ),
+        ("enum", "Input should be {expected}"),
+        ("date_type", "Input should be a valid date"),
+        (
+            "date_parsing",
+            "Input should be a valid date in the format YYYY-MM-DD, {error}",
+        ),
+        ("time_type", "Input should be a valid time"),
+        (
+            "time_parsing",
+            "Input should be in a valid time format, {error}",
+        ),
+        ("datetime_type", "Input should be a valid datetime"),
+        (
+            "datetime_parsing",
+            "Input should be a valid datetime, {error}",
+        ),
+        (
+            "datetime_from_date_parsing",
+            "Input should be a valid datetime or date, {error}",
+        ),
+        ("timezone_aware", "Input should have timezone info"),
+        ("timezone_naive", "Input should not have timezone info"),
+        (
+            "uuid_type",
+            "UUID input should be a string, bytes or UUID object",
+        ),
+        ("uuid_parsing", "Input should be a valid UUID, {error}"),
+    ];
 
     #[test]
     fn fills_a_message_from_its_context() {
@@ -614,6 +687,51 @@ mod tests {
         assert_eq!(
             unknown.to_json()["msg"],
             "Input should be a valid date in the format YYYY-MM-DD, {error}"
+        );
+    }
+
+    #[test]
+    fn writes_float_limits_plurals_and_open_lengths_as_pydantic_does() {
+        let message = |kind, context| {
+            ValidationError::at(kind, json!(["body"]), json!(null))
+                .with_context(context)
+                .to_json()["msg"]
+                .clone()
+        };
+
+        assert_eq!(
+            message(ErrorKind::GreaterThan, json!({"gt": 0.0})),
+            "Input should be greater than 0"
+        );
+        assert_eq!(
+            message(ErrorKind::LessThan, json!({"lt": 1e20})),
+            "Input should be less than 100000000000000000000"
+        );
+        assert_eq!(
+            message(ErrorKind::MultipleOf, json!({"multiple_of": 0.5})),
+            "Input should be a multiple of 0.5"
+        );
+        assert_eq!(
+            message(ErrorKind::StringTooShort, json!({"min_length": 1})),
+            "String should have at least 1 character"
+        );
+        assert_eq!(
+            message(ErrorKind::StringTooLong, json!({"max_length": 4})),
+            "String should have at most 4 characters"
+        );
+        assert_eq!(
+            message(
+                ErrorKind::TooShort,
+                json!({"field_type": "List", "min_length": 2, "actual_length": 1})
+            ),
+            "List should have at least 2 items after validation, not 1"
+        );
+        assert_eq!(
+            message(
+                ErrorKind::TooLong,
+                json!({"field_type": "Set", "max_length": 1, "actual_length": null})
+            ),
+            "Set should have at most 1 item after validation, not more"
         );
     }
 

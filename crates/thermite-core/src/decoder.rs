@@ -5,7 +5,9 @@ use std::sync::Arc;
 /// Turns a JSON body straight into what the handler takes, skipping validation for bodies that need none.
 ///
 /// A route given a decoder tries it first; the result reaches the handler through
-/// [`Arguments::take_decoded_body`](crate::Arguments::take_decoded_body).
+/// [`Arguments::take_decoded_body`](crate::Arguments::take_decoded_body). A decoder knows
+/// types but not constraints, so a route whose body schema holds any, such as
+/// [`Schema::max_length`](crate::Schema::max_length), always validates instead.
 pub trait BodyDecoder: Any + Send + Sync {
     /// Decodes `body`, or returns `None` to hand it to validation, which coerces it or answers 422.
     ///

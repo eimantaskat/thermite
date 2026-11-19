@@ -25,11 +25,12 @@ struct ItemPath {
     id: i64,
 }
 
+// SQLite reads a negative limit as no limit at all
 #[derive(Deserialize, Model)]
 struct Paging {
-    #[model(default = 0)]
+    #[model(default = 0, ge = 0)]
     skip: i64,
-    #[model(default = 100)]
+    #[model(default = 100, ge = 0)]
     limit: i64,
 }
 
@@ -39,10 +40,6 @@ async fn read_items(
     Query(paging): Query<Paging>,
     State(database): State<Database>,
 ) -> Result<Json<Vec<Item>>, AppError> {
-    // SQLite reads a negative limit as no limit at all
-    if paging.skip < 0 || paging.limit < 0 {
-        return Err(AppError::bad_request("skip and limit cannot be negative"));
-    }
     let items = sqlx::query_as(
         "SELECT id, owner_id, title, description FROM items WHERE owner_id = ? ORDER BY id LIMIT ? OFFSET ?"
     )

@@ -4,9 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use thermite::{
-    App, HttpError, Json, Model, Query, RouteError, Server, State, StatusCode, get, routes,
-};
+use thermite::{App, Json, Model, Query, RouteError, Server, State, get, routes};
 // ANCHOR_END: imports
 
 // ANCHOR: order
@@ -60,6 +58,7 @@ fn count_primes(limit: i64) -> i64 {
 
 #[derive(Deserialize, Model)]
 struct Limit {
+    #[model(le = 10_000_000)]
     limit: i64,
 }
 
@@ -71,10 +70,6 @@ struct Primes {
 
 #[get("/primes")]
 async fn primes(Query(Limit { limit }): Query<Limit>) -> Result<Json<Primes>, thermite::Error> {
-    if limit > 10_000_000 {
-        let detail = "limit must be at most 10000000";
-        return Err(HttpError::new(StatusCode::UNPROCESSABLE_ENTITY, detail).into());
-    }
     let count = tokio::task::spawn_blocking(move || count_primes(limit)).await?;
     Ok(Json(Primes { limit, count }))
 }
@@ -120,7 +115,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 // ANCHOR: test
 #[cfg(test)]
 mod tests {
-    use thermite::TestClient;
+    use thermite::{StatusCode, TestClient};
 
     use super::*;
 
@@ -158,7 +153,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
             response.text()?,
-            r#"{"detail":"limit must be at most 10000000"}"#
+            r#"{"detail":[{"type":"less_than_equal","loc":["query","limit"],"msg":"Input should be less than or equal to 10000000","input":"10000001","ctx":{"le":10000000}}]}"#
         );
         client.stop().await;
         Ok(())

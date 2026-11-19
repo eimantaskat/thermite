@@ -8,6 +8,7 @@ mod dependencies;
 mod derive;
 mod exceptions;
 mod extractors;
+mod field_constraints;
 mod forms;
 mod gzip;
 mod middleware;

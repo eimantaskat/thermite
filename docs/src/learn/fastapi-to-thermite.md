@@ -77,6 +77,7 @@ What changes on the way:
 | `q: str \| None = None` | `q: Option<String>` |
 | `item_id: int` in the path | `Path<T>`, [Path parameters](../tutorial/path-params.md) |
 | `q: str` in the query | `Query<T>`, [Query parameters](../tutorial/query-params.md) |
+| `Field(gt=0)`, `Query(max_length=50)`, `Path(le=1000)` | `#[model(gt = 0)]`, `#[model(max_length = 50)]`, `#[model(le = 1000)]` on the field, [Validations](../tutorial/validations.md) |
 | `item: Item` | `Json<Item>`, [Request body](../tutorial/body.md) |
 | `Header()`, `Cookie()` | `Header<T>`, `Cookie<T>`, [Header and cookie parameters](../tutorial/header-cookie-params.md) |
 | `Form()` | `Form<T>`, [Form data](../tutorial/request-forms.md) |

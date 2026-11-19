@@ -157,6 +157,19 @@ pub enum RouteError {
         /// The field's name.
         name: String,
     },
+    /// A constraint on a type it does not apply to, or with a value pydantic refuses too.
+    ///
+    /// Such as `max_length` on a boolean, `gt = 0.5` on an integer, `multiple_of = 0`, or a
+    /// `pattern` that is not a valid regular expression.
+    #[error("{location} of `{path}` has an invalid constraint: {reason}")]
+    InvalidConstraint {
+        /// The route's path, prefix included.
+        path: String,
+        /// Where the schema is used.
+        location: SchemaLocation,
+        /// What is wrong, naming the constraint and the field holding it.
+        reason: String,
+    },
     /// A reference to a model that no schema of the route defines.
     #[error("{location} of `{path}` refers to the model `{name}` outside any model of that name")]
     UnresolvedReference {
@@ -256,6 +269,12 @@ pub enum SchemaProblem {
         /// The field's name.
         name: String,
     },
+    /// A constraint on a type it does not apply to, or with a value pydantic refuses too.
+    #[error("has an invalid constraint: {reason}")]
+    InvalidConstraint {
+        /// What is wrong, naming the constraint and the field holding it.
+        reason: String,
+    },
 }
 
 impl SchemaProblem {
@@ -281,6 +300,11 @@ impl SchemaProblem {
                 path,
                 location,
                 name,
+            },
+            Self::InvalidConstraint { reason } => RouteError::InvalidConstraint {
+                path,
+                location,
+                reason,
             },
         }
     }

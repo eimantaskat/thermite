@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::mem;
 
 use serde_json::{Map, Number, Value, json};
 
+use super::constraints::{Constraints, too_long, too_short};
 use super::date_time::{Date, DateTime, Time};
 use super::{Field, IntegerRange, Kind, Models, Offset, Presence, Schema, json_integer, uuid};
 use crate::upload::is_marker;
@@ -15,13 +17,13 @@ enum Coerced {
 }
 
 // why a value failed, before it is placed at a location
-struct Refusal {
+pub(super) struct Refusal {
     kind: ErrorKind,
     context: Option<Value>,
 }
 
 impl Refusal {
-    fn with_context(kind: ErrorKind, context: Value) -> Self {
+    pub(super) fn with_context(kind: ErrorKind, context: Value) -> Self {
         Self {
             kind,
             context: Some(context),
@@ -63,16 +65,15 @@ impl Schema {
         location: &Location<'_>,
         models: &Models<'_>,
     ) -> Validated {
-        let coerced = match &self.0 {
-            Kind::String => string(&value).map_err(Refusal::from),
-            Kind::Integer(range) => integer(&value, *range),
-            Kind::Number => number(&value).map_err(Refusal::from),
+        let constraints = self.constraints.as_deref();
+        let coerced = match &self.kind {
+            Kind::String => string(&value, constraints),
+            Kind::Integer(range) => integer(&value, *range, constraints),
+            Kind::Number => number(&value, constraints),
             Kind::Boolean => boolean(&value).map_err(Refusal::from),
-            Kind::Array(items) => {
-                return list(items, value, location, models, ErrorKind::ListType);
-            }
-            Kind::Set(items) => return list(items, value, location, models, ErrorKind::SetType),
-            Kind::Map(values) => return map(values, value, location, models),
+            Kind::Array(items) => return list(items, value, location, models, constraints),
+            Kind::Set(items) => return set(items, value, location, models, constraints),
+            Kind::Map(values) => return map(values, value, location, models, constraints),
             Kind::Object { name, fields } => {
                 let models = models.within(name.as_deref(), fields);
                 return object(fields, value, location, &models);
@@ -141,14 +142,21 @@ fn file(value: Value, location: &Location<'_>) -> Validated {
     Err(Refusal::because(ErrorKind::UploadFileType, json!({})).at(location, value))
 }
 
-fn string(value: &Value) -> Result<Coerced, ErrorKind> {
-    match value {
-        Value::String(_) => Ok(Coerced::Unchanged),
-        _ => Err(ErrorKind::StringType),
+fn string(value: &Value, constraints: Option<&Constraints>) -> Result<Coerced, Refusal> {
+    let Value::String(text) = value else {
+        return Err(ErrorKind::StringType.into());
+    };
+    if let Some(constraints) = constraints {
+        constraints.check_string(text)?;
     }
+    Ok(Coerced::Unchanged)
 }
 
-fn integer(value: &Value, range: Option<IntegerRange>) -> Result<Coerced, Refusal> {
+fn integer(
+    value: &Value,
+    range: Option<IntegerRange>,
+    constraints: Option<&Constraints>,
+) -> Result<Coerced, Refusal> {
     let (integer, unchanged) = match value {
         Value::Number(number) => match (number.as_i64(), number.as_u64(), number.as_f64()) {
             (Some(integer), _, _) => (i128::from(integer), true),
@@ -161,6 +169,10 @@ fn integer(value: &Value, range: Option<IntegerRange>) -> Result<Coerced, Refusa
         Value::String(text) => (integer_from_text(text.trim())?, false),
         _ => return Err(ErrorKind::IntType.into()),
     };
+    // before the type's own range, so a `u8` with `le=100` reports 100 for 300, as pydantic would
+    if let Some(constraints) = constraints {
+        constraints.check_integer(integer)?;
+    }
     if let Some(IntegerRange { minimum, maximum }) = range {
         if integer < minimum {
             return Err(Refusal::with_context(
@@ -204,19 +216,21 @@ fn integer_from_text(text: &str) -> Result<i128, ErrorKind> {
     }
 }
 
-fn number(value: &Value) -> Result<Coerced, ErrorKind> {
+fn number(value: &Value, constraints: Option<&Constraints>) -> Result<Coerced, Refusal> {
     let float = match value {
         Value::Number(number) => number.as_f64().ok_or(ErrorKind::FloatType)?,
         Value::String(text) => text
             .trim()
             .parse::<f64>()
             .map_err(|_| ErrorKind::FloatParsing)?,
-        _ => return Err(ErrorKind::FloatType),
+        _ => return Err(ErrorKind::FloatType.into()),
     };
     // JSON has no NaN or infinity, so serde_json refuses them
-    Number::from_f64(float)
-        .map(|number| Coerced::Converted(Value::Number(number)))
-        .ok_or(ErrorKind::FiniteNumber)
+    let number = Number::from_f64(float).ok_or(ErrorKind::FiniteNumber)?;
+    if let Some(constraints) = constraints {
+        constraints.check_number(float)?;
+    }
+    Ok(Coerced::Converted(Value::Number(number)))
 }
 
 fn boolean(value: &Value) -> Result<Coerced, ErrorKind> {
@@ -313,29 +327,130 @@ fn uuid(value: &Value) -> Result<Coerced, Refusal> {
     Ok(Coerced::Converted(uuid.into()))
 }
 
+fn lengths(constraints: Option<&Constraints>) -> (Option<usize>, Option<usize>) {
+    constraints.map_or((None, None), |constraints| {
+        (constraints.min_length, constraints.max_length)
+    })
+}
+
+// like pydantic, a list longer than allowed fails before its items are looked at
 fn list(
     items: &Schema,
     value: Value,
     location: &Location<'_>,
     models: &Models<'_>,
-    not_a_list: ErrorKind,
+    constraints: Option<&Constraints>,
 ) -> Validated {
     let Value::Array(mut elements) = value else {
-        return Err(failure(not_a_list, location, value));
+        return Err(failure(ErrorKind::ListType, location, value));
     };
-    validate_in_place(elements.iter_mut().enumerate(), |index, element| {
-        items.validate_within(element, &location.index(index), models)
-    })?;
+    let (minimum, maximum) = lengths(constraints);
+    let length = elements.len();
+    if let Some(maximum) = maximum
+        && length > maximum
+    {
+        return Err(too_long("List", maximum, Some(length)).at(location, Value::Array(elements)));
+    }
+    // validation never changes the length, but rewrites the items, while an error shows them as sent
+    let short = minimum.filter(|&minimum| length < minimum).map(|minimum| {
+        (
+            too_short("List", minimum, length),
+            Value::Array(elements.clone()),
+        )
+    });
+    validate_in_place(
+        elements.iter_mut().enumerate(),
+        |index, element| items.validate_within(element, &location.index(index), models),
+        |_| {},
+    )?;
+    if let Some((refusal, original)) = short {
+        return Err(refusal.at(location, original));
+    }
     Ok(Value::Array(elements))
 }
 
-fn map(values: &Schema, value: Value, location: &Location<'_>, models: &Models<'_>) -> Validated {
+// a set counts each validated item once, and passing its limit outweighs any item's error
+fn set(
+    items: &Schema,
+    value: Value,
+    location: &Location<'_>,
+    models: &Models<'_>,
+    constraints: Option<&Constraints>,
+) -> Validated {
+    let Value::Array(mut elements) = value else {
+        return Err(failure(ErrorKind::SetType, location, value));
+    };
+    let (minimum, maximum) = lengths(constraints);
+    // validation rewrites the items, while an error shows them as sent
+    let original = (minimum.is_some() || maximum.is_some_and(|maximum| elements.len() > maximum))
+        .then(|| Value::Array(elements.clone()));
+    let mut distinct = HashSet::new();
+    let validated = validate_in_place(
+        elements.iter_mut().enumerate(),
+        |index, element| items.validate_within(element, &location.index(index), models),
+        |element| {
+            if original.is_some() {
+                distinct.insert(element);
+            }
+        },
+    );
+    let Some(original) = original else {
+        validated?;
+        return Ok(Value::Array(elements));
+    };
+    let length = distinct.len();
+    if let Some(maximum) = maximum
+        && length > maximum
+    {
+        return Err(too_long("Set", maximum, None).at(location, original));
+    }
+    validated?;
+    if let Some(minimum) = minimum
+        && length < minimum
+    {
+        return Err(too_short("Set", minimum, length).at(location, original));
+    }
+    Ok(Value::Array(elements))
+}
+
+// as pydantic 2.14 does, a map counts the values that pass, and passing its limit outweighs their errors
+fn map(
+    values: &Schema,
+    value: Value,
+    location: &Location<'_>,
+    models: &Models<'_>,
+    constraints: Option<&Constraints>,
+) -> Validated {
     let Value::Object(mut members) = value else {
         return Err(failure(ErrorKind::DictType, location, value));
     };
-    validate_in_place(members.iter_mut(), |key, member| {
-        values.validate_within(member, &location.member(key), models)
-    })?;
+    let (minimum, maximum) = lengths(constraints);
+    let length = members.len();
+    // only a map sent too short or too long can fail its limits, and the error shows it as sent
+    let original = (minimum.is_some_and(|minimum| length < minimum)
+        || maximum.is_some_and(|maximum| length > maximum))
+    .then(|| Value::Object(members.clone()));
+    let mut passed = 0;
+    let validated = validate_in_place(
+        members.iter_mut(),
+        |key, member| values.validate_within(member, &location.member(key), models),
+        |_| passed += 1,
+    );
+    let Some(original) = original else {
+        validated?;
+        return Ok(Value::Object(members));
+    };
+    if let Some(maximum) = maximum
+        && passed > maximum
+    {
+        return Err(too_long("Dictionary", maximum, None).at(location, original));
+    }
+    validated?;
+    if let Some(minimum) = minimum
+        && length < minimum
+    {
+        return Err(too_short("Dictionary", minimum, length).at(location, original));
+    }
     Ok(Value::Object(members))
 }
 
@@ -355,9 +470,13 @@ fn object(
             .zip(fields)
             .all(|(name, field)| name == field.name())
     {
-        validate_in_place(fields.iter().zip(members.values_mut()), |field, member| {
-            field.validate_within(Some(member), &location.key(&field.name), None, models)
-        })?;
+        validate_in_place(
+            fields.iter().zip(members.values_mut()),
+            |field, member| {
+                field.validate_within(Some(member), &location.key(&field.name), None, models)
+            },
+            |_| {},
+        )?;
         return Ok(Value::Object(members));
     }
     // fields are moved out below, so keep a copy for the error input only when one is missing
@@ -382,15 +501,19 @@ fn object(
     .map(|entries| Value::Object(entries.into_iter().collect::<Map<_, _>>()))
 }
 
-// collect_all for values validated where they are, each one written back over its input
+// collect_all for values validated where they are, each written back over its input and handed to `passed`
 fn validate_in_place<'value, Context>(
     slots: impl IntoIterator<Item = (Context, &'value mut Value)>,
     mut validate: impl FnMut(Context, Value) -> Validated,
+    mut passed: impl FnMut(&'value Value),
 ) -> Result<(), Vec<ValidationError>> {
     let mut errors = Vec::new();
     for (context, slot) in slots {
         match validate(context, mem::take(slot)) {
-            Ok(validated) => *slot = validated,
+            Ok(validated) => {
+                *slot = validated;
+                passed(slot);
+            }
             Err(mut failures) => errors.append(&mut failures),
         }
     }

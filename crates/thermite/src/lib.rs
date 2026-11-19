@@ -97,7 +97,7 @@ pub use test_client::{
 pub use thermite_core::{
     ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
     CorsMiddleware, Field, GZipMiddleware, HttpAuthorizationCredentials, HttpBasicCredentials,
-    HttpError, InvalidCredentials, Message, Middleware, Next, OpenApiError, Parameter,
+    HttpError, InvalidCredentials, Limit, Message, Middleware, Next, OpenApiError, Parameter,
     ParameterLocation, Request, RequestValidationError, Response, ResponseDescription,
     RouteDescription, RouteError, Schema, SchemaLocation, SchemaProblem, SecuritySchemeDescription,
     Server, ServerError, StaticFiles, Value, WebSocketDisconnect, read_api_key,

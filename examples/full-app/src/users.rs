@@ -6,8 +6,6 @@ use crate::database::Database;
 use crate::error::AppError;
 use crate::password;
 
-const MINIMUM_PASSWORD_LENGTH: usize = 8;
-
 #[derive(Clone, Serialize, Model, sqlx::FromRow)]
 pub struct User {
     id: i64,
@@ -23,8 +21,11 @@ impl User {
 
 #[derive(Deserialize, Model)]
 struct NewUser {
+    #[model(max_length = 255)]
     email: String,
+    #[model(min_length = 8, max_length = 128)]
     password: String,
+    #[model(max_length = 255)]
     full_name: String,
 }
 
@@ -33,11 +34,6 @@ async fn signup(
     Json(new_user): Json<NewUser>,
     State(database): State<Database>,
 ) -> Result<Json<User>, AppError> {
-    if new_user.password.chars().count() < MINIMUM_PASSWORD_LENGTH {
-        return Err(AppError::bad_request(format!(
-            "The password must be at least {MINIMUM_PASSWORD_LENGTH} characters long"
-        )));
-    }
     let password_hash = password::hash(new_user.password).await?;
     let inserted = sqlx::query_as(
         "INSERT INTO users (email, full_name, password_hash) VALUES (?, ?, ?) \

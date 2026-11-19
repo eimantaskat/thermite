@@ -1651,6 +1651,7 @@ dependencies = [
  "hyper-util",
  "multer",
  "proptest",
+ "regex",
  "reqwest",
  "serde_json",
  "thiserror",

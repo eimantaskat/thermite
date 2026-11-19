@@ -133,5 +133,5 @@ The database is gone once its last connection closes, which is why the pool neve
 
 ## What it leaves out
 
-Next to FastAPI's template, the app has no frontend, no email for password recovery, no superuser or user administration, and no migrations; and a password's length is checked in the handler, since `Model` has no field constraints yet.
+Next to FastAPI's template, the app has no frontend, no email for password recovery, no superuser or user administration, and no migrations.
 The pages on [deployment](deployment/index.md) build it into a [Docker](deployment/docker.md) image and put it behind a gateway with [HTTPS](deployment/https.md).

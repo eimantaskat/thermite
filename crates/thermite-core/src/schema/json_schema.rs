@@ -54,7 +54,7 @@ impl Schema {
         &'schema self,
         components: &mut Components<'schema>,
     ) -> Result<JsonSchema, NameConflict> {
-        Ok(match &self.0 {
+        let mut schema = match &self.kind {
             Kind::String => of_type("string"),
             Kind::Integer(None) => of_type("integer"),
             Kind::Integer(Some(IntegerRange { minimum, maximum })) => entries([
@@ -105,7 +105,12 @@ impl Schema {
                 ("type", "string".into()),
                 ("contentMediaType", "application/octet-stream".into()),
             ]),
-        })
+        };
+        if let Some(constraints) = &self.constraints {
+            constraints.describe(&self.kind, &mut schema);
+            schema.sort_keys();
+        }
+        Ok(schema)
     }
 }
 
