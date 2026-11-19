@@ -1,7 +1,10 @@
+mod close;
+
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::mem;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use thermite_core::{Arguments, Request, Response, RouteDescription};
 
@@ -9,10 +12,16 @@ use crate::extract::{FromRequest, describe_extractor};
 use crate::requirements::Requirements;
 use crate::response::{IntoResponse, describe_responses};
 
+use close::{Close, Pending};
+pub(crate) use close::{close_all, close_before_response, closing_on_panic};
+
 /// A value worked out from the request before the handler runs, like a FastAPI dependency.
 ///
 /// A handler or another dependency takes it as [`Depends<T>`]. It runs once per request
 /// however many take it, and what it reads from the request shows in the docs as the route's.
+///
+/// Like a FastAPI dependency with `yield`, it can clean up after the handler in
+/// [`close`](Dependency::close), such as to commit or roll back a transaction.
 ///
 /// ```
 /// use serde::Deserialize;
@@ -50,8 +59,106 @@ pub trait Dependency: Clone + Send + 'static {
     /// What it answers when it fails, in place of the handler's response.
     type Rejection: IntoResponse;
 
+    /// Whether [`close`](Dependency::close) runs, and when after a handler that succeeded, like FastAPI's `scope`.
+    ///
+    /// [`Closes::Never`] by default, so a dependency without a `close` costs nothing after the
+    /// handler and its value is dropped once the handler's copies are. A dependency that
+    /// writes a `close` sets this too, or its `close` never runs.
+    const CLOSES: Closes = Closes::Never;
+
     /// Works out the value from what it needs, or fails with the response to answer.
     fn resolve(needs: Self::Needs) -> impl Future<Output = Result<Self, Self::Rejection>> + Send;
+
+    /// Cleans up after the handler, like the code after `yield` in a FastAPI dependency.
+    ///
+    /// It runs only when [`CLOSES`](Dependency::CLOSES) isn't [`Closes::Never`], once per
+    /// request, with the value [`resolve`](Dependency::resolve) made, the one the handler's
+    /// copies were cloned from. The dependencies resolved last close first.
+    ///
+    /// After a failure (an extractor after this one rejecting, the handler answering an
+    /// error or panicking, or a dependency closing before this one failing) it runs before
+    /// the response is sent, with [`Outcome::Failed`]. After a success it runs when
+    /// [`CLOSES`](Dependency::CLOSES) says, with [`Outcome::Succeeded`]. The dependencies of
+    /// a WebSocket close once its handler returns, failed when it returns a disconnect.
+    ///
+    /// When the request ends without getting there, such as when the client goes away, a
+    /// streamed body fails, a background task or a `close` before it panics, it still runs,
+    /// failed, on a task of its own. It runs only for a `Depends` taken through a route, so an
+    /// extractor of your own that takes one inside must forward
+    /// [`require`](FromRequest::require) to it.
+    ///
+    /// It does nothing by default.
+    ///
+    /// # Errors
+    ///
+    /// A rejection answers in place of the handler's response, and the dependencies closing
+    /// after this one see a failure. Once the response is sent, it is logged instead.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use thermite::{Closes, Dependency, Depends, Error, Outcome, get};
+    /// use tokio::sync::Mutex;
+    ///
+    /// #[derive(Clone, Default)]
+    /// struct Transaction(Arc<Mutex<Vec<String>>>);
+    ///
+    /// impl Dependency for Transaction {
+    ///     type Needs = ();
+    ///     type Rejection = Error;
+    ///     const CLOSES: Closes = Closes::BeforeResponse;
+    ///
+    ///     async fn resolve((): ()) -> Result<Self, Error> {
+    ///         Ok(Self::default())
+    ///     }
+    ///
+    ///     async fn close(self, outcome: Outcome) -> Result<(), Error> {
+    ///         let changes = self.0.lock().await;
+    ///         match outcome {
+    ///             Outcome::Succeeded => tracing::info!(changes = changes.len(), "committed"),
+    ///             _ => tracing::info!("rolled back"),
+    ///         }
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// #[get("/items")]
+    /// async fn create_item(Depends(transaction): Depends<Transaction>) -> &'static str {
+    ///     transaction.0.lock().await.push("insert item".to_owned());
+    ///     "created"
+    /// }
+    /// ```
+    fn close(self, outcome: Outcome) -> impl Future<Output = Result<(), Self::Rejection>> + Send {
+        async move {
+            let _ = outcome;
+            Ok(())
+        }
+    }
+}
+
+/// How the request went, for a [`Dependency`] closing after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Outcome {
+    /// The handler answered without an error, and the dependencies closed before this one succeeded.
+    Succeeded,
+    /// An extractor rejected, the handler answered an error or panicked, or a dependency failed to close.
+    Failed,
+}
+
+/// Whether a [`Dependency`] closes, and when after a handler that succeeded, like the `scope` of FastAPI's `Depends`.
+///
+/// After a failure, a dependency that closes does so before the error response is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Closes {
+    /// It has no [`close`](Dependency::close), like a FastAPI dependency that returns rather than yields.
+    #[default]
+    Never,
+    /// Once the response and its background tasks are sent, so a streamed body can still use the value; FastAPI's `scope="request"`.
+    AfterResponse,
+    /// Before the response is sent, so a failure to close, such as a failed commit, answers in its place; FastAPI's `scope="function"`.
+    BeforeResponse,
 }
 
 /// The extractor of a [`Dependency`], like FastAPI's `Depends`.
@@ -69,14 +176,14 @@ impl<T: Dependency> FromRequest for Depends<T> {
 
     fn require(requirements: &mut Requirements) {
         requirements.cache_dependencies();
+        let enclosing = requirements.enter_dependency::<T>(T::CLOSES);
         T::Needs::require(requirements);
+        requirements.leave_dependency(enclosing);
     }
 
     async fn from_request(request: &Request, arguments: &Arguments) -> Result<Self, Response> {
-        let slot = request
-            .extensions()
-            .get::<DependencyCache>()
-            .and_then(DependencyCache::slot::<T>);
+        let cache = request.extensions().get::<DependencyCache>();
+        let slot = cache.and_then(DependencyCache::slot::<T>);
         // an extractor needing the same dependency meanwhile waits here, then takes the value
         let mut cached = match &slot {
             Some(slot) => Some(slot.lock().await),
@@ -91,8 +198,14 @@ impl<T: Dependency> FromRequest for Depends<T> {
         let value = T::resolve(needs)
             .await
             .map_err(IntoResponse::into_response)?;
-        if let Some(cached) = cached.as_mut() {
+        if let (Some(cached), Some(slot), Some(cache)) = (cached.as_mut(), &slot, cache) {
             **cached = Some(value.clone());
+            if T::CLOSES != Closes::Never {
+                cache
+                    .resolved()
+                    .closes
+                    .push(Close::new::<T>(Arc::clone(slot)));
+            }
         }
         Ok(Self(value))
     }
@@ -102,13 +215,35 @@ type Slot<T> = Arc<tokio::sync::Mutex<Option<T>>>;
 
 // a route using Depends puts one in each request, so a dependency runs once however many extractors need it
 #[derive(Clone, Default)]
-pub(crate) struct DependencyCache(Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send>>>>);
+pub(crate) struct DependencyCache(Arc<Mutex<Resolved>>);
+
+#[derive(Default)]
+struct Resolved {
+    slots: HashMap<TypeId, Box<dyn Any + Send>>,
+    // in the order resolved, so they close the other way round
+    closes: Vec<Close>,
+}
+
+// what is still here when the request is dropped, such as when the client went away, closes failed
+impl Drop for Resolved {
+    fn drop(&mut self) {
+        drop(Pending::in_closing_order(mem::take(&mut self.closes)));
+    }
+}
 
 impl DependencyCache {
-    // the map lock is released before anyone awaits a slot, so a std Mutex is enough for it
+    // the lock is released before anyone awaits a slot or a close, so a std Mutex is enough for it
+    fn resolved(&self) -> MutexGuard<'_, Resolved> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn take_closes(&self) -> Pending {
+        Pending::in_closing_order(mem::take(&mut self.resolved().closes))
+    }
+
     fn slot<T: Send + 'static>(&self) -> Option<Slot<T>> {
-        let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        slots
+        self.resolved()
+            .slots
             .entry(TypeId::of::<T>())
             .or_insert_with(|| Box::new(Slot::<T>::default()))
             .downcast_ref::<Slot<T>>()
@@ -216,5 +351,53 @@ mod tests {
             .unwrap();
 
         assert_eq!(UNCACHED_RUNS.load(Ordering::SeqCst), 2);
+    }
+
+    static FAILED_CLOSES: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Clone)]
+    struct Abandoned;
+
+    impl Dependency for Abandoned {
+        type Needs = ();
+        type Rejection = Infallible;
+        const CLOSES: Closes = Closes::AfterResponse;
+
+        fn resolve((): ()) -> impl Future<Output = Result<Self, Infallible>> + Send {
+            ready(Ok(Self))
+        }
+
+        fn close(self, outcome: Outcome) -> impl Future<Output = Result<(), Infallible>> + Send {
+            if outcome == Outcome::Failed {
+                FAILED_CLOSES.fetch_add(1, Ordering::SeqCst);
+            }
+            ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn closes_failed_on_a_task_of_its_own_when_the_request_is_dropped_first() {
+        let mut request = Request::default();
+        request.extensions_mut().insert(DependencyCache::default());
+
+        Depends::<Abandoned>::from_request(&request, &Arguments::default())
+            .await
+            .unwrap();
+        drop(request);
+        for _ in 0..100 {
+            if FAILED_CLOSES.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+
+        assert_eq!(FAILED_CLOSES.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn closes_without_doing_anything_by_default() {
+        let closed = Paging::close(Paging, Outcome::Failed).await;
+
+        assert!(closed.is_ok());
     }
 }

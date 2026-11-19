@@ -14,7 +14,7 @@ pub use with_response::WithResponse;
 pub use with_status::WithStatus;
 
 use crate::arity::for_each_arity;
-use crate::dependency::DependencyCache;
+use crate::dependency::{DependencyCache, Outcome, close_before_response, closing_on_panic};
 use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::requirements::{RequestScope, Requirements};
@@ -129,19 +129,18 @@ macro_rules! impl_handler {
                 arguments: Arguments,
             ) -> impl Future<Output = Response> + Send {
                 async move {
-                    match <($($extractor,)*) as FromRequest>::from_request(&request, &arguments).await {
-                        Ok(($($extractor,)*)) => {
-                            let mut response = self($($extractor),*).await.into_response();
-                            // FastAPI drops the tasks of a handler that raised
-                            if response_error(&response).is_none()
-                                && let Some(tasks) = request.extensions().get::<BackgroundTasks>()
-                            {
-                                attach_background_tasks(&mut response, tasks.clone());
+                    let answered = async {
+                        match <($($extractor,)*) as FromRequest>::from_request(&request, &arguments).await {
+                            Ok(($($extractor,)*)) => {
+                                let response = self($($extractor),*).await.into_response();
+                                let outcome = outcome_of(&response);
+                                (response, outcome)
                             }
-                            response
+                            Err(rejection) => (own_status(rejection), Outcome::Failed),
                         }
-                        Err(rejection) => own_status(rejection),
-                    }
+                    };
+                    let (response, outcome) = closing_on_panic(&request, answered).await;
+                    finish(&request, response, outcome).await
                 }
             }
         }
@@ -149,6 +148,37 @@ macro_rules! impl_handler {
 }
 
 for_each_arity!(impl_handler);
+
+fn outcome_of(response: &Response) -> Outcome {
+    if response_error(response).is_none() {
+        Outcome::Succeeded
+    } else {
+        Outcome::Failed
+    }
+}
+
+async fn finish(request: &Request, response: Response, outcome: Outcome) -> Response {
+    let (mut response, outcome, after_response) =
+        close_before_response(request, response, outcome).await;
+    // FastAPI drops the tasks of a handler that raised
+    if outcome == Outcome::Failed {
+        return response;
+    }
+    let tasks = request.extensions().get::<BackgroundTasks>().cloned();
+    let tasks = match after_response {
+        // the last task, so the dependencies close after the handler's own tasks, as in FastAPI
+        Some(closing) => {
+            let tasks = tasks.unwrap_or_default();
+            tasks.add(closing);
+            Some(tasks)
+        }
+        None => tasks,
+    };
+    if let Some(tasks) = tasks {
+        attach_background_tasks(&mut response, tasks);
+    }
+    response
+}
 
 // a fn item's type is named after the function, while a closure or fn pointer has no name of its own
 pub(crate) fn handler_name<Function>() -> Option<&'static str> {

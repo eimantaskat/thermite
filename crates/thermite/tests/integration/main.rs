@@ -5,6 +5,7 @@ mod cors;
 #[cfg(all(feature = "chrono", feature = "uuid"))]
 mod dates_and_uuids;
 mod dependencies;
+mod dependency_cleanup;
 mod derive;
 mod exceptions;
 mod extractors;

@@ -28,6 +28,18 @@ pub enum StartupError {
         /// The route or resource that takes it.
         needed_by: String,
     },
+    /// A dependency closing after the response needs one closing before it, which it would use after it closed.
+    #[error(
+        "{needed_by} takes the dependency {dependency}, which closes after the response, but needs {needs}, which closes before it"
+    )]
+    DependencyScope {
+        /// The dependency with [`Closes::AfterResponse`](crate::Closes::AfterResponse).
+        dependency: &'static str,
+        /// The dependency with [`Closes::BeforeResponse`](crate::Closes::BeforeResponse) it needs.
+        needs: &'static str,
+        /// The route that takes it.
+        needed_by: String,
+    },
     /// A resource added twice, or added both as a resource and as state.
     #[error("the resource {resource} is added more than once, as a resource or as state")]
     DuplicateResource {
@@ -165,6 +177,13 @@ impl Lifespan {
         for (needed_by, requirements) in &self.requirements {
             if let Some(state) = requirements.first_missing_state(added) {
                 return Err(missing(state, needed_by.clone()));
+            }
+            if let Some(conflict) = requirements.scope_conflict() {
+                return Err(StartupError::DependencyScope {
+                    dependency: conflict.dependency,
+                    needs: conflict.needs,
+                    needed_by: needed_by.clone(),
+                });
             }
         }
         Ok(())

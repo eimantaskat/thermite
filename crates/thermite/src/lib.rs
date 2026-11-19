@@ -71,7 +71,7 @@ mod websocket;
 
 pub use app::App;
 pub use bytes::{self, Bytes};
-pub use dependency::{Dependency, Depends};
+pub use dependency::{Closes, Dependency, Depends, Outcome};
 pub use error::Error;
 pub use extract::{Cookie, FromRequest, Header, Path, Query};
 pub use form::Form;

@@ -5,6 +5,7 @@ use thermite_core::{Arguments, Request, RouteDescription, WebSocketDisconnect};
 
 use super::WebSocket;
 use crate::arity::for_each_arity;
+use crate::dependency::{Outcome, close_all, close_before_response, closing_on_panic};
 use crate::extract::FromRequest;
 use crate::handler::set_up;
 use crate::requirements::{RequestScope, Requirements};
@@ -12,11 +13,26 @@ use crate::requirements::{RequestScope, Requirements};
 /// What a WebSocket handler may return: `()`, or `Result<(), WebSocketDisconnect>`.
 ///
 /// A disconnect that ends the handler through `?` is how a WebSocket usually ends, as in Starlette.
-pub trait WebSocketOutput {}
+pub trait WebSocketOutput {
+    /// How the handler ended, which the dependencies get when they close.
+    fn outcome(&self) -> Outcome;
+}
 
-impl WebSocketOutput for () {}
+impl WebSocketOutput for () {
+    fn outcome(&self) -> Outcome {
+        Outcome::Succeeded
+    }
+}
 
-impl WebSocketOutput for Result<(), WebSocketDisconnect> {}
+// FastAPI throws the disconnect into the dependencies too
+impl WebSocketOutput for Result<(), WebSocketDisconnect> {
+    fn outcome(&self) -> Outcome {
+        match self {
+            Ok(()) => Outcome::Succeeded,
+            Err(_) => Outcome::Failed,
+        }
+    }
+}
 
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot handle a WebSocket route",
@@ -68,13 +84,22 @@ macro_rules! impl_websocket_handler {
                 socket: thermite_core::WebSocket,
             ) -> impl Future<Output = ()> + Send {
                 async move {
-                    match <($($extractor,)*) as FromRequest>::from_request(&request, &arguments).await {
-                        Ok(($($extractor,)*)) => {
-                            self(WebSocket(socket), $($extractor),*).await;
+                    let session = async {
+                        match <($($extractor,)*) as FromRequest>::from_request(&request, &arguments).await {
+                            Ok(($($extractor,)*)) => {
+                                let outcome = self(WebSocket(socket), $($extractor),*).await.outcome();
+                                close_all(&request, outcome).await;
+                            }
+                            // like an HTTPException raised by a dependency before accepting
+                            // as over HTTP, a dependency failing to close answers in place of the rejection
+                            Err(rejection) => {
+                                let (denial, _, _) =
+                                    close_before_response(&request, rejection, Outcome::Failed).await;
+                                socket.deny(denial);
+                            }
                         }
-                        // like an HTTPException raised by a dependency before accepting
-                        Err(rejection) => socket.deny(rejection),
-                    }
+                    };
+                    closing_on_panic(&request, session).await;
                 }
             }
         }

@@ -108,9 +108,8 @@ Thermite doesn't have that yet, so each handler asks for the dependency, as [Big
 
 ## What is missing
 
-Thermite has no dependencies with `yield`, which in FastAPI run code after the response, such as closing a database session.
-A database pool is shared through the app's state instead, which [Background tasks](background-tasks.md) introduces.
-Overriding a dependency in tests, FastAPI's `app.dependency_overrides`, isn't there either.
+Overriding a dependency in tests, FastAPI's `app.dependency_overrides`, isn't there yet.
+Code that runs after the handler, which FastAPI writes after a `yield`, has a page of its own: [Dependencies with yield](dependencies-with-yield.md).
 
 ## Testing it
 

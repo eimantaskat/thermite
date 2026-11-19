@@ -32,7 +32,7 @@ Each item links to the page that explains it.
 
 ## Dependencies
 
-- Dependencies with `yield`, which run code after the response, aren't there; a database pool lives in the app's state instead. [Dependencies](../tutorial/dependencies.md)
+- A dependency with `yield` is a `Dependency` with a `close` and a `const CLOSES` saying when it runs. Parameters are validated before any dependency resolves, so a 422 closes nothing, where FastAPI raises it into the dependencies it set up; a `close` can't turn the handler's error into a success; and when a request ends early, such as when the client goes away, the dependencies close on a task of their own rather than in place. [Dependencies with yield](../tutorial/dependencies-with-yield.md)
 - Nor are `dependency_overrides`, `use_cache=False`, or `dependencies=` on a router, the app or `include_router`, so each handler asks for such a dependency itself. [Bigger applications](../tutorial/bigger-applications.md)
 
 ## Security
