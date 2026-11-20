@@ -106,10 +106,10 @@ This is how FastAPI's `dependencies=[Depends(verify_key)]` on a route is written
 FastAPI also takes `dependencies=` for a whole router or app.
 Thermite doesn't have that yet, so each handler asks for the dependency, as [Bigger applications](bigger-applications.md) shows.
 
-## What is missing
+## More on dependencies
 
-Overriding a dependency in tests, FastAPI's `app.dependency_overrides`, isn't there yet.
 Code that runs after the handler, which FastAPI writes after a `yield`, has a page of its own: [Dependencies with yield](dependencies-with-yield.md).
+Swapping a dependency in tests, FastAPI's `app.dependency_overrides`, is [Testing dependencies with overrides](../advanced/testing-dependencies.md).
 
 ## Testing it
 

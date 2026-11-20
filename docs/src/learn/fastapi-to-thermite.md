@@ -105,6 +105,7 @@ What changes on the way:
 | `Depends(get_db)` | `Depends<T>` for a `T` that implements `Dependency`, [Dependencies](../tutorial/dependencies.md) |
 | A sub-dependency | `type Needs = (...)` in the `Dependency` |
 | A dependency with `yield` | `close` in the `Dependency`, with `const CLOSES` for `scope=`, [Dependencies with yield](../tutorial/dependencies-with-yield.md) |
+| `app.dependency_overrides[get_user] = override` | `App::dependency_override(\|\| async { Ok(...) })`, [Testing dependencies with overrides](../advanced/testing-dependencies.md) |
 | `OAuth2PasswordBearer(tokenUrl="token")` | `#[derive(SecurityScheme)]` with `#[security(oauth2_password, token_url = "token")]`, [Security](../tutorial/security.md) |
 | `APIKeyHeader`, `HTTPBasic`, `HTTPBearer` | `#[security(api_key, header = ...)]`, `#[security(http_basic)]`, `#[security(http_bearer)]` |
 

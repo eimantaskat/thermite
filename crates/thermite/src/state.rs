@@ -1,5 +1,4 @@
-use std::any::{Any, TypeId, type_name};
-use std::collections::HashMap;
+use std::any::{TypeId, type_name};
 use std::fmt;
 use std::future::{Future, ready};
 use std::sync::Arc;
@@ -10,6 +9,7 @@ use thermite_core::{Arguments, Request};
 use crate::arity::for_each_arity;
 use crate::extract::FromRequest;
 use crate::requirements::Requirements;
+use crate::type_map::TypeMap;
 
 /// The extractor of state added by [`App::state`](crate::App::state) or [`App::resource`](crate::App::resource), shared between requests.
 ///
@@ -49,11 +49,11 @@ impl<T: Send + Sync + 'static> FromRequest for State<T> {
 
 /// The app's state, by type.
 #[derive(Clone, Default)]
-pub struct StateMap(HashMap<TypeId, (&'static str, Arc<dyn Any + Send + Sync>)>);
+pub struct StateMap(TypeMap);
 
 impl StateMap {
     pub(crate) fn insert<T: Send + Sync + 'static>(&mut self, value: Arc<T>) {
-        self.0.insert(TypeId::of::<T>(), (type_name::<T>(), value));
+        self.0.insert::<T>(value);
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -61,21 +61,17 @@ impl StateMap {
     }
 
     pub(crate) fn contains(&self, id: TypeId) -> bool {
-        self.0.contains_key(&id)
+        self.0.contains(id)
     }
 
     fn get<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
-        let (_, value) = self.0.get(&TypeId::of::<T>())?;
-        Arc::clone(value).downcast().ok()
+        Arc::clone(self.0.get::<T>()?).downcast().ok()
     }
 }
 
 impl fmt::Debug for StateMap {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_set()
-            .entries(self.0.values().map(|(name, _)| name))
-            .finish()
+        self.0.fmt(formatter)
     }
 }
 
@@ -176,7 +172,7 @@ mod tests {
         let mut requirements = Requirements::default();
         <(State<Settings>, State<u8>, State<u16>) as FromState>::require(&mut requirements);
 
-        let declared = requirements.first_missing_state(|id| states.contains(id));
+        let declared = requirements.first_missing_state(|id| states.contains(id), |_| false);
         let read = <(State<Settings>, State<u8>, State<u16>)>::from_state(&states).err();
 
         assert_eq!(declared.map(|state| state.name), Some(type_name::<u8>()));

@@ -83,6 +83,6 @@ FastAPI's deprecated `@app.on_event("startup")` and `"shutdown"` hooks have no c
 A failed startup is `Err(ServerError::Startup(error))`.
 
 `app` takes its settings as an argument, so each test builds the app with the settings it needs, and the model with them.
-This is how a test gives the app a different database or service, which FastAPI does with `dependency_overrides`.
+This is one way a test gives the app a different database or service; the other, FastAPI's `dependency_overrides`, is [Testing dependencies with overrides](testing-dependencies.md).
 
 `error.source()` is the error that caused this one, like Python's `__cause__`.

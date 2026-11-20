@@ -7,11 +7,26 @@ use crate::dependency::Closes;
 /// An extractor records its needs in [`FromRequest::require`](crate::FromRequest::require).
 #[derive(Debug, Default)]
 pub struct Requirements {
-    states: Vec<StateType>,
+    states: Vec<Through<StateType>>,
     request_scope: RequestScope,
+    // the dependencies being required, the innermost last
+    dependencies: Vec<TypeId>,
     // the innermost dependency being required that closes after the response
     closing_after_response: Option<&'static str>,
-    scope_conflict: Option<ScopeConflict>,
+    scope_conflicts: Vec<Through<ScopeConflict>>,
+}
+
+// a need is gone when any dependency it comes through is overridden, since an override skips its Needs
+#[derive(Debug)]
+struct Through<T> {
+    need: T,
+    dependencies: Vec<TypeId>,
+}
+
+impl<T> Through<T> {
+    fn needed(&self, overridden: &impl Fn(TypeId) -> bool) -> bool {
+        !self.dependencies.iter().any(|&id| overridden(id))
+    }
 }
 
 // FastAPI refuses it too: the outer one would use the inner one after it closed
@@ -36,9 +51,12 @@ pub(crate) struct RequestScope {
 
 impl Requirements {
     pub(crate) fn add_state<T: 'static>(&mut self) {
-        self.states.push(StateType {
-            id: TypeId::of::<T>(),
-            name: type_name::<T>(),
+        self.states.push(Through {
+            need: StateType {
+                id: TypeId::of::<T>(),
+                name: type_name::<T>(),
+            },
+            dependencies: self.dependencies.clone(),
         });
     }
 
@@ -47,29 +65,41 @@ impl Requirements {
     }
 
     // returns what to restore when leaving the dependency
-    pub(crate) fn enter_dependency<T>(&mut self, closes: Closes) -> Option<&'static str> {
+    pub(crate) fn enter_dependency<T: 'static>(&mut self, closes: Closes) -> Option<&'static str> {
         let enclosing = self.closing_after_response;
         match closes {
             Closes::AfterResponse => self.closing_after_response = Some(type_name::<T>()),
             Closes::BeforeResponse => {
                 if let Some(dependency) = enclosing {
-                    self.scope_conflict.get_or_insert(ScopeConflict {
-                        dependency,
-                        needs: type_name::<T>(),
+                    // overriding the one closing before still leaves it closing before
+                    self.scope_conflicts.push(Through {
+                        need: ScopeConflict {
+                            dependency,
+                            needs: type_name::<T>(),
+                        },
+                        dependencies: self.dependencies.clone(),
                     });
                 }
             }
             Closes::Never => {}
         }
+        self.dependencies.push(TypeId::of::<T>());
         enclosing
     }
 
     pub(crate) fn leave_dependency(&mut self, enclosing: Option<&'static str>) {
+        self.dependencies.pop();
         self.closing_after_response = enclosing;
     }
 
-    pub(crate) fn scope_conflict(&self) -> Option<ScopeConflict> {
-        self.scope_conflict
+    pub(crate) fn scope_conflict(
+        &self,
+        overridden: impl Fn(TypeId) -> bool,
+    ) -> Option<ScopeConflict> {
+        self.scope_conflicts
+            .iter()
+            .find(|conflict| conflict.needed(&overridden))
+            .map(|conflict| conflict.need)
     }
 
     pub(crate) fn collect_background_tasks(&mut self) {
@@ -79,10 +109,12 @@ impl Requirements {
     pub(crate) fn first_missing_state(
         &self,
         available: impl Fn(TypeId) -> bool,
+        overridden: impl Fn(TypeId) -> bool,
     ) -> Option<StateType> {
         self.states
             .iter()
-            .copied()
+            .filter(|state| state.needed(&overridden))
+            .map(|state| state.need)
             .find(|state| !available(state.id))
     }
 

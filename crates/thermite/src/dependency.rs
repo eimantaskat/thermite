@@ -1,4 +1,5 @@
 mod close;
+mod overrides;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use crate::response::{IntoResponse, describe_responses};
 
 use close::{Close, Pending};
 pub(crate) use close::{close_all, close_before_response, closing_on_panic};
+pub(crate) use overrides::DependencyOverrides;
 
 /// A value worked out from the request before the handler runs, like a FastAPI dependency.
 ///
@@ -21,7 +23,9 @@ pub(crate) use close::{close_all, close_before_response, closing_on_panic};
 /// however many take it, and what it reads from the request shows in the docs as the route's.
 ///
 /// Like a FastAPI dependency with `yield`, it can clean up after the handler in
-/// [`close`](Dependency::close), such as to commit or roll back a transaction.
+/// [`close`](Dependency::close), such as to commit or roll back a transaction. A test can
+/// swap its [`resolve`](Dependency::resolve) for its own with
+/// [`App::dependency_override`](crate::App::dependency_override).
 ///
 /// ```
 /// use serde::Deserialize;
@@ -192,12 +196,16 @@ impl<T: Dependency> FromRequest for Depends<T> {
         if let Some(value) = cached.as_deref().and_then(Option::as_ref) {
             return Ok(Self(value.clone()));
         }
-        let needs = T::Needs::from_request(request, arguments)
-            .await
-            .map_err(IntoResponse::into_response)?;
-        let value = T::resolve(needs)
-            .await
-            .map_err(IntoResponse::into_response)?;
+        let value = if let Some(overriding) = DependencyOverrides::resolve::<T>(request) {
+            overriding.await?
+        } else {
+            let needs = T::Needs::from_request(request, arguments)
+                .await
+                .map_err(IntoResponse::into_response)?;
+            T::resolve(needs)
+                .await
+                .map_err(IntoResponse::into_response)?
+        };
         if let (Some(cached), Some(slot), Some(cache)) = (cached.as_mut(), &slot, cache) {
             **cached = Some(value.clone());
             if T::CLOSES != Closes::Never {

@@ -66,6 +66,7 @@ mod sse;
 mod state;
 mod streaming;
 mod test_client;
+mod type_map;
 mod upload;
 mod websocket;
 

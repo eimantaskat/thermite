@@ -10,6 +10,7 @@ use thermite_core::{
 };
 use tokio::sync::OnceCell;
 
+use crate::dependency::Dependency;
 use crate::exception::ExceptionHandlers;
 use crate::handler::Handler;
 use crate::lifespan::Lifespan;
@@ -157,6 +158,64 @@ impl App {
         self
     }
 
+    /// Resolves the dependency `T` with `resolve` in place of its own, like FastAPI's `dependency_overrides`, so a test can swap it for its own.
+    ///
+    /// It counts wherever `T` is taken, by a handler or by another dependency, and on every
+    /// route added before or after it. `resolve` runs once per request in place of
+    /// [`resolve`](Dependency::resolve), so `T`'s `Needs` aren't extracted: the state they take
+    /// needn't be added, and the credentials a security scheme among them reads aren't checked. [`close`](Dependency::close) still runs on the value it makes, and a
+    /// rejection answers as `T`'s would. The docs and the parameters validated stay `T`'s.
+    /// A second override of the same `T` replaces the first.
+    ///
+    /// ```
+    /// use thermite::{App, Dependency, Depends, HttpError, State, TestClient, get, routes};
+    ///
+    /// struct Database;
+    ///
+    /// #[derive(Clone)]
+    /// struct CurrentUser(String);
+    ///
+    /// impl Dependency for CurrentUser {
+    ///     type Needs = State<Database>;
+    ///     type Rejection = HttpError;
+    ///
+    ///     async fn resolve(State(database): State<Database>) -> Result<Self, HttpError> {
+    ///         # let _ = database;
+    ///         Ok(Self("someone from the database".to_owned()))
+    ///     }
+    /// }
+    ///
+    /// #[get("/me")]
+    /// async fn read_me(Depends(CurrentUser(name)): Depends<CurrentUser>) -> String {
+    ///     name
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// // no Database is added, since nothing resolves CurrentUser through it
+    /// let app = App::new()
+    ///     .routes(routes![read_me])?
+    ///     .dependency_override(|| async { Ok(CurrentUser("tester".to_owned())) });
+    /// let client = TestClient::start(app).await?;
+    /// let response = client.get("/me").send().await?;
+    /// assert_eq!(response.text()?, "tester");
+    /// client.stop().await;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn dependency_override<T, Resolved>(
+        mut self,
+        resolve: impl Fn() -> Resolved + Send + Sync + 'static,
+    ) -> Self
+    where
+        T: Dependency,
+        Resolved: Future<Output = Result<T, T::Rejection>> + Send + 'static,
+    {
+        self.lifespan.override_dependency::<T, _, _>(resolve);
+        self
+    }
+
     /// Adds a [`Resource`], started before the first request and stopped after the last.
     ///
     /// Resources start in the order added, so each can need the ones before it, and stop in reverse.
@@ -276,7 +335,7 @@ impl RequestHandler for App {
         self: &Arc<Self>,
         mut request: Request,
     ) -> impl Future<Output = Response> + Send + 'static {
-        self.lifespan.hand_state_to(&mut request);
+        self.lifespan.hand_state_and_overrides_to(&mut request);
         Next::start(self, request)
     }
 

@@ -61,8 +61,8 @@ Comparing the whole `text()` against the expected JSON, as most of these pages d
 
 ## Testing against other state
 
-FastAPI's `app.dependency_overrides` replaces a dependency in tests, and Thermite doesn't have it yet.
-What a test needs to change, such as the database, is given to the app as state, and a test builds the app with its own: `app()` can take the state as an argument.
+What a test needs to change, such as the database, can be given to the app as state, and a test builds the app with its own: `app()` can take the state as an argument.
+A dependency can also be swapped for one the test makes, as FastAPI's `app.dependency_overrides` does: [Testing dependencies with overrides](../advanced/testing-dependencies.md).
 
 ## What is missing
 

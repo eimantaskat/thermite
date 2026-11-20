@@ -9,6 +9,7 @@ use std::sync::Arc;
 use thermite_core::Request;
 use tokio::sync::OnceCell;
 
+use crate::dependency::{Dependency, DependencyOverrides};
 use crate::requirements::{Requirements, StateType};
 use crate::resource::Resource;
 use crate::state::{FromState, StateMap};
@@ -76,6 +77,8 @@ type BoxedFuture<'a, Output> = Pin<Box<dyn Future<Output = Output> + Send + 'a>>
 #[derive(Default)]
 pub(crate) struct Lifespan {
     states: StateMap,
+    // shared with each request, never copied, since nothing changes them once the app starts
+    overrides: Arc<DependencyOverrides>,
     resources: Vec<Box<dyn Start>>,
     requirements: Vec<(String, Requirements)>,
     running: OnceCell<Running>,
@@ -89,6 +92,15 @@ struct Running {
 impl Lifespan {
     pub(crate) fn add_state<T: Send + Sync + 'static>(&mut self, value: T) {
         self.states.insert(Arc::new(value));
+    }
+
+    pub(crate) fn override_dependency<T, Resolve, Resolved>(&mut self, resolve: Resolve)
+    where
+        T: Dependency,
+        Resolve: Fn() -> Resolved + Send + Sync + 'static,
+        Resolved: Future<Output = Result<T, T::Rejection>> + Send + 'static,
+    {
+        Arc::make_mut(&mut self.overrides).insert::<T, _, _>(resolve);
     }
 
     pub(crate) fn add_resource<T: Resource>(&mut self) {
@@ -110,13 +122,16 @@ impl Lifespan {
         }
     }
 
-    pub(crate) fn hand_state_to(&self, request: &mut Request) {
-        if let Some(running) = self
-            .running
-            .get()
-            .filter(|running| !running.states.is_empty())
-        {
+    // none of either when the app has none, so a request then costs nothing more
+    pub(crate) fn hand_state_and_overrides_to(&self, request: &mut Request) {
+        let Some(running) = self.running.get() else {
+            return;
+        };
+        if !running.states.is_empty() {
             request.extensions_mut().insert(Arc::clone(&running.states));
+        }
+        if !self.overrides.is_empty() {
+            request.extensions_mut().insert(Arc::clone(&self.overrides));
         }
     }
 
@@ -159,7 +174,7 @@ impl Lifespan {
                         .resource_starting(id)
                         .is_some_and(|other| other < position)
             };
-            if let Some(state) = requirements.first_missing_state(started_before) {
+            if let Some(state) = requirements.first_missing_state(started_before, |_| false) {
                 return Err(if state.id == resource.id() {
                     StartupError::NeedsItself {
                         resource: resource.name(),
@@ -174,11 +189,12 @@ impl Lifespan {
                 });
             }
         }
+        let overridden = |id| self.overrides.contains(id);
         for (needed_by, requirements) in &self.requirements {
-            if let Some(state) = requirements.first_missing_state(added) {
+            if let Some(state) = requirements.first_missing_state(added, overridden) {
                 return Err(missing(state, needed_by.clone()));
             }
-            if let Some(conflict) = requirements.scope_conflict() {
+            if let Some(conflict) = requirements.scope_conflict(overridden) {
                 return Err(StartupError::DependencyScope {
                     dependency: conflict.dependency,
                     needs: conflict.needs,
@@ -202,6 +218,7 @@ impl fmt::Debug for Lifespan {
         formatter
             .debug_struct("Lifespan")
             .field("states", &self.states)
+            .field("overrides", &self.overrides)
             .field(
                 "resources",
                 &self
@@ -335,15 +352,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hands_no_map_to_requests_when_the_app_has_no_state() {
+    async fn hands_no_map_to_requests_when_the_app_has_no_state_or_overrides() {
         let lifespan = Lifespan::default();
         let mut request = Request::default();
 
         lifespan.startup().await.unwrap();
-        lifespan.hand_state_to(&mut request);
+        lifespan.hand_state_and_overrides_to(&mut request);
         lifespan.shutdown().await;
 
         assert!(request.extensions().get::<Arc<StateMap>>().is_none());
+        assert!(
+            request
+                .extensions()
+                .get::<Arc<DependencyOverrides>>()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -351,7 +374,7 @@ mod tests {
         let lifespan = lifespan();
         let mut request = Request::default();
 
-        lifespan.hand_state_to(&mut request);
+        lifespan.hand_state_and_overrides_to(&mut request);
         lifespan.shutdown().await;
 
         assert!(request.extensions().get::<Arc<StateMap>>().is_none());
@@ -369,13 +392,29 @@ mod tests {
         ));
     }
 
+    #[derive(Clone)]
+    struct Token;
+
+    impl Dependency for Token {
+        type Needs = ();
+        type Rejection = Infallible;
+
+        fn resolve((): ()) -> impl Future<Output = Result<Self, Infallible>> + Send {
+            ready(Ok(Self))
+        }
+    }
+
     #[test]
-    fn debug_output_lists_the_states_and_resources() {
+    fn debug_output_lists_the_states_overrides_and_resources() {
+        let mut lifespan = lifespan();
+        lifespan.override_dependency(|| ready(Ok(Token)));
+
         assert_eq!(
-            format!("{:?}", lifespan()),
+            format!("{lifespan:?}"),
             format!(
-                "Lifespan {{ states: {{{:?}}}, resources: [{:?}], .. }}",
+                "Lifespan {{ states: {{{:?}}}, overrides: {{{:?}}}, resources: [{:?}], .. }}",
                 type_name::<Settings>(),
+                type_name::<Token>(),
                 type_name::<Pool>()
             )
         );
