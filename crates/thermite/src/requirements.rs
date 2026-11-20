@@ -1,6 +1,7 @@
 use std::any::{TypeId, type_name};
+use std::mem;
 
-use crate::dependency::Closes;
+use crate::dependency::{Closes, RouteDependency};
 
 /// What a route or resource needs, gathered once when it is added, so the app can check it before starting.
 ///
@@ -14,6 +15,8 @@ pub struct Requirements {
     // the innermost dependency being required that closes after the response
     closing_after_response: Option<&'static str>,
     scope_conflicts: Vec<Through<ScopeConflict>>,
+    // those of the app, then of each router outermost first, then of the route, in the order added
+    route_dependencies: Vec<RouteDependency>,
 }
 
 // a need is gone when any dependency it comes through is overridden, since an override skips its Needs
@@ -116,6 +119,24 @@ impl Requirements {
             .filter(|state| state.needed(&overridden))
             .map(|state| state.need)
             .find(|state| !available(state.id))
+    }
+
+    pub(crate) fn add_route_dependency(&mut self, dependency: RouteDependency) {
+        dependency.require(self);
+        self.route_dependencies.push(dependency);
+    }
+
+    // a router's or the app's, which run before those already added
+    pub(crate) fn add_route_dependencies_first(&mut self, dependencies: &[RouteDependency]) {
+        for &dependency in dependencies {
+            dependency.require(self);
+        }
+        self.route_dependencies
+            .splice(0..0, dependencies.iter().copied());
+    }
+
+    pub(crate) fn take_route_dependencies(&mut self) -> Vec<RouteDependency> {
+        mem::take(&mut self.route_dependencies)
     }
 
     pub(crate) fn request_scope(&self) -> RequestScope {

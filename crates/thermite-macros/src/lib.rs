@@ -85,7 +85,9 @@ macro_rules! method_attributes {
         #[doc = "[`Handler::status`](../thermite/trait.Handler.html#method.status) does."]
         #[doc = "`responses(404 = \"Item not found\", 409 = (\"Taken\", Conflict))` lists more responses in"]
         #[doc = "the docs, each a status and a description, with a body type in parentheses, like"]
-        #[doc = "FastAPI's `responses=`."]
+        #[doc = "FastAPI's `responses=`. `dependencies(VerifiedKey)` runs each dependency listed before the"]
+        #[doc = "handler's arguments, its value unused, like FastAPI's `dependencies=`, as"]
+        #[doc = "[`Handler::dependency`](../thermite/trait.Handler.html#method.dependency) does."]
         #[doc = ""]
         #[doc = "```"]
         #[doc = concat!("use thermite::{App, RouteError, ", stringify!($name), ", routes};")]
@@ -147,8 +149,8 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 /// Makes an async fn the handler of a WebSocket route at the path given, like FastAPI's `@app.websocket`.
 ///
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
-/// returns `()` or `Result<(), WebSocketDisconnect>`. The attribute takes only the path, since a
-/// WebSocket answers no status of its own.
+/// returns `()` or `Result<(), WebSocketDisconnect>`. After the path, the attribute takes only
+/// `dependencies(...)`, as the method attributes do, since a WebSocket answers no status of its own.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

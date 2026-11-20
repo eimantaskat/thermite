@@ -6,16 +6,18 @@ use syn::{
     Error, Expr, ExprLit, Ident, Lit, LitInt, LitStr, Path, Token, Type, parenthesized, token,
 };
 
-pub(crate) const EXPECTED_SETTING: &str = "expected `status = ...` or `responses(...)`";
+pub(crate) const EXPECTED_SETTING: &str =
+    "expected `status = ...`, `responses(...)` or `dependencies(...)`";
 const EXPECTED_STATUS: &str = "a status is a number from 100 to 999";
 
-// what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found")`
+// what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key)`
 pub(crate) struct RouteArguments {
     pub(crate) path: LitStr,
     pub(crate) status: Option<Status>,
     pub(crate) responses: Vec<ListedResponse>,
-    // where the first setting is, for an error on a route that takes none
-    pub(crate) first_setting: Option<Span>,
+    pub(crate) dependencies: Vec<Type>,
+    // where the first status or response is, for an error on a route that answers none
+    pub(crate) first_response_setting: Option<Span>,
 }
 
 pub(crate) enum Status {
@@ -35,7 +37,8 @@ impl Parse for RouteArguments {
             path: input.parse()?,
             status: None,
             responses: Vec::new(),
-            first_setting: None,
+            dependencies: Vec::new(),
+            first_response_setting: None,
         };
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
@@ -45,7 +48,26 @@ impl Parse for RouteArguments {
             let name: Ident = input
                 .parse()
                 .map_err(|error| Error::new(error.span(), EXPECTED_SETTING))?;
-            arguments.first_setting.get_or_insert(name.span());
+            if name == "dependencies" {
+                if !arguments.dependencies.is_empty() {
+                    return Err(Error::new(
+                        name.span(),
+                        "the dependencies are already listed",
+                    ));
+                }
+                let content;
+                parenthesized!(content in input);
+                let dependencies = Punctuated::<Type, Token![,]>::parse_terminated(&content)?;
+                if dependencies.is_empty() {
+                    return Err(Error::new(
+                        name.span(),
+                        "`dependencies(...)` lists no dependency",
+                    ));
+                }
+                arguments.dependencies = dependencies.into_iter().collect();
+                continue;
+            }
+            arguments.first_response_setting.get_or_insert(name.span());
             if name == "status" {
                 if arguments.status.is_some() {
                     return Err(Error::new(name.span(), "the status is already set"));
@@ -176,7 +198,8 @@ mod tests {
             assert_eq!(arguments.path.value(), "/items");
             assert!(arguments.status.is_none());
             assert!(arguments.responses.is_empty());
-            assert!(arguments.first_setting.is_none());
+            assert_eq!(arguments.dependencies.len(), 0);
+            assert!(arguments.first_response_setting.is_none());
         }
     }
 
@@ -215,6 +238,15 @@ mod tests {
     }
 
     #[test]
+    fn reads_dependencies_in_order_without_counting_them_as_a_response_setting() {
+        let arguments = arguments(quote!("/items", dependencies(VerifiedKey, auth::Token,)));
+
+        let dependencies: Vec<_> = arguments.dependencies.iter().map(shown).collect();
+        assert_eq!(dependencies, ["VerifiedKey", "auth :: Token"]);
+        assert!(arguments.first_response_setting.is_none());
+    }
+
+    #[test]
     fn rejects_a_number_that_is_not_a_status() {
         for tokens in [
             quote!("/", status = 99),
@@ -241,6 +273,14 @@ mod tests {
         assert_eq!(
             error(quote!("/", responses())),
             "`responses(...)` lists no response"
+        );
+        assert_eq!(
+            error(quote!("/", dependencies(A), dependencies(B))),
+            "the dependencies are already listed"
+        );
+        assert_eq!(
+            error(quote!("/", dependencies())),
+            "`dependencies(...)` lists no dependency"
         );
     }
 

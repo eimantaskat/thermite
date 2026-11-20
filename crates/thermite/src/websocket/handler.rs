@@ -5,9 +5,12 @@ use thermite_core::{Arguments, Request, RouteDescription, WebSocketDisconnect};
 
 use super::WebSocket;
 use crate::arity::for_each_arity;
-use crate::dependency::{Outcome, close_all, close_before_response, closing_on_panic};
+use crate::dependency::{
+    Dependency, Outcome, RouteDependencies, RouteDependency, close_all, close_before_response,
+    closing_on_panic,
+};
 use crate::extract::FromRequest;
-use crate::handler::set_up;
+use crate::handler::{WithDependency, set_up};
 use crate::requirements::{RequestScope, Requirements};
 
 /// What a WebSocket handler may return: `()`, or `Result<(), WebSocketDisconnect>`.
@@ -57,6 +60,15 @@ pub trait WebSocketHandler<Extractors>: Send + Sync + 'static {
         arguments: Arguments,
         socket: thermite_core::WebSocket,
     ) -> impl Future<Output = ()> + Send;
+
+    /// Runs the dependency `T` on the handshake before the handler's arguments, its value unused, as [`Handler::dependency`](crate::Handler::dependency) does over HTTP.
+    #[must_use]
+    fn dependency<T: Dependency>(self) -> WithDependency<Self, T>
+    where
+        Self: Sized,
+    {
+        WithDependency::new(self)
+    }
 }
 
 macro_rules! impl_websocket_handler {
@@ -108,18 +120,50 @@ macro_rules! impl_websocket_handler {
 
 for_each_arity!(impl_websocket_handler);
 
+// the route describes and runs it with those of its routers, so the handler only records it
+#[diagnostic::do_not_recommend]
+impl<Function, T, Extractors> WebSocketHandler<Extractors> for WithDependency<Function, T>
+where
+    Function: WebSocketHandler<Extractors>,
+    T: Dependency,
+{
+    fn describe(&self, description: RouteDescription) -> RouteDescription {
+        self.handler().describe(description)
+    }
+
+    fn require(requirements: &mut Requirements) {
+        Function::require(requirements);
+        requirements.add_route_dependency(RouteDependency::of::<T>());
+    }
+
+    fn call(
+        &self,
+        request: Request,
+        arguments: Arguments,
+        socket: thermite_core::WebSocket,
+    ) -> impl Future<Output = ()> + Send {
+        self.handler().call(request, arguments, socket)
+    }
+}
+
 // a blanket core WebSocketHandler impl over every WebSocketHandler<Extractors> would leave Extractors unconstrained
 pub(crate) struct WebSocketEndpoint<Function, Extractors> {
     handler: Function,
     scope: RequestScope,
+    dependencies: RouteDependencies,
     extractors: PhantomData<fn() -> Extractors>,
 }
 
 impl<Function, Extractors> WebSocketEndpoint<Function, Extractors> {
-    pub(crate) fn new(handler: Function, scope: RequestScope) -> Self {
+    pub(crate) fn new(
+        handler: Function,
+        scope: RequestScope,
+        dependencies: RouteDependencies,
+    ) -> Self {
         Self {
             handler,
             scope,
+            dependencies,
             extractors: PhantomData,
         }
     }
@@ -138,6 +182,15 @@ where
         socket: thermite_core::WebSocket,
     ) -> impl Future<Output = ()> + Send {
         set_up(self.scope, &mut request);
-        self.handler.call(request, arguments, socket)
+        async move {
+            match self.dependencies.resolve(&request, &arguments).await {
+                Ok(()) => self.handler.call(request, arguments, socket).await,
+                Err(rejection) => {
+                    let (denial, _, _) =
+                        close_before_response(&request, rejection, Outcome::Failed).await;
+                    socket.deny(denial);
+                }
+            }
+        }
     }
 }

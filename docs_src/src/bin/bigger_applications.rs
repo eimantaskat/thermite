@@ -88,7 +88,7 @@ mod users {
 // ANCHOR: items
 mod items {
     use serde::{Deserialize, Serialize};
-    use thermite::{Depends, HttpError, Json, Model, Path, Router, StatusCode, get, routes};
+    use thermite::{HttpError, Json, Model, Path, Router, StatusCode, get, routes};
 
     use crate::dependencies::VerifiedToken;
 
@@ -104,13 +104,12 @@ mod items {
     }
 
     #[get("")]
-    async fn read_items(_: Depends<VerifiedToken>) -> Json<Vec<String>> {
+    async fn read_items() -> Json<Vec<String>> {
         Json(vec!["plumbus".to_owned(), "gun".to_owned()])
     }
 
     #[get("/{item_id}")]
     async fn read_item(
-        _: Depends<VerifiedToken>,
         Path(ItemPath { item_id }): Path<ItemPath>,
     ) -> Result<Json<Item>, HttpError> {
         let name = match item_id.as_str() {
@@ -128,6 +127,7 @@ mod items {
         Router::new()
             .prefix("/items")
             .tag("items")
+            .dependency::<VerifiedToken>()
             .routes(routes![read_items, read_item])
     }
 }
@@ -224,6 +224,7 @@ mod shown_tests {
         let operation = &openapi["paths"]["/items/{item_id}"]["get"];
         assert_eq!(operation["tags"], json!(["items"]));
         assert_eq!(operation["operationId"], "read_item_items__item_id__get");
+        assert_eq!(operation["parameters"][1]["name"], "x-token");
         assert_eq!(
             openapi["paths"]["/users/me"]["get"]["tags"],
             json!(["users"])

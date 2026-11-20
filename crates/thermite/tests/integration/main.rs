@@ -17,6 +17,7 @@ mod middleware;
 mod openapi;
 mod responses;
 mod route_attributes;
+mod route_dependencies;
 mod routers;
 mod schema_types;
 mod security;

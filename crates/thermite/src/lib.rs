@@ -76,7 +76,7 @@ pub use dependency::{Closes, Dependency, Depends, Outcome};
 pub use error::Error;
 pub use extract::{Cookie, FromRequest, Header, Path, Query};
 pub use form::Form;
-pub use handler::{Handler, WithResponse, WithStatus};
+pub use handler::{Handler, WithDependency, WithResponse, WithStatus};
 pub use http::{self, Method, StatusCode};
 pub use json::Json;
 pub use lifespan::StartupError;

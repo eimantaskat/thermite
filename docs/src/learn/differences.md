@@ -34,7 +34,8 @@ Each item links to the page that explains it.
 
 - A dependency with `yield` is a `Dependency` with a `close` and a `const CLOSES` saying when it runs. Parameters are validated before any dependency resolves, so a 422 closes nothing, where FastAPI raises it into the dependencies it set up; a `close` can't turn the handler's error into a success; and when a request ends early, such as when the client goes away, the dependencies close on a task of their own rather than in place. [Dependencies with yield](../tutorial/dependencies-with-yield.md)
 - `App::dependency_override` replaces a dependency in tests, but the parameters validated stay those of the dependency it overrides, where FastAPI validates the override's. The override is a closure taking nothing, so it can't read the request or need other dependencies, and it is set while building the app, not changed on one already running. [Testing dependencies with overrides](../advanced/testing-dependencies.md)
-- `use_cache=False` isn't there, nor `dependencies=` on a router, the app or `include_router`, so each handler asks for such a dependency itself. [Bigger applications](../tutorial/bigger-applications.md)
+- `use_cache=False` isn't there. [Dependencies](../tutorial/dependencies.md)
+- `App::dependency`, FastAPI's `FastAPI(dependencies=)`, counts for the routes added after it, so it comes before them; added after a route, the app refuses to start. `include_router` takes no `dependencies=`: a router around the included one has them. [Dependencies on routes, routers and the app](../tutorial/route-dependencies.md)
 
 ## Security
 

@@ -1,5 +1,6 @@
 mod close;
 mod overrides;
+mod route_dependencies;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use crate::response::{IntoResponse, describe_responses};
 use close::{Close, Pending};
 pub(crate) use close::{close_all, close_before_response, closing_on_panic};
 pub(crate) use overrides::DependencyOverrides;
+pub(crate) use route_dependencies::{RouteDependencies, RouteDependency};
 
 /// A value worked out from the request before the handler runs, like a FastAPI dependency.
 ///
@@ -173,9 +175,7 @@ impl<T: Dependency> FromRequest for Depends<T> {
     type Rejection = Response;
 
     fn describe(description: RouteDescription) -> RouteDescription {
-        description.dependency(|dependency| {
-            describe_responses::<T::Rejection>(describe_extractor::<T::Needs>(dependency))
-        })
+        description.dependency(describe_dependency::<T>)
     }
 
     fn require(requirements: &mut Requirements) {
@@ -217,6 +217,10 @@ impl<T: Dependency> FromRequest for Depends<T> {
         }
         Ok(Self(value))
     }
+}
+
+fn describe_dependency<T: Dependency>(dependency: RouteDescription) -> RouteDescription {
+    describe_responses::<T::Rejection>(describe_extractor::<T::Needs>(dependency))
 }
 
 type Slot<T> = Arc<tokio::sync::Mutex<Option<T>>>;

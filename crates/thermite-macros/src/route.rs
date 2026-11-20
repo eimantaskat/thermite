@@ -1,6 +1,6 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use syn::{Error, ItemFn};
+use syn::{Error, ItemFn, Type};
 
 use crate::attributes_named;
 use crate::route_arguments::RouteArguments;
@@ -41,13 +41,18 @@ pub(crate) fn expand(
             quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) }
         }
         RouteKind::WebSocket => {
-            if let Some(setting) = arguments.first_setting {
+            if let Some(setting) = arguments.first_response_setting {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, since it answers no status",
+                    "a WebSocket route takes only its path and dependencies, since it answers no status",
                 ));
             }
-            quote! { ::thermite::Route::websocket(#path, #name) }
+            let handler = with_dependencies(
+                &quote!(::thermite::WebSocketHandler),
+                quote!(#name),
+                &arguments.dependencies,
+            );
+            quote! { ::thermite::Route::websocket(#path, #handler) }
         }
     };
     let conditions: Vec<_> = attributes_named(&function.attrs, "cfg").collect();
@@ -73,7 +78,11 @@ pub(crate) fn expand(
 
 // the status goes on first, so a 200 listed by `responses` is not moved to it
 fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
-    let mut handler = quote!(#name);
+    let mut handler = with_dependencies(
+        &quote!(::thermite::Handler),
+        quote!(#name),
+        &arguments.dependencies,
+    );
     if let Some(status) = &arguments.status {
         handler = quote!(::thermite::Handler::status(#handler, #status));
     }
@@ -87,6 +96,17 @@ fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
         };
     }
     handler
+}
+
+fn with_dependencies(
+    handler_trait: &TokenStream,
+    handler: TokenStream,
+    dependencies: &[Type],
+) -> TokenStream {
+    dependencies.iter().fold(
+        handler,
+        |handler, dependency| quote!(#handler_trait::dependency::<#dependency>(#handler)),
+    )
 }
 
 #[cfg(test)]
@@ -204,6 +224,48 @@ mod tests {
     }
 
     #[test]
+    fn adds_the_dependencies_in_order_inside_the_status() {
+        let function = quote! {
+            async fn read_reports() {}
+        };
+        let arguments = quote!(
+            "/reports",
+            status = StatusCode::ACCEPTED,
+            dependencies(Key, Token)
+        );
+
+        let expected = quote! {
+            ::thermite::Handler::status(
+                ::thermite::Handler::dependency::<Token>(
+                    ::thermite::Handler::dependency::<Key>(read_reports)
+                ),
+                StatusCode::ACCEPTED
+            )
+        };
+        assert!(expanded(arguments, function).contains(&expected.to_string()));
+    }
+
+    #[test]
+    fn a_websocket_route_takes_dependencies() {
+        let function = quote! {
+            async fn chat(socket: WebSocket) {}
+        };
+
+        let expanded = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", dependencies(Key)),
+            function,
+        )
+        .unwrap()
+        .to_string();
+
+        let expected = quote! {
+            ::thermite::Route::websocket("/chat", ::thermite::WebSocketHandler::dependency::<Key>(chat))
+        };
+        assert!(expanded.contains(&expected.to_string()));
+    }
+
+    #[test]
     fn rejects_a_status_or_responses_on_a_websocket_route() {
         for arguments in [
             quote!("/chat", status = 101),
@@ -221,7 +283,7 @@ mod tests {
 
             assert_eq!(
                 error,
-                "a WebSocket route takes only its path, since it answers no status"
+                "a WebSocket route takes only its path and dependencies, since it answers no status"
             );
         }
     }
@@ -256,7 +318,7 @@ mod tests {
         );
         assert_eq!(
             error(quote!("/", "/home"), function),
-            "expected `status = ...` or `responses(...)`"
+            "expected `status = ...`, `responses(...)` or `dependencies(...)`"
         );
     }
 

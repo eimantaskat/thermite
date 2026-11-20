@@ -683,6 +683,41 @@ mod tests {
     }
 
     #[test]
+    fn dependencies_declared_first_list_their_schemes_first_and_their_responses_last_in_order() {
+        let first: [fn(RouteDescription) -> RouteDescription; 2] = [
+            |dependency| {
+                dependency
+                    .security(SecuritySchemeDescription::api_key(
+                        ApiKeyLocation::Header,
+                        "x-key",
+                    ))
+                    .response(ResponseDescription::new(
+                        StatusCode::UNAUTHORIZED,
+                        "Unknown",
+                    ))
+            },
+            |dependency| {
+                dependency.response(ResponseDescription::new(StatusCode::FORBIDDEN, "Refused"))
+            },
+        ];
+        let description = RouteDescription::new(Method::GET, "/users/me")
+            .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
+            .security(SecuritySchemeDescription::oauth2_password("token"))
+            .dependencies_first(first);
+
+        let document = build(&OpenApi::new(), &router([description])).unwrap();
+
+        assert_eq!(
+            security(&document, "get", "/users/me"),
+            json!([{ "APIKeyHeader": [] }, { "OAuth2PasswordBearer": [] }])
+        );
+        assert_eq!(
+            statuses(&document["paths"]["/users/me"]["get"]["responses"]),
+            ["200", "404", "401", "403"]
+        );
+    }
+
+    #[test]
     fn response_models_share_the_components_with_the_body() {
         let item = Schema::model("Item", [Field::new("name", Schema::string())]);
         let other_item = Schema::model("Item", [Field::new("name", Schema::integer())]);

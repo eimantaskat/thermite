@@ -1,12 +1,13 @@
 use http::Method;
 use thermite_core::{RouteError, StaticFiles};
 
+use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
 use crate::method_routes::method_routes;
 use crate::route::Route;
 use crate::websocket::WebSocketHandler;
 
-/// A group of routes with a shared prefix and tags, like FastAPI's `APIRouter`.
+/// A group of routes with a shared prefix, tags and dependencies, like FastAPI's `APIRouter`.
 ///
 /// A route can read path parameters from the prefixes around it, so routes are checked only
 /// once the router is included in the app, by [`App::include_router`](crate::App::include_router).
@@ -35,6 +36,7 @@ use crate::websocket::WebSocketHandler;
 pub struct Router {
     prefix: String,
     tags: Vec<String>,
+    dependencies: Vec<RouteDependency>,
     routes: Vec<Route>,
     mounts: Vec<Mount>,
 }
@@ -70,7 +72,7 @@ impl Mount {
 }
 
 impl Router {
-    /// A router with no routes, prefix or tags.
+    /// A router with no routes, prefix, tags or dependencies.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -90,6 +92,57 @@ impl Router {
     #[must_use]
     pub fn tag(mut self, tag: impl Into<String>) -> Self {
         self.tags.push(tag.into());
+        self
+    }
+
+    /// Runs the dependency `T` for every route of the router, its value unused, like FastAPI's `APIRouter(dependencies=[...])`.
+    ///
+    /// It counts for every route, whether added before or after it, and for the routes of the
+    /// routers included in this one. It runs before their own dependencies and is documented
+    /// on each, as [`Handler::dependency`](crate::Handler::dependency) describes; the routers
+    /// around this one and the app run theirs before it. Static files mounted on the router
+    /// don't run it.
+    ///
+    /// ```
+    /// use thermite::{App, Dependency, Header, HttpError, Model, RouteError, Router, get, routes};
+    /// # use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize, Model)]
+    /// struct TokenHeader {
+    ///     x_token: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct VerifiedToken;
+    ///
+    /// impl Dependency for VerifiedToken {
+    ///     type Needs = Header<TokenHeader>;
+    ///     type Rejection = HttpError;
+    ///
+    ///     async fn resolve(Header(header): Header<TokenHeader>) -> Result<Self, HttpError> {
+    ///         # let _ = header.x_token;
+    ///         Ok(Self)
+    ///     }
+    /// }
+    ///
+    /// #[get("")]
+    /// async fn read_items() -> &'static str {
+    ///     "the items"
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().include_router(
+    ///         Router::new()
+    ///             .prefix("/items")
+    ///             .dependency::<VerifiedToken>()
+    ///             .routes(routes![read_items]),
+    ///     )
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn dependency<T: Dependency>(mut self) -> Self {
+        self.dependencies.push(RouteDependency::of::<T>());
         self
     }
 
@@ -147,7 +200,7 @@ impl Router {
         self
     }
 
-    /// Nests `router` inside this one, its routes under both prefixes and with both sets of tags.
+    /// Nests `router` inside this one, its routes under both prefixes, with both sets of tags and dependencies.
     #[must_use]
     pub fn include_router(mut self, router: Router) -> Self {
         let (included, mounts) = router.into_parts();
@@ -159,6 +212,7 @@ impl Router {
         let Self {
             prefix,
             tags,
+            dependencies,
             routes,
             mounts,
         } = self;
@@ -168,7 +222,7 @@ impl Router {
             .collect();
         let routes = routes
             .into_iter()
-            .map(move |route| route.nest_in(&prefix, &tags));
+            .map(move |route| route.nest_in(&prefix, &tags, &dependencies));
         (routes, mounts)
     }
 }

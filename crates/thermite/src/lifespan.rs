@@ -41,6 +41,16 @@ pub enum StartupError {
         /// The route that takes it.
         needed_by: String,
     },
+    /// A dependency added to the app with [`App::dependency`](crate::App::dependency) after a route, which doesn't run it.
+    #[error(
+        "the app dependency {dependency} is added after {route}, which doesn't run it; add app dependencies before the routes"
+    )]
+    DependencyAfterRoutes {
+        /// The dependency's type.
+        dependency: &'static str,
+        /// The first route added before it.
+        route: String,
+    },
     /// A resource added twice, or added both as a resource and as state.
     #[error("the resource {resource} is added more than once, as a resource or as state")]
     DuplicateResource {
@@ -81,6 +91,8 @@ pub(crate) struct Lifespan {
     overrides: Arc<DependencyOverrides>,
     resources: Vec<Box<dyn Start>>,
     requirements: Vec<(String, Requirements)>,
+    // reported at startup rather than serve the routes before it unguarded
+    dependency_after_routes: Option<(&'static str, String)>,
     running: OnceCell<Running>,
 }
 
@@ -105,6 +117,15 @@ impl Lifespan {
 
     pub(crate) fn add_resource<T: Resource>(&mut self) {
         self.resources.push(Box::new(Starter::<T>(PhantomData)));
+    }
+
+    // the app keeps the dependency; this only notes when routes added before it won't run it
+    pub(crate) fn note_app_dependency(&mut self, dependency: &'static str) {
+        if self.dependency_after_routes.is_none()
+            && let Some((route, _)) = self.requirements.first()
+        {
+            self.dependency_after_routes = Some((dependency, route.clone()));
+        }
     }
 
     pub(crate) fn require(&mut self, needed_by: String, requirements: Requirements) {
@@ -156,6 +177,12 @@ impl Lifespan {
 
     // before any resource starts, so a mistake found here has no side effects to undo
     fn check(&self) -> Result<(), StartupError> {
+        if let Some((dependency, route)) = &self.dependency_after_routes {
+            return Err(StartupError::DependencyAfterRoutes {
+                dependency,
+                route: route.clone(),
+            });
+        }
         let added = |id| self.states.contains(id) || self.resource_starting(id).is_some();
         for (position, resource) in self.resources.iter().enumerate() {
             // a second start would replace the first value, while both get stopped

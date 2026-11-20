@@ -52,8 +52,8 @@ A path parameter in a prefix, such as `.prefix("/users/{user_id}")`, can be read
 `use crate::dependencies::VerifiedToken` names the dependency by its path from the root of the crate, `crate`.
 `TokenHeader` is `pub` as well, since `VerifiedToken` names it in `type Needs`, and a public item can't expose a private type.
 
-In FastAPI, `APIRouter(dependencies=[Depends(get_token_header)])` adds the dependency to every route of the router.
-Thermite doesn't have that yet, so each handler asks for it with `_: Depends<VerifiedToken>`, as on [Dependencies](dependencies.md).
+`.dependency::<VerifiedToken>()` runs the dependency for every route of the router, like FastAPI's `APIRouter(dependencies=[Depends(get_token_header)])`.
+The handlers don't take it as an argument, and the docs list the `x-token` header on each route; [Dependencies on routes, routers and the app](route-dependencies.md) has the details.
 
 With `X-Token: fake-super-secret-token`, `/items` answers `["plumbus","gun"]`, `/items/nope` answers 404 with `{"detail":"Item not found"}`, and with a wrong token, every route under `/items` answers 400:
 
@@ -83,7 +83,7 @@ The routes appear in the docs under their tags: `GET /items/{item_id}` has `"tag
 The operation ID includes the prefix, `read_item_items__item_id__get`, as FastAPI builds it.
 
 FastAPI also takes `tags=`, `responses=` and `dependencies=` on `include_router` itself.
-In Thermite the tags and the prefix are set on the router.
+In Thermite the tags, the prefix and the dependencies are set on the router, or on a router around the included one.
 
 ## Testing it
 

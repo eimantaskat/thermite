@@ -102,12 +102,12 @@ Without the header, the answer is a 422 at `["header", "x-key"]`, as it would be
 {"detail":[{"type":"missing","loc":["header","x-key"],"msg":"Field required","input":null}]}
 ```
 
-This is how FastAPI's `dependencies=[Depends(verify_key)]` on a route is written in Thermite.
-FastAPI also takes `dependencies=` for a whole router or app.
-Thermite doesn't have that yet, so each handler asks for the dependency, as [Bigger applications](bigger-applications.md) shows.
+FastAPI's `dependencies=[Depends(verify_key)]` does the same without the argument, and can be given for a whole router or app.
+Thermite has it too: [Dependencies on routes, routers and the app](route-dependencies.md).
 
 ## More on dependencies
 
+Dependencies listed on a route, a router or the app, FastAPI's `dependencies=`, are on [Dependencies on routes, routers and the app](route-dependencies.md).
 Code that runs after the handler, which FastAPI writes after a `yield`, has a page of its own: [Dependencies with yield](dependencies-with-yield.md).
 Swapping a dependency in tests, FastAPI's `app.dependency_overrides`, is [Testing dependencies with overrides](../advanced/testing-dependencies.md).
 

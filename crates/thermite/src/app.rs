@@ -10,7 +10,7 @@ use thermite_core::{
 };
 use tokio::sync::OnceCell;
 
-use crate::dependency::Dependency;
+use crate::dependency::{Dependency, RouteDependency};
 use crate::exception::ExceptionHandlers;
 use crate::handler::Handler;
 use crate::lifespan::Lifespan;
@@ -65,6 +65,7 @@ pub struct App {
     middleware: MiddlewareStack,
     exception_handlers: ExceptionHandlers,
     openapi: OpenApi,
+    dependencies: Vec<RouteDependency>,
     // built when the app starts, once every route is added
     docs: OnceCell<Docs>,
 }
@@ -216,6 +217,57 @@ impl App {
         self
     }
 
+    /// Runs the dependency `T` for every route added after it, its value unused, like `FastAPI(dependencies=[...])`.
+    ///
+    /// It runs before the dependencies of the routers and the route, and is documented on each
+    /// route, as [`Handler::dependency`](crate::Handler::dependency) describes. The docs,
+    /// static files and 404s don't run it. A route is set up as it is added, so app
+    /// dependencies come before the routes: the app refuses to start, with
+    /// [`StartupError::DependencyAfterRoutes`](crate::StartupError::DependencyAfterRoutes),
+    /// when one is added after a route it would then not guard.
+    ///
+    /// ```
+    /// use thermite::{App, Dependency, Header, HttpError, Model, RouteError, get, routes};
+    /// # use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize, Model)]
+    /// struct KeyHeader {
+    ///     x_key: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct VerifiedKey;
+    ///
+    /// impl Dependency for VerifiedKey {
+    ///     type Needs = Header<KeyHeader>;
+    ///     type Rejection = HttpError;
+    ///
+    ///     async fn resolve(Header(header): Header<KeyHeader>) -> Result<Self, HttpError> {
+    ///         # let _ = header.x_key;
+    ///         Ok(Self)
+    ///     }
+    /// }
+    ///
+    /// #[get("/items")]
+    /// async fn read_items() -> &'static str {
+    ///     "the items"
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new()
+    ///         .dependency::<VerifiedKey>()
+    ///         .routes(routes![read_items])
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn dependency<T: Dependency>(mut self) -> Self {
+        let dependency = RouteDependency::of::<T>();
+        self.lifespan.note_app_dependency(dependency.name());
+        self.dependencies.push(dependency);
+        self
+    }
+
     /// Adds a [`Resource`], started before the first request and stopped after the last.
     ///
     /// Resources start in the order added, so each can need the ones before it, and stop in reverse.
@@ -241,7 +293,11 @@ impl App {
         Function: Handler<Extractors>,
         Extractors: 'static,
     {
-        Route::new(method, path, handler).add_to(&mut self.router, &mut self.lifespan)?;
+        Route::new(method, path, handler).add_to(
+            &mut self.router,
+            &mut self.lifespan,
+            &self.dependencies,
+        )?;
         Ok(self)
     }
 
@@ -268,7 +324,11 @@ impl App {
         Function: WebSocketHandler<Extractors>,
         Extractors: 'static,
     {
-        Route::websocket(path, handler).add_to(&mut self.router, &mut self.lifespan)?;
+        Route::websocket(path, handler).add_to(
+            &mut self.router,
+            &mut self.lifespan,
+            &self.dependencies,
+        )?;
         Ok(self)
     }
 
@@ -279,7 +339,7 @@ impl App {
     /// Returns the [`RouteError`] of the first route that cannot be added.
     pub fn routes(mut self, routes: impl IntoIterator<Item = Route>) -> Result<Self, RouteError> {
         for route in routes {
-            route.add_to(&mut self.router, &mut self.lifespan)?;
+            route.add_to(&mut self.router, &mut self.lifespan, &self.dependencies)?;
         }
         Ok(self)
     }
@@ -300,7 +360,7 @@ impl App {
         Ok(self)
     }
 
-    /// Adds the routes and mounts of `router`, with its prefix and tags, like FastAPI's `include_router`.
+    /// Adds the routes and mounts of `router`, with its prefix, tags and dependencies, like FastAPI's `include_router`.
     ///
     /// # Errors
     ///

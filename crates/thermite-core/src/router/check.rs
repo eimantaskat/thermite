@@ -282,6 +282,28 @@ mod tests {
     }
 
     #[test]
+    fn dependencies_declared_first_come_in_order_before_the_groups_declared_so_far() {
+        let first: [fn(RouteDescription) -> RouteDescription; 2] = [
+            |dependency| dependency.parameter(Parameter::query("token", Schema::string())),
+            |dependency| dependency.parameter(Parameter::query("key", Schema::string())),
+        ];
+        let description = items("/items")
+            .dependency(|dependency| {
+                dependency.parameter(Parameter::query("limit", Schema::integer()))
+            })
+            .dependencies_first(first);
+
+        let names = flattened(&description)
+            .unwrap()
+            .parameters
+            .iter()
+            .map(|parameter| parameter.field().name().to_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, ["token", "key", "limit"]);
+    }
+
+    #[test]
     fn reads_a_value_declared_the_same_way_by_several_groups_once() {
         let paging = |dependency: RouteDescription| {
             dependency.parameter(Parameter::query("limit", Schema::integer()))

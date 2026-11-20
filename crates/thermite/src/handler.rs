@@ -1,3 +1,4 @@
+mod with_dependency;
 mod with_response;
 mod with_status;
 
@@ -10,11 +11,15 @@ use thermite_core::{
     Arguments, BackgroundTasks, Request, Response, ResponseDescription, RouteDescription,
     RouteHandler, attach_background_tasks, response_error,
 };
+pub use with_dependency::WithDependency;
 pub use with_response::WithResponse;
 pub use with_status::WithStatus;
 
 use crate::arity::for_each_arity;
-use crate::dependency::{DependencyCache, Outcome, close_before_response, closing_on_panic};
+use crate::dependency::{
+    Dependency, DependencyCache, Outcome, RouteDependencies, close_before_response,
+    closing_on_panic,
+};
 use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::requirements::{RequestScope, Requirements};
@@ -71,6 +76,56 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
         Self: Sized,
     {
         WithStatus::new(self, status)
+    }
+
+    /// Runs the dependency `T` before the handler's arguments, its value unused, like FastAPI's `dependencies=` on a route.
+    ///
+    /// The route checks and documents it as if the handler took a `Depends<T>` it ignores, so
+    /// a rejection answers in place of the handler; [`describe`](Handler::describe) leaves it
+    /// to the route. Each call adds one more, run in the order
+    /// added, after those of the route's routers and of the app. A handler that takes the
+    /// value too gets the same one, since a dependency resolves once per request.
+    ///
+    /// ```
+    /// use thermite::{App, Dependency, Handler, Header, HttpError, Model, RouteError, StatusCode};
+    /// # use serde::Deserialize;
+    ///
+    /// #[derive(Deserialize, Model)]
+    /// struct KeyHeader {
+    ///     x_key: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct VerifiedKey;
+    ///
+    /// impl Dependency for VerifiedKey {
+    ///     type Needs = Header<KeyHeader>;
+    ///     type Rejection = HttpError;
+    ///
+    ///     async fn resolve(Header(header): Header<KeyHeader>) -> Result<Self, HttpError> {
+    ///         if header.x_key == "fake-super-secret-key" {
+    ///             Ok(Self)
+    ///         } else {
+    ///             Err(HttpError::new(StatusCode::BAD_REQUEST, "X-Key header invalid"))
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// async fn read_reports() -> &'static str {
+    ///     "the reports"
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().get("/reports", read_reports.dependency::<VerifiedKey>())
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    fn dependency<T: Dependency>(self) -> WithDependency<Self, T>
+    where
+        Self: Sized,
+    {
+        WithDependency::new(self)
     }
 
     /// Lists a response in the docs that the types cannot show, such as a status chosen at runtime.
@@ -201,15 +256,21 @@ pub(crate) fn handler_name<Function>() -> Option<&'static str> {
 pub(crate) struct HandlerEndpoint<Function, Extractors> {
     handler: Function,
     scope: RequestScope,
+    dependencies: RouteDependencies,
     // `fn() -> Extractors` keeps the endpoint Send and Sync whatever the extractor types are
     extractors: PhantomData<fn() -> Extractors>,
 }
 
 impl<Function, Extractors> HandlerEndpoint<Function, Extractors> {
-    pub(crate) fn new(handler: Function, scope: RequestScope) -> Self {
+    pub(crate) fn new(
+        handler: Function,
+        scope: RequestScope,
+        dependencies: RouteDependencies,
+    ) -> Self {
         Self {
             handler,
             scope,
+            dependencies,
             extractors: PhantomData,
         }
     }
@@ -226,7 +287,12 @@ where
         arguments: Arguments,
     ) -> impl Future<Output = Response> + Send {
         set_up(self.scope, &mut request);
-        self.handler.call(request, arguments)
+        async move {
+            match self.dependencies.resolve(&request, &arguments).await {
+                Ok(()) => self.handler.call(request, arguments).await,
+                Err(rejection) => finish(&request, own_status(rejection), Outcome::Failed).await,
+            }
+        }
     }
 }
 

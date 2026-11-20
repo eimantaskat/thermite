@@ -3,13 +3,20 @@ use std::fmt;
 use http::Method;
 use thermite_core::{RouteDescription, RouteError};
 
+use crate::dependency::{RouteDependencies, RouteDependency};
 use crate::handler::{Handler, HandlerEndpoint};
 use crate::lifespan::Lifespan;
-use crate::requirements::Requirements;
+use crate::requirements::{RequestScope, Requirements};
 use crate::websocket::{WebSocketEndpoint, WebSocketHandler};
 
+// the scope and dependencies are known only once the routers around the route have added theirs
 type AddRoute = Box<
-    dyn FnOnce(&mut thermite_core::Router, RouteDescription) -> Result<(), RouteError>
+    dyn FnOnce(
+            &mut thermite_core::Router,
+            RouteDescription,
+            RequestScope,
+            RouteDependencies,
+        ) -> Result<(), RouteError>
         + Send
         + Sync,
 >;
@@ -46,16 +53,15 @@ impl Route {
     {
         let mut requirements = Requirements::default();
         <Function as Handler<Extractors>>::require(&mut requirements);
-        let scope = requirements.request_scope();
         Self {
             kind: Kind::Http,
             description: handler.describe(RouteDescription::new(method, path)),
             tags: Vec::new(),
             requirements,
-            add: Box::new(move |router, description| {
+            add: Box::new(move |router, description, scope, dependencies| {
                 router.route(
                     description,
-                    HandlerEndpoint::<_, Extractors>::new(handler, scope),
+                    HandlerEndpoint::<_, Extractors>::new(handler, scope, dependencies),
                 )
             }),
         }
@@ -69,38 +75,54 @@ impl Route {
     {
         let mut requirements = Requirements::default();
         <Function as WebSocketHandler<Extractors>>::require(&mut requirements);
-        let scope = requirements.request_scope();
         Self {
             kind: Kind::WebSocket,
             description: handler.describe(RouteDescription::new(Method::GET, path)),
             tags: Vec::new(),
             requirements,
-            add: Box::new(move |router, description| {
+            add: Box::new(move |router, description, scope, dependencies| {
                 router.websocket(
                     description,
-                    WebSocketEndpoint::<_, Extractors>::new(handler, scope),
+                    WebSocketEndpoint::<_, Extractors>::new(handler, scope, dependencies),
                 )
             }),
         }
     }
 
-    pub(crate) fn nest_in(mut self, prefix: &str, tags: &[String]) -> Self {
+    pub(crate) fn nest_in(
+        mut self,
+        prefix: &str,
+        tags: &[String],
+        dependencies: &[RouteDependency],
+    ) -> Self {
         self.description = self.description.with_prefix(prefix);
         self.tags.splice(0..0, tags.iter().cloned());
+        self.requirements.add_route_dependencies_first(dependencies);
         self
     }
 
     pub(crate) fn add_to(
-        self,
+        mut self,
         router: &mut thermite_core::Router,
         lifespan: &mut Lifespan,
+        app_dependencies: &[RouteDependency],
     ) -> Result<(), RouteError> {
+        self.requirements
+            .add_route_dependencies_first(app_dependencies);
+        let dependencies = self.requirements.take_route_dependencies();
+        let description = RouteDependency::describe_all(&dependencies, self.description);
         let description = self
             .tags
             .into_iter()
-            .fold(self.description, RouteDescription::with_tag);
+            .fold(description, RouteDescription::with_tag);
         let needed_by = shown(self.kind, &description);
-        (self.add)(router, description)?;
+        let scope = self.requirements.request_scope();
+        (self.add)(
+            router,
+            description,
+            scope,
+            RouteDependencies::new(dependencies),
+        )?;
         lifespan.require(needed_by, self.requirements);
         Ok(())
     }

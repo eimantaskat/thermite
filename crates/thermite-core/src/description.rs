@@ -1,6 +1,6 @@
 mod response;
 
-use std::fmt;
+use std::{fmt, mem};
 
 use http::{HeaderName, Method, StatusCode};
 use serde_json::Value;
@@ -34,6 +34,13 @@ pub(crate) struct Declarations {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) body: Body,
     pub(crate) dependencies: Vec<Declarations>,
+}
+
+// where dependency groups go among those already declared
+#[derive(Debug, Clone, Copy)]
+enum Placed {
+    First,
+    Last,
 }
 
 // a second body is kept as a state of its own so that registering the route can report it
@@ -203,11 +210,49 @@ impl RouteDescription {
     ///
     /// `describe` declares into an empty description; its responses and schemes become the route's.
     #[must_use]
-    pub fn dependency(mut self, describe: impl FnOnce(Self) -> Self) -> Self {
-        let dependency = describe(Self::new(self.method.clone(), self.path.clone()));
-        self.declarations.dependencies.push(dependency.declarations);
-        self.responses.extend(dependency.responses);
-        dependency.security.into_iter().fold(self, Self::security)
+    pub fn dependency(self, describe: impl FnOnce(Self) -> Self) -> Self {
+        self.add_dependencies([describe], Placed::Last)
+    }
+
+    /// Declares what dependencies read, each a group of its own, in order ahead of everything declared so far, like the dependencies of a FastAPI router.
+    ///
+    /// Their parameters and schemes come first in the docs, in the order given; their responses
+    /// come after the route's, in the same order.
+    #[must_use]
+    pub fn dependencies_first<Describe: FnOnce(Self) -> Self>(
+        self,
+        describes: impl IntoIterator<Item = Describe>,
+    ) -> Self {
+        self.add_dependencies(describes, Placed::First)
+    }
+
+    fn add_dependencies<Describe: FnOnce(Self) -> Self>(
+        mut self,
+        describes: impl IntoIterator<Item = Describe>,
+        placed: Placed,
+    ) -> Self {
+        let mut groups = Vec::new();
+        let mut schemes = Vec::new();
+        for describe in describes {
+            let dependency = describe(Self::new(self.method.clone(), self.path.clone()));
+            groups.push(dependency.declarations);
+            self.responses.extend(dependency.responses);
+            schemes.extend(dependency.security);
+        }
+        match placed {
+            Placed::Last => {
+                self.declarations.dependencies.extend(groups);
+                schemes.into_iter().fold(self, Self::security)
+            }
+            Placed::First => {
+                self.declarations.dependencies.splice(0..0, groups);
+                let declared = mem::take(&mut self.security);
+                schemes
+                    .into_iter()
+                    .chain(declared)
+                    .fold(self, Self::security)
+            }
+        }
     }
 
     /// The route's method.
