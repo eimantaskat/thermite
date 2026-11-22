@@ -36,7 +36,7 @@ pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;
 pub use middleware::{CorsMiddleware, GZipMiddleware, Middleware, MiddlewareStack, Next, Pipeline};
 pub use openapi::{Docs, OpenApi, OpenApiError};
-pub use response::{attach_error, response_error};
+pub use response::{InvalidCookie, Redirect, SameSite, SetCookie, attach_error, response_error};
 pub use route_error::{RouteError, SchemaLocation, SchemaProblem};
 pub use router::Router;
 pub use schema::{Field, Limit, Schema};
@@ -47,7 +47,7 @@ pub use security::{
 };
 pub use serde_json::Value;
 pub use server::{InProcessServer, InProcessWebSocket, Server, ServerError, WebSocketHandshake};
-pub use static_files::StaticFiles;
+pub use static_files::{FileError, FileResponse, StaticFiles};
 pub use upload::{UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;
 pub use websocket::{

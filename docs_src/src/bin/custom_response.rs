@@ -1,0 +1,149 @@
+// ANCHOR: imports
+use std::error::Error;
+
+use thermite::{
+    App, FileResponse, Html, PlainText, Redirect, RouteError, Server, StatusCode, get, post, routes,
+};
+// ANCHOR_END: imports
+
+// ANCHOR: html
+#[get("/items/")]
+async fn read_items() -> Html<&'static str> {
+    Html(
+        "<html>
+    <head>
+        <title>Some HTML in here</title>
+    </head>
+    <body>
+        <h1>Look ma! HTML!</h1>
+    </body>
+</html>",
+    )
+}
+// ANCHOR_END: html
+
+// ANCHOR: text
+#[get("/")]
+async fn main_page() -> PlainText<&'static str> {
+    PlainText("Hello World")
+}
+// ANCHOR_END: text
+
+// ANCHOR: redirect
+#[get("/typer")]
+async fn redirect_typer() -> Redirect {
+    Redirect::to("https://typer.tiangolo.com")
+}
+
+#[post("/subscribe")]
+async fn subscribe() -> Redirect {
+    Redirect::to("/welcome").with_status(StatusCode::SEE_OTHER)
+}
+// ANCHOR_END: redirect
+
+// ANCHOR: file
+#[get("/hello")]
+async fn download() -> FileResponse {
+    FileResponse::new("static/hello.txt").filename("hello.txt")
+}
+// ANCHOR_END: file
+
+// ANCHOR: app
+fn app() -> Result<App, RouteError> {
+    App::new().routes(routes![
+        read_items,
+        main_page,
+        redirect_typer,
+        subscribe,
+        download
+    ])
+}
+// ANCHOR_END: app
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let server = Server::bind("127.0.0.1:8000").await?;
+    server.serve(app()?).await?;
+    Ok(())
+}
+
+// ANCHOR: test
+#[cfg(test)]
+mod tests {
+    use thermite::TestClient;
+    use thermite::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn answers_with_each_class() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let html = client.get("/items/").send().await?;
+        let typer = client.get("/typer").send().await?;
+        let file = client.get("/hello").send().await?;
+
+        assert_eq!(html.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        assert!(html.text()?.contains("<h1>Look ma! HTML!</h1>"));
+        assert_eq!(typer.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(typer.headers()[LOCATION], "https://typer.tiangolo.com");
+        assert_eq!(
+            file.headers()[CONTENT_DISPOSITION],
+            r#"attachment; filename="hello.txt""#
+        );
+        assert_eq!(file.text()?, "Hello from a file");
+        client.stop().await;
+        Ok(())
+    }
+}
+// ANCHOR_END: test
+
+// the page shows these answers and parts of the schema as they are
+#[cfg(test)]
+mod shown_tests {
+    use serde_json::json;
+    use thermite::http::header::{CONTENT_TYPE, LOCATION};
+    use thermite::{TestClient, Value};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn sends_text_and_a_see_other() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let text = client.get("/").send().await?;
+        let subscribed = client.post("/subscribe").send().await?;
+
+        assert_eq!(text.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
+        assert_eq!(text.text()?, "Hello World");
+        assert_eq!(subscribed.status(), StatusCode::SEE_OTHER);
+        assert_eq!(subscribed.headers()[LOCATION], "/welcome");
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn documents_each_body_under_its_media_type() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+        assert_eq!(
+            openapi["paths"]["/items/"]["get"]["responses"]["200"],
+            json!({
+                "description": "Successful Response",
+                "content": {"text/html": {"schema": {"type": "string"}}}
+            })
+        );
+        assert_eq!(
+            openapi["paths"]["/"]["get"]["responses"]["200"]["content"],
+            json!({"text/plain": {"schema": {"type": "string"}}})
+        );
+        assert_eq!(
+            openapi["paths"]["/typer"]["get"]["responses"]["200"]["content"],
+            json!({"application/json": {"schema": {}}})
+        );
+        client.stop().await;
+        Ok(())
+    }
+}

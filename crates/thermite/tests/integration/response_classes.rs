@@ -1,0 +1,178 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::json;
+use thermite::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE};
+use thermite::{
+    App, FileError, FileResponse, Handler, Html, HttpError, PlainText, Redirect, StatusCode,
+    TestClient, Value,
+};
+
+use crate::support::TestResult;
+
+struct TemporaryFile(PathBuf);
+
+impl TemporaryFile {
+    fn new(name: &str, contents: &str) -> Result<Self, std::io::Error> {
+        let path = std::env::temp_dir().join(format!(
+            "thermite-response-classes-{}-{name}",
+            std::process::id()
+        ));
+        fs::write(&path, contents)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TemporaryFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn sends_html_and_text_and_lists_their_media_types_in_the_docs() -> TestResult {
+    let app = App::new()
+        .get("/html", || async { Html("<p>hi</p>") })?
+        .post(
+            "/text",
+            (|| async { PlainText(String::from("made")) }).status(StatusCode::CREATED),
+        )?;
+    let client = TestClient::start(app).await?;
+
+    let html = client.get("/html").send().await?;
+    let text = client.post("/text").send().await?;
+    let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+    assert_eq!(html.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(html.text()?, "<p>hi</p>");
+    assert_eq!(text.status(), StatusCode::CREATED);
+    assert_eq!(text.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(
+        openapi["paths"]["/html"]["get"]["responses"],
+        json!({
+            "200": {
+                "description": "Successful Response",
+                "content": {"text/html": {"schema": {"type": "string"}}}
+            }
+        })
+    );
+    assert_eq!(
+        openapi["paths"]["/text"]["post"]["responses"]["201"]["content"],
+        json!({"text/plain": {"schema": {"type": "string"}}})
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn redirects_with_the_location_encoded_as_starlette_does() -> TestResult {
+    let app = App::new()
+        .get("/redirect", || async { Redirect::to("/a path?x=1 2&y=é") })?
+        .post("/posted", || async {
+            Redirect::to("/done").with_status(StatusCode::SEE_OTHER)
+        })?;
+    let client = TestClient::start(app).await?;
+
+    let redirect = client.get("/redirect").send().await?;
+    let posted = client.post("/posted").send().await?;
+    let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+    assert_eq!(redirect.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(redirect.headers()[LOCATION], "/a%20path?x=1%202&y=%C3%A9");
+    assert_eq!(redirect.headers()[CONTENT_LENGTH], "0");
+    assert!(redirect.headers().get(CONTENT_TYPE).is_none());
+    assert_eq!(posted.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        openapi["paths"]["/redirect"]["get"]["responses"]["200"]["content"],
+        json!({"application/json": {"schema": {}}})
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sends_a_file_whole_in_a_range_or_as_headers_for_head() -> TestResult {
+    let file = TemporaryFile::new("notes.txt", "0123456789")?;
+    let path = file.0.clone();
+    let app = App::new().get("/file", move || {
+        let path = path.clone();
+        async move { FileResponse::new(path).filename("notes.txt") }
+    })?;
+    let client = TestClient::start(app).await?;
+
+    let whole = client.get("/file").send().await?;
+    let range = client
+        .get("/file")
+        .header(RANGE, "bytes=2-4")
+        .send()
+        .await?;
+    let head = client.head("/file").send().await?;
+
+    assert_eq!(whole.status(), StatusCode::OK);
+    assert_eq!(whole.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(
+        whole.headers()[CONTENT_DISPOSITION],
+        "attachment; filename=\"notes.txt\""
+    );
+    assert_eq!(whole.text()?, "0123456789");
+    assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.text()?, "234");
+    assert_eq!(head.headers()[CONTENT_LENGTH], "10");
+    assert!(head.body().is_empty());
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pair_or_with_status_gives_the_file_its_status() -> TestResult {
+    let file = TemporaryFile::new("404.html", "<p>gone</p>")?;
+    let (paired, chained) = (file.0.clone(), file.0.clone());
+    let app = App::new()
+        .get("/paired", move || {
+            let path = paired.clone();
+            async move { (StatusCode::NOT_FOUND, FileResponse::new(path)) }
+        })?
+        .post("/chained", move || {
+            let path = chained.clone();
+            async move { FileResponse::new(path).with_status(StatusCode::CREATED) }
+        })?;
+    let client = TestClient::start(app).await?;
+
+    let paired = client.get("/paired").send().await?;
+    let chained = client.post("/chained").send().await?;
+
+    assert_eq!(paired.status(), StatusCode::NOT_FOUND);
+    assert_eq!(paired.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(paired.text()?, "<p>gone</p>");
+    assert_eq!(chained.status(), StatusCode::CREATED);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_file_answers_a_500_an_exception_handler_can_replace() -> TestResult {
+    let missing = std::env::temp_dir().join("thermite-response-classes-nothing-here");
+    let found = |path: PathBuf| {
+        move || {
+            let path = path.clone();
+            async move { Ok::<_, HttpError>(FileResponse::new(path)) }
+        }
+    };
+    let plain = TestClient::start(App::new().get("/file", found(missing.clone()))?).await?;
+    let handled = TestClient::start(
+        App::new()
+            .get("/file", found(missing))?
+            .exception_handler(|_: &FileError| StatusCode::NOT_FOUND),
+    )
+    .await?;
+
+    let unhandled = plain.get("/file").send().await?;
+    let replaced = handled.get("/file").send().await?;
+
+    assert_eq!(unhandled.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(unhandled.text()?, "Internal Server Error");
+    assert_eq!(replaced.status(), StatusCode::NOT_FOUND);
+    plain.stop().await;
+    handled.stop().await;
+    Ok(())
+}

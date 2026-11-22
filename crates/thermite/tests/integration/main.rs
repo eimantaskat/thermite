@@ -15,6 +15,8 @@ mod forms;
 mod gzip;
 mod middleware;
 mod openapi;
+mod response_classes;
+mod response_parts;
 mod responses;
 mod route_attributes;
 mod route_dependencies;

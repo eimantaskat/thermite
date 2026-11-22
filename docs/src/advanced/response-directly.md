@@ -2,7 +2,8 @@
 
 A handler usually returns a `Json<T>`, a `String` or a [pair with a status](../tutorial/response-model.md), and Thermite builds the response from it.
 It can also build the `Response` itself, as FastAPI's handlers can return a `Response` or a `JSONResponse`.
-That is the way to send any media type, headers or cookies the return types don't cover.
+That is the way to send any media type the return types don't cover.
+HTML, text, redirects and files have types of their own, on [Custom responses](custom-response.md), and headers and cookies can be added to any return value through [`ResponseParts`](response-parts.md).
 
 ```rust
 {{#include ../../../docs_src/src/bin/response_directly.rs:imports}}
@@ -29,8 +30,8 @@ Thermite sends the response as it is, without checking it against a model, as Fa
 {{#include ../../../docs_src/src/bin/response_directly.rs:headers}}
 ```
 
-FastAPI adds headers through a `Response` parameter it merges into the answer.
-Thermite has no such parameter: the handler turns its body into a response with `into_response()`, from the `IntoResponse` trait every return type implements, and changes it before returning it.
+FastAPI adds headers through a `Response` parameter it merges into the answer, which in Thermite is [`ResponseParts`](response-parts.md).
+Without it, the handler turns its body into a response with `into_response()`, from the `IntoResponse` trait every return type implements, and changes it before returning it.
 `GET /headers` answers `{"message":"Hello World"}` with `x-cat-dog: alone in the world`.
 
 `insert` takes the header's name as a `&'static str` or as one of the constants in `thermite::http::header`, such as `CONTENT_TYPE`.
@@ -51,9 +52,9 @@ set-cookie: fakesession=fake-cookie-session-value; Path=/; SameSite=lax
 set-cookie: theme=dark; Path=/; SameSite=lax
 ```
 
-FastAPI's `response.set_cookie(key, value)` writes the attributes for you.
-Thermite has no helper for it yet, so the attributes are written by hand, such as `Max-Age=3600`, `HttpOnly` or `Secure`.
-The [`cookie`](https://crates.io/crates/cookie) crate can build it, and then `HeaderValue::from_str(&cookie.to_string())` turns it into a header; a value that may hold characters such as `;` needs the crate's `percent-encode` feature and `cookie.encoded()`.
+Written by hand, the attributes are spelled out, such as `Max-Age=3600`, `HttpOnly` or `Secure`.
+`SetCookie` writes them as Starlette's `response.set_cookie` does: `SetCookie::new("theme", "dark").http_only().to_header_value()?` gives the header's value, quoting one that holds characters such as `;`.
+[`ResponseParts`](response-parts.md) puts it on the response for you.
 
 ## Redirects and other statuses
 
@@ -65,7 +66,7 @@ A pair puts its status on the response, a `Response` included, so `/typer` answe
 The handler could also set it with `*response.status_mut() = StatusCode::TEMPORARY_REDIRECT`.
 `*` writes through the reference that `status_mut()` returns, into the response.
 
-FastAPI's `RedirectResponse`, `HTMLResponse` and `FileResponse` are not in Thermite yet: a redirect and HTML are built as above, and files are served by [`StaticFiles`](../tutorial/static-files.md).
+`Redirect::to("https://typer.tiangolo.com")` answers the same, as FastAPI's `RedirectResponse` does; it and `Html` and `FileResponse` are on [Custom responses](custom-response.md).
 
 ## In the docs
 

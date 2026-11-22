@@ -1,4 +1,5 @@
-mod file_response;
+mod file;
+mod found_file;
 mod lookup;
 mod media_type;
 mod range;
@@ -14,7 +15,8 @@ use crate::body::Body;
 use crate::handler::{Request, Response};
 use crate::http_error::HttpError;
 use crate::response::internal_server_error;
-use file_response::FileResponse;
+pub use file::{FileError, FileResponse};
+use found_file::FoundFile;
 use lookup::lookup;
 pub(crate) use lookup::relative_path;
 
@@ -30,7 +32,7 @@ pub struct StaticFiles {
 }
 
 enum Found {
-    File(FileResponse),
+    File(FoundFile),
     // a directory holding an index.html, asked for without the trailing slash its links need
     Directory,
     Nothing,
@@ -87,18 +89,14 @@ impl StaticFiles {
         };
         match found {
             Some((_, (path, metadata))) if metadata.is_file() => {
-                return Ok(Found::File(FileResponse::new(
-                    path,
-                    &metadata,
-                    StatusCode::OK,
-                )));
+                return Ok(Found::File(FoundFile::new(path, &metadata, StatusCode::OK)));
             }
             Some((relative, (_, metadata))) if metadata.is_dir() && self.html => {
                 if let Some((path, metadata)) = find(&relative.join("index.html"))?
                     && metadata.is_file()
                 {
                     return Ok(if trailing_slash {
-                        Found::File(FileResponse::new(path, &metadata, StatusCode::OK))
+                        Found::File(FoundFile::new(path, &metadata, StatusCode::OK))
                     } else {
                         Found::Directory
                     });
@@ -110,7 +108,7 @@ impl StaticFiles {
             && let Some((path, metadata)) = find(Path::new("404.html"))?
             && metadata.is_file()
         {
-            return Ok(Found::File(FileResponse::new(
+            return Ok(Found::File(FoundFile::new(
                 path,
                 &metadata,
                 StatusCode::NOT_FOUND,

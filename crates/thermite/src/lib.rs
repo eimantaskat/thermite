@@ -59,6 +59,7 @@ mod rejection;
 mod requirements;
 mod resource;
 mod response;
+mod response_parts;
 mod route;
 mod router;
 mod security;
@@ -84,7 +85,8 @@ pub use model::{DefaultValue, Model, ToSchema};
 pub use rejection::ModelMismatch;
 pub use requirements::Requirements;
 pub use resource::Resource;
-pub use response::IntoResponse;
+pub use response::{Html, IntoResponse, PlainText};
+pub use response_parts::{InvalidHeader, ResponseParts};
 pub use route::Route;
 pub use router::Router;
 pub use security::{
@@ -100,11 +102,12 @@ pub use test_client::{
 };
 pub use thermite_core::{
     ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
-    CorsMiddleware, Field, GZipMiddleware, HttpAuthorizationCredentials, HttpBasicCredentials,
-    HttpError, InvalidCredentials, Limit, Message, Middleware, Next, OAuth2Flow, OpenApiError,
-    Parameter, ParameterLocation, Request, RequestValidationError, Response, ResponseDescription,
-    RouteDescription, RouteError, Schema, SchemaLocation, SchemaProblem, SecuritySchemeDescription,
-    Server, ServerError, StaticFiles, Value, WebSocketDisconnect, read_api_key, read_authorization,
+    CorsMiddleware, Field, FileError, FileResponse, GZipMiddleware, HttpAuthorizationCredentials,
+    HttpBasicCredentials, HttpError, InvalidCookie, InvalidCredentials, Limit, Message, Middleware,
+    Next, OAuth2Flow, OpenApiError, Parameter, ParameterLocation, Redirect, Request,
+    RequestValidationError, Response, ResponseDescription, RouteDescription, RouteError, SameSite,
+    Schema, SchemaLocation, SchemaProblem, SecuritySchemeDescription, Server, ServerError,
+    SetCookie, StaticFiles, Value, WebSocketDisconnect, read_api_key, read_authorization,
     read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{

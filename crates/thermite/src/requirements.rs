@@ -46,11 +46,14 @@ pub(crate) struct StateType {
 }
 
 // each costs allocations per request, so only the routes whose extractors use them get them
+// each flag is set on its own, by the extractors that use what it sets up
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RequestScope {
     pub(crate) dependency_cache: bool,
     pub(crate) background_tasks: bool,
     pub(crate) security_scopes: bool,
+    pub(crate) response_parts: bool,
 }
 
 impl Requirements {
@@ -112,6 +115,10 @@ impl Requirements {
 
     pub(crate) fn collect_background_tasks(&mut self) {
         self.request_scope.background_tasks = true;
+    }
+
+    pub(crate) fn collect_response_parts(&mut self) {
+        self.request_scope.response_parts = true;
     }
 
     pub(crate) fn first_missing_state(

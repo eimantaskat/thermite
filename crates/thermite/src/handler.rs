@@ -25,7 +25,8 @@ use crate::dependency::{
 use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::requirements::{RequestScope, Requirements};
-use crate::response::{IntoResponse, describe_responses, own_status};
+use crate::response::{IntoResponse, describe_responses, own_status, send_file};
+use crate::response_parts::{ResponseParts, add_parts};
 use crate::security::SecurityScopes;
 
 // `Extractors` is the tuple of argument types, so one function type can only match one impl
@@ -224,6 +225,7 @@ macro_rules! impl_handler {
                         match <($($extractor,)*) as FromRequest>::from_request(&request, &arguments).await {
                             Ok(($($extractor,)*)) => {
                                 let response = self($($extractor),*).await.into_response();
+                                let response = send_file(&request, response).await;
                                 let outcome = outcome_of(&response);
                                 (response, outcome)
                             }
@@ -248,7 +250,11 @@ fn outcome_of(response: &Response) -> Outcome {
     }
 }
 
-async fn finish(request: &Request, response: Response, outcome: Outcome) -> Response {
+async fn finish(request: &Request, mut response: Response, outcome: Outcome) -> Response {
+    // FastAPI drops what a handler that raised set on its response
+    if outcome == Outcome::Succeeded {
+        add_parts(request, &mut response);
+    }
     let (mut response, outcome, after_response) =
         close_before_response(request, response, outcome).await;
     // FastAPI drops the tasks of a handler that raised
@@ -357,6 +363,9 @@ impl RequestSetup {
         }
         if self.scope.background_tasks {
             request.extensions_mut().insert(BackgroundTasks::new());
+        }
+        if self.scope.response_parts {
+            request.extensions_mut().insert(ResponseParts::default());
         }
         if let Some(scopes) = &self.security_scopes {
             request.extensions_mut().insert(scopes.clone());
@@ -504,7 +513,9 @@ mod tests {
 
     #[test]
     fn sets_up_what_a_dependency_and_what_it_needs_share() {
-        let scope = request_scope(&|_: Offset, _: Depends<Audit>| async { Response::default() });
+        let scope = request_scope(&|_: Offset, _: Depends<Audit>, _: ResponseParts| async {
+            Response::default()
+        });
 
         assert_eq!(
             scope,
@@ -512,6 +523,7 @@ mod tests {
                 dependency_cache: true,
                 background_tasks: true,
                 security_scopes: false,
+                response_parts: true,
             }
         );
     }

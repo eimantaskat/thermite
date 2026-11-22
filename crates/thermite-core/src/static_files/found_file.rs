@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt, stream};
 use http::header::{
-    ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderName,
-    IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE,
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+    HeaderName, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use tokio::fs::File;
@@ -22,14 +22,12 @@ use super::range::{self, RangeRequest};
 use crate::body::Body;
 use crate::handler::{Request, Response};
 use crate::parse::decode_latin1;
-use crate::response::plain_text;
+use crate::response::{LATEST_HTTP_DATE, plain_text};
 
 const CHUNK_SIZE: usize = 64 * 1024;
-// 9999-12-31T23:59:59Z, the last moment an HTTP date can be written for
-const LATEST_DATE: u64 = 253_402_300_799;
 
-// Starlette's FileResponse for a file StaticFiles found
-pub(super) struct FileResponse {
+// Starlette's FileResponse for a file StaticFiles or a handler found
+pub(super) struct FoundFile {
     // shared by the parts of a multipart answer, each reading the file on its own
     path: Arc<Path>,
     status: StatusCode,
@@ -39,9 +37,12 @@ pub(super) struct FileResponse {
     modified: SystemTime,
     last_modified: String,
     etag: String,
+    // StaticFiles answers If-None-Match and If-Modified-Since, a FileResponse of its own does not
+    conditional: bool,
+    disposition: Option<HeaderValue>,
 }
 
-impl FileResponse {
+impl FoundFile {
     // the ETag needs only to change with the file, so it is the time and size in hex, as nginx writes it
     pub(super) fn new(path: PathBuf, metadata: &Metadata, status: StatusCode) -> Self {
         let since_epoch = metadata
@@ -49,7 +50,8 @@ impl FileResponse {
             .ok()
             .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
             .unwrap_or_default();
-        let modified = UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs().min(LATEST_DATE));
+        let modified =
+            UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs().min(LATEST_HTTP_DATE));
         Self {
             media_type: media_type::guess(&path),
             path: Arc::from(path),
@@ -58,12 +60,28 @@ impl FileResponse {
             modified,
             last_modified: httpdate::fmt_http_date(modified),
             etag: format!("\"{:x}-{:x}\"", since_epoch.as_nanos(), metadata.len()),
+            conditional: true,
+            disposition: None,
         }
+    }
+
+    // as a handler's FileResponse sends it, never a 304
+    pub(super) fn unconditional(
+        mut self,
+        media_type: Option<HeaderValue>,
+        disposition: Option<HeaderValue>,
+    ) -> Self {
+        if let Some(media_type) = media_type {
+            self.media_type = media_type;
+        }
+        self.conditional = false;
+        self.disposition = disposition;
+        self
     }
 
     pub(super) fn respond(self, request: &Request) -> Response {
         let headers = request.headers();
-        if self.status == StatusCode::OK && self.is_not_modified(headers) {
+        if self.conditional && self.status == StatusCode::OK && self.is_not_modified(headers) {
             return self.not_modified();
         }
         let head = request.method() == Method::HEAD;
@@ -132,6 +150,9 @@ impl FileResponse {
         headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
         insert_text(&mut headers, LAST_MODIFIED, &self.last_modified);
         insert_text(&mut headers, ETAG, &self.etag);
+        if let Some(disposition) = &self.disposition {
+            headers.insert(CONTENT_DISPOSITION, disposition.clone());
+        }
         headers
     }
 

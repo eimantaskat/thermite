@@ -10,6 +10,7 @@ use crate::security::SecuritySchemeDescription;
 
 const VALIDATION_ERROR: &str = "ValidationError";
 const HTTP_VALIDATION_ERROR: &str = "HTTPValidationError";
+const JSON: &str = "application/json";
 
 pub(super) fn build<'docs>(
     openapi: &'docs OpenApi,
@@ -172,7 +173,8 @@ fn describe<'router>(
 struct Documented<'router> {
     status: StatusCode,
     descriptions: Vec<&'router str>,
-    schemas: Vec<Value>,
+    // each with its media type, which FastAPI lists apart; a media type without a schema is listed empty
+    schemas: Vec<(&'router str, Option<Value>)>,
 }
 
 // like FastAPI, a route that declares no success still gets the default one, first
@@ -190,7 +192,7 @@ fn describe_responses<'router>(
         documented.push(Documented {
             status: StatusCode::OK,
             descriptions: vec!["Successful Response"],
-            schemas: vec![json!({})],
+            schemas: vec![(JSON, Some(json!({})))],
         });
     }
     for response in operation.responses {
@@ -202,7 +204,7 @@ fn describe_responses<'router>(
             &mut documented,
             StatusCode::PAYLOAD_TOO_LARGE,
             "Content Too Large",
-            Some(http_error()?),
+            Some((JSON, Some(http_error()?))),
         );
     }
     if reads_input(operation) {
@@ -211,7 +213,7 @@ fn describe_responses<'router>(
                 &mut documented,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Validation Error",
-                Some(reference(HTTP_VALIDATION_ERROR)),
+                Some((JSON, Some(reference(HTTP_VALIDATION_ERROR)))),
             ),
             Validation::Replaced(responses) => {
                 for response in *responses {
@@ -241,11 +243,17 @@ fn merge_declared<'router>(
         .schema()
         .map(|schema| schema.json_schema(components).map(Value::Object))
         .transpose()?;
+    // a body without a schema is listed only under a media type other than the JSON default
+    let content = match schema {
+        Some(schema) => Some((response.media_type(), Some(schema))),
+        None if response.media_type() != JSON => Some((response.media_type(), None)),
+        None => None,
+    };
     merge(
         documented,
         response.status(),
         response.description(),
-        schema,
+        content,
     );
     Ok(())
 }
@@ -255,7 +263,7 @@ fn merge<'router>(
     documented: &mut Vec<Documented<'router>>,
     status: StatusCode,
     description: &'router str,
-    schema: Option<Value>,
+    schema: Option<(&'router str, Option<Value>)>,
 ) {
     let known = documented.iter().position(|known| known.status == status);
     let index = known.unwrap_or_else(|| {
@@ -278,18 +286,32 @@ fn merge<'router>(
 }
 
 impl Documented<'_> {
-    fn into_json(mut self) -> Value {
+    fn into_json(self) -> Value {
         let mut response = entries([("description", self.descriptions.join(" or ").into())]);
-        let schema = match self.schemas.len() {
-            0 => None,
-            1 => self.schemas.pop(),
-            _ => Some(json!({ "anyOf": self.schemas })),
-        };
-        if let Some(schema) = schema {
-            response.insert(
-                "content".to_owned(),
-                json!({ "application/json": { "schema": schema } }),
-            );
+        let mut media_types: Vec<(&str, Vec<Value>)> = Vec::new();
+        for (media_type, schema) in self.schemas {
+            let index = media_types
+                .iter()
+                .position(|(known, _)| *known == media_type)
+                .unwrap_or_else(|| {
+                    media_types.push((media_type, Vec::new()));
+                    media_types.len() - 1
+                });
+            media_types[index].1.extend(schema);
+        }
+        if !media_types.is_empty() {
+            let content = media_types
+                .into_iter()
+                .map(|(media_type, schemas)| {
+                    let listed = match <[Value; 1]>::try_from(schemas) {
+                        Ok([schema]) => json!({ "schema": schema }),
+                        Err(schemas) if schemas.is_empty() => json!({}),
+                        Err(schemas) => json!({ "schema": { "anyOf": schemas } }),
+                    };
+                    (media_type.to_owned(), listed)
+                })
+                .collect::<JsonSchema>();
+            response.insert("content".to_owned(), content.into());
         }
         Value::Object(response)
     }
@@ -505,6 +527,46 @@ mod tests {
                 "200": { "description": "Successful Response", "content": json_content(json!({})) },
                 "404": { "description": "Item not found" },
                 "409": { "description": "Taken", "content": json_content(reference("Conflict")) }
+            })
+        );
+    }
+
+    #[test]
+    fn lists_the_bodies_of_one_status_under_each_media_type_in_the_order_declared() {
+        let page = ResponseDescription::new(StatusCode::OK, "Successful Response")
+            .with_schema(Schema::string())
+            .with_media_type("text/html");
+        let data = ResponseDescription::new(StatusCode::OK, "Data").with_schema(Schema::integer());
+        let text = ResponseDescription::new(StatusCode::OK, "Text")
+            .with_schema(Schema::boolean())
+            .with_media_type("text/html");
+
+        let responses = responses(items().response(page).response(data).response(text));
+
+        let content = &responses["200"]["content"];
+        assert_eq!(statuses(content), ["text/html", "application/json"]);
+        assert_eq!(
+            content,
+            &json!({
+                "text/html": {"schema": {"anyOf": [{"type": "string"}, {"type": "boolean"}]}},
+                "application/json": {"schema": {"type": "integer"}}
+            })
+        );
+    }
+
+    #[test]
+    fn lists_a_media_type_without_a_schema_empty_as_fastapi_does() {
+        let image =
+            ResponseDescription::new(StatusCode::OK, "An image").with_media_type("image/png");
+        let gone = ResponseDescription::new(StatusCode::GONE, "Gone");
+
+        let responses = responses(items().response(image).response(gone));
+
+        assert_eq!(
+            responses,
+            json!({
+                "200": {"description": "An image", "content": {"image/png": {}}},
+                "410": {"description": "Gone"}
             })
         );
     }

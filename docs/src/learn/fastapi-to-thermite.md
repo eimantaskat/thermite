@@ -90,8 +90,13 @@ What changes on the way:
 | --- | --- |
 | `return item` with `response_model=Item` | Return `Json<Item>`, [Response models and status codes](../tutorial/response-model.md) |
 | `status_code=201` | `#[post("/items", status = 201)]` |
-| `response.status_code = 202` in the handler | Return `(StatusCode::ACCEPTED, Json(item))` |
+| `response.status_code = 202` in the handler | `response.set_status(StatusCode::ACCEPTED)` on a `ResponseParts`, or return `(StatusCode::ACCEPTED, Json(item))` |
+| `response: Response` to set headers | `response: ResponseParts` and `response.insert_header(...)`, [Response headers, cookies and status](../advanced/response-parts.md) |
+| `response.set_cookie(...)`, `response.delete_cookie(...)` | `response.set_cookie(&SetCookie::new(...))?`, `response.delete_cookie(...)?` |
 | `Response`, `JSONResponse` | `Response`, built with `Response::new(Body::from(...))`, [Return a response directly](../advanced/response-directly.md) |
+| `HTMLResponse`, `PlainTextResponse`, `response_class=` | Return `Html(...)` or `PlainText(...)`, [Custom responses](../advanced/custom-response.md) |
+| `RedirectResponse(url)` | `Redirect::to(url)`, with `.with_status(...)` for `status_code=` |
+| `FileResponse(path, filename=...)` | `FileResponse::new(path).filename(...)` |
 | `StreamingResponse` | `StreamingResponse`, [Stream data](../advanced/stream-data.md) |
 | `EventSourceResponse` | `EventSourceResponse` of `ServerSentEvent`s, [Server-sent events](../advanced/server-sent-events.md) |
 | `raise HTTPException(404, ...)` | `return Err(HttpError::new(StatusCode::NOT_FOUND, ...))`, [Handling errors](../tutorial/handling-errors.md) |

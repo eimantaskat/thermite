@@ -1,3 +1,6 @@
+mod redirect;
+mod set_cookie;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -7,6 +10,11 @@ use http::{HeaderValue, StatusCode};
 
 use crate::body::Body;
 use crate::handler::Response;
+pub use redirect::Redirect;
+pub use set_cookie::{InvalidCookie, SameSite, SetCookie};
+
+// 9999-12-31T23:59:59Z, the last moment an HTTP date can be written for
+pub(crate) const LATEST_HTTP_DATE: u64 = 253_402_300_799;
 
 pub(crate) fn json_response(status: StatusCode, body: impl Into<Bytes>) -> Response {
     let mut response = Response::new(Body::from(body.into()));

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use http::StatusCode;
 
 use crate::schema::Schema;
@@ -8,6 +10,7 @@ pub struct ResponseDescription {
     status: StatusCode,
     description: String,
     schema: Option<Schema>,
+    media_type: Cow<'static, str>,
 }
 
 impl ResponseDescription {
@@ -18,13 +21,33 @@ impl ResponseDescription {
             status,
             description: description.into(),
             schema: None,
+            media_type: Cow::Borrowed("application/json"),
         }
     }
 
-    /// Gives the response a JSON body of `schema`.
+    /// Gives the response a JSON body of `schema`, or one of the media type [`with_media_type`](Self::with_media_type) sets.
+    ///
+    /// ```
+    /// use thermite_core::{ResponseDescription, Schema};
+    /// use http::StatusCode;
+    ///
+    /// // FastAPI's HTMLResponse as a response_class
+    /// let page = ResponseDescription::new(StatusCode::OK, "Successful Response")
+    ///     .with_schema(Schema::string())
+    ///     .with_media_type("text/html");
+    /// ```
     #[must_use]
     pub fn with_schema(mut self, schema: Schema) -> Self {
         self.schema = Some(schema);
+        self
+    }
+
+    /// Lists the body under `media_type` instead of `application/json`, as FastAPI's `response_class` does.
+    ///
+    /// Without a schema, the media type is listed with nothing under it, such as an `image/png`.
+    #[must_use]
+    pub fn with_media_type(mut self, media_type: impl Into<Cow<'static, str>>) -> Self {
+        self.media_type = media_type.into();
         self
     }
 
@@ -47,6 +70,10 @@ impl ResponseDescription {
 
     pub(crate) fn schema(&self) -> Option<&Schema> {
         self.schema.as_ref()
+    }
+
+    pub(crate) fn media_type(&self) -> &str {
+        &self.media_type
     }
 }
 

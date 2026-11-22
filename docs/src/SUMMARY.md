@@ -39,6 +39,8 @@
 # Advanced user guide
 
 - [Return a response directly](advanced/response-directly.md)
+- [Response headers, cookies and status](advanced/response-parts.md)
+- [Custom responses](advanced/custom-response.md)
 - [Stream data](advanced/stream-data.md)
 - [Server-sent events](advanced/server-sent-events.md)
 - [WebSockets](advanced/websockets.md)

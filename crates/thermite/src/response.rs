@@ -1,14 +1,25 @@
+mod file;
+mod text;
+
 use std::convert::Infallible;
 
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, StatusCode};
-use thermite_core::{Response, ResponseDescription, RouteDescription};
+use thermite_core::{Redirect, Response, ResponseDescription, RouteDescription};
+
+pub(crate) use file::send_file;
+use file::with_pending_status;
+pub use text::{Html, PlainText};
 
 pub(crate) const SUCCESSFUL_RESPONSE: &str = "Successful Response";
 
 // on returned data only, whose status a route's `status` replaces as FastAPI's `status_code` does
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DefaultStatus;
+
+// on what the `Err` of a returned Result answers, which FastAPI's raise stands for
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReturnedError;
 
 pub(crate) fn returned_data(mut response: Response) -> Response {
     response.extensions_mut().insert(DefaultStatus);
@@ -22,9 +33,10 @@ pub(crate) fn own_status(mut response: Response) -> Response {
 
 /// What a handler can return, turned into the response.
 ///
-/// It is implemented for [`Json`](crate::Json), text, a [`StatusCode`], `()`, a
-/// [`Response`] built by hand, `(StatusCode, T)` to change the status, `Result` of two of
-/// them, and errors such as [`HttpError`](crate::HttpError).
+/// It is implemented for [`Json`](crate::Json), text, [`Html`], a [`StatusCode`], `()`, a
+/// [`Response`] built by hand, a [`Redirect`] or a [`FileResponse`](crate::FileResponse),
+/// `(StatusCode, T)` to change the status, `Result` of two of them, and errors such as
+/// [`HttpError`](crate::HttpError).
 pub trait IntoResponse {
     /// What the docs list for this type, left empty when its status or body is chosen at runtime.
     #[must_use]
@@ -47,6 +59,13 @@ impl IntoResponse for Response {
 impl IntoResponse for Infallible {
     fn into_response(self) -> Response {
         match self {}
+    }
+}
+
+// a redirect brings its own status, as a RedirectResponse returned in FastAPI does
+impl IntoResponse for Redirect {
+    fn into_response(self) -> Response {
+        Redirect::into_response(self)
     }
 }
 
@@ -96,7 +115,7 @@ impl<Body: IntoResponse> IntoResponse for (StatusCode, Body) {
     fn into_response(self) -> Response {
         let (status, body) = self;
         let mut response = body.into_response();
-        if response.status().is_success() {
+        if response.status().is_success() || with_pending_status(&mut response, status) {
             *response.status_mut() = status;
         }
         own_status(response)
@@ -113,7 +132,11 @@ impl<Success: IntoResponse, Failure: IntoResponse> IntoResponse for Result<Succe
     fn into_response(self) -> Response {
         match self {
             Ok(success) => success.into_response(),
-            Err(failure) => own_status(failure.into_response()),
+            Err(failure) => {
+                let mut response = own_status(failure.into_response());
+                response.extensions_mut().insert(ReturnedError);
+                response
+            }
         }
     }
 }
