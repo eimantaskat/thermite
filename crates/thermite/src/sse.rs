@@ -11,7 +11,7 @@ use serde::Serialize;
 use thermite_core::{Body, BoxError, Response, ResponseDescription};
 use tokio::time::{Instant, Sleep, sleep};
 
-use crate::response::{IntoResponse, SUCCESSFUL_RESPONSE};
+use crate::response::IntoResponse;
 
 // FastAPI's, sent after this long without an event, so proxies keep an idle stream open
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -170,10 +170,7 @@ impl EventSourceResponse {
 
 impl IntoResponse for EventSourceResponse {
     fn describe() -> Vec<ResponseDescription> {
-        vec![ResponseDescription::new(
-            StatusCode::OK,
-            SUCCESSFUL_RESPONSE,
-        )]
+        vec![ResponseDescription::success(StatusCode::OK)]
     }
 
     fn into_response(self) -> Response {
@@ -304,10 +301,7 @@ mod tests {
         );
         assert_eq!(
             EventSourceResponse::describe(),
-            [ResponseDescription::new(
-                StatusCode::OK,
-                SUCCESSFUL_RESPONSE
-            )]
+            [ResponseDescription::success(StatusCode::OK)]
         );
     }
 

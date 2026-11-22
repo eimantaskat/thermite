@@ -89,6 +89,59 @@ impl Route {
         }
     }
 
+    /// Adds a tag, listed after those of the routers around the route, like FastAPI's `tags=[...]` on a route.
+    ///
+    /// This and the other docs settings below are what the route attributes take, such as
+    /// `#[get("/items", tags("items"), summary = "Read the items")]`. A WebSocket route is not in
+    /// the docs, as in FastAPI, so they change nothing for one.
+    #[must_use]
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+
+    /// Gives the operation a summary in the docs, in place of the one made from the handler's name.
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.description = self.description.with_summary(summary);
+        self
+    }
+
+    /// Gives the operation a description in the docs, in Markdown; the route attributes give the handler's doc comment.
+    #[must_use]
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = self.description.with_description(description);
+        self
+    }
+
+    /// Describes the route's success in the docs in place of `Successful Response`, like FastAPI's `response_description`.
+    #[must_use]
+    pub fn response_description(mut self, description: impl Into<String>) -> Self {
+        self.description = self.description.with_response_description(description);
+        self
+    }
+
+    /// Gives the operation this id in the docs, in place of the one made from the handler's name, path and method.
+    #[must_use]
+    pub fn operation_id(mut self, operation_id: impl Into<String>) -> Self {
+        self.description = self.description.with_operation_id(operation_id);
+        self
+    }
+
+    /// Marks the operation deprecated in the docs while still serving it; the route attributes do this for a handler marked `#[deprecated]`.
+    #[must_use]
+    pub fn deprecated(mut self) -> Self {
+        self.description = self.description.deprecated();
+        self
+    }
+
+    /// Leaves the route out of the docs while still serving it, like FastAPI's `include_in_schema=False`.
+    #[must_use]
+    pub fn excluded_from_schema(mut self) -> Self {
+        self.description = self.description.excluded_from_schema();
+        self
+    }
+
     pub(crate) fn nest_in(
         mut self,
         prefix: &str,

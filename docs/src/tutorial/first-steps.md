@@ -27,6 +27,7 @@ To run the copy in this repository instead, use `cargo run -p docs_src --bin fir
 
 Go to [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 Swagger UI lists the one route, and "Try it out" sends a request to it from the page.
+[http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc) shows the same routes through ReDoc.
 
 The page is drawn from the app's OpenAPI schema, served at [http://127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json).
 Part of it describes `GET /`:
@@ -53,6 +54,7 @@ Part of it describes `GET /`:
 ```
 
 Nothing in the code describes the route by hand: the summary comes from the function's name and the schema from the type it returns.
+A `///` doc comment on the function would add a description, as [Route settings in the docs](path-operation-configuration.md) shows.
 
 ## Step by step
 

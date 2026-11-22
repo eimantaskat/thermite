@@ -92,6 +92,13 @@ macro_rules! method_attributes {
         #[doc = "[`SecurityScopes`](../thermite/struct.SecurityScopes.html) reads, as"]
         #[doc = "[`Handler::scopes`](../thermite/trait.Handler.html#method.scopes) does."]
         #[doc = ""]
+        #[doc = "The docs also show the function's doc comment as the route's description, as FastAPI"]
+        #[doc = "shows a docstring, and mark the route deprecated when the function is `#[deprecated]`."]
+        #[doc = "`tags(\"items\")`, `summary = \"...\"`, `description = \"...\"` (in place of the doc"]
+        #[doc = "comment), `response_description = \"...\"`, `operation_id = \"...\"` and"]
+        #[doc = "`include_in_schema = false` set the rest of what FastAPI's decorator takes for the docs, as"]
+        #[doc = "the methods of [`Route`](../thermite/struct.Route.html#method.tag) do."]
+        #[doc = ""]
         #[doc = "```"]
         #[doc = concat!("use thermite::{App, RouteError, ", stringify!($name), ", routes};")]
         #[doc = ""]
@@ -158,7 +165,7 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
 /// returns `()` or `Result<(), WebSocketDisconnect>`. After the path, the attribute takes only
 /// `dependencies(...)` and `scopes(...)`, as the method attributes do, since a WebSocket answers
-/// no status of its own.
+/// no status of its own and, as in FastAPI, is not in the docs.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

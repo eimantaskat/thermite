@@ -3,22 +3,36 @@ use quote::{ToTokens, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{
-    Error, Expr, ExprLit, Ident, Lit, LitInt, LitStr, Path, Token, Type, parenthesized, token,
+    Error, Expr, ExprLit, Ident, Lit, LitBool, LitInt, LitStr, Path, Token, Type, parenthesized,
+    token,
 };
 
-pub(crate) const EXPECTED_SETTING: &str =
-    "expected `status = ...`, `responses(...)`, `dependencies(...)` or `scopes(...)`";
+pub(crate) const EXPECTED_SETTING: &str = "expected `status`, `responses`, `dependencies`, `scopes`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
 const EXPECTED_STATUS: &str = "a status is a number from 100 to 999";
 
-// what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key), scopes("items")`
+// what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key), scopes("items"), summary = "..."`
 pub(crate) struct RouteArguments {
     pub(crate) path: LitStr,
     pub(crate) status: Option<Status>,
     pub(crate) responses: Vec<ListedResponse>,
     pub(crate) dependencies: Vec<Type>,
     pub(crate) scopes: Vec<LitStr>,
+    pub(crate) docs: DocsSettings,
     // where the first status or response is, for an error on a route that answers none
     pub(crate) first_response_setting: Option<Span>,
+}
+
+// what the docs show of the route beside its inputs and responses
+#[derive(Default)]
+pub(crate) struct DocsSettings {
+    pub(crate) tags: Vec<LitStr>,
+    pub(crate) summary: Option<LitStr>,
+    pub(crate) description: Option<LitStr>,
+    pub(crate) response_description: Option<LitStr>,
+    pub(crate) operation_id: Option<LitStr>,
+    pub(crate) include_in_schema: Option<LitBool>,
+    // where the first is, for an error on a route the docs leave out
+    pub(crate) first: Option<Span>,
 }
 
 pub(crate) enum Status {
@@ -40,6 +54,7 @@ impl Parse for RouteArguments {
             responses: Vec::new(),
             dependencies: Vec::new(),
             scopes: Vec::new(),
+            docs: DocsSettings::default(),
             first_response_setting: None,
         };
         while !input.is_empty() {
@@ -82,6 +97,9 @@ impl Parse for RouteArguments {
                 arguments.scopes = scopes.into_iter().collect();
                 continue;
             }
+            if arguments.docs.parse_setting(&name, input)? {
+                continue;
+            }
             arguments.first_response_setting.get_or_insert(name.span());
             if name == "status" {
                 if arguments.status.is_some() {
@@ -109,6 +127,52 @@ impl Parse for RouteArguments {
             }
         }
         Ok(arguments)
+    }
+}
+
+impl DocsSettings {
+    // false when `name` is not a docs setting
+    fn parse_setting(&mut self, name: &Ident, input: ParseStream<'_>) -> syn::Result<bool> {
+        let text = match name.to_string().as_str() {
+            "summary" => &mut self.summary,
+            "description" => &mut self.description,
+            "response_description" => &mut self.response_description,
+            "operation_id" => &mut self.operation_id,
+            "tags" => {
+                if !self.tags.is_empty() {
+                    return Err(Error::new(name.span(), "the tags are already listed"));
+                }
+                let content;
+                parenthesized!(content in input);
+                let tags = Punctuated::<LitStr, Token![,]>::parse_terminated(&content)?;
+                if tags.is_empty() {
+                    return Err(Error::new(name.span(), "`tags(...)` lists no tag"));
+                }
+                self.tags = tags.into_iter().collect();
+                self.first.get_or_insert(name.span());
+                return Ok(true);
+            }
+            "include_in_schema" => {
+                if self.include_in_schema.is_some() {
+                    return Err(Error::new(
+                        name.span(),
+                        "`include_in_schema` is already set",
+                    ));
+                }
+                input.parse::<Token![=]>()?;
+                self.include_in_schema = Some(input.parse()?);
+                self.first.get_or_insert(name.span());
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        };
+        if text.is_some() {
+            return Err(Error::new(name.span(), format!("`{name}` is already set")));
+        }
+        input.parse::<Token![=]>()?;
+        *text = Some(input.parse()?);
+        self.first.get_or_insert(name.span());
+        Ok(true)
     }
 }
 
@@ -215,6 +279,8 @@ mod tests {
             assert!(arguments.responses.is_empty());
             assert_eq!(arguments.dependencies.len(), 0);
             assert_eq!(arguments.scopes.len(), 0);
+            assert_eq!(arguments.docs.tags.len(), 0);
+            assert!(arguments.docs.first.is_none());
             assert!(arguments.first_response_setting.is_none());
         }
     }
@@ -269,6 +335,63 @@ mod tests {
         let scopes: Vec<_> = arguments.scopes.iter().map(LitStr::value).collect();
         assert_eq!(scopes, ["me", "items"]);
         assert!(arguments.first_response_setting.is_none());
+    }
+
+    #[test]
+    fn reads_the_docs_settings_without_counting_them_as_a_response_setting() {
+        let arguments = arguments(quote!(
+            "/items",
+            tags("items", "shop"),
+            summary = "Read the items",
+            description = "All of them",
+            response_description = "The items",
+            operation_id = "readItems",
+            include_in_schema = false,
+        ));
+
+        let docs = &arguments.docs;
+        let tags: Vec<_> = docs.tags.iter().map(LitStr::value).collect();
+        assert_eq!(tags, ["items", "shop"]);
+        assert_eq!(docs.summary.as_ref().unwrap().value(), "Read the items");
+        assert_eq!(docs.description.as_ref().unwrap().value(), "All of them");
+        assert_eq!(
+            docs.response_description.as_ref().unwrap().value(),
+            "The items"
+        );
+        assert_eq!(docs.operation_id.as_ref().unwrap().value(), "readItems");
+        assert!(!docs.include_in_schema.as_ref().unwrap().value);
+        assert!(docs.first.is_some());
+        assert!(arguments.first_response_setting.is_none());
+    }
+
+    #[test]
+    fn rejects_a_docs_setting_given_twice_or_empty() {
+        assert_eq!(
+            error(quote!("/", summary = "a", summary = "b")),
+            "`summary` is already set"
+        );
+        assert_eq!(
+            error(quote!("/", operation_id = "a", operation_id = "b")),
+            "`operation_id` is already set"
+        );
+        assert_eq!(
+            error(quote!(
+                "/",
+                include_in_schema = false,
+                include_in_schema = true
+            )),
+            "`include_in_schema` is already set"
+        );
+        assert_eq!(
+            error(quote!("/", tags("a"), tags("b"))),
+            "the tags are already listed"
+        );
+        assert_eq!(error(quote!("/", tags())), "`tags(...)` lists no tag");
+        assert_eq!(error(quote!("/", summary = 5)), "expected string literal");
+        assert_eq!(
+            error(quote!("/", include_in_schema = "no")),
+            "expected boolean literal"
+        );
     }
 
     #[test]

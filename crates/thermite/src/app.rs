@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use http::Method;
 use thermite_core::{
-    Docs, Middleware, MiddlewareStack, Next, OpenApi, Pipeline, Request, RequestHandler,
-    RequestValidationError, Response, RouteError, StaticFiles,
+    Contact, Docs, License, Middleware, MiddlewareStack, Next, OpenApi, Pipeline, Request,
+    RequestHandler, RequestValidationError, Response, RouteError, StaticFiles, Tag,
 };
 use tokio::sync::OnceCell;
 
@@ -26,7 +26,7 @@ use crate::websocket::WebSocketHandler;
 /// Handlers are added with [`routes`](Self::routes) and the [`routes!`](crate::routes) macro,
 /// or by method with [`get`](Self::get) and the others; a [`Server`](crate::Server) serves the
 /// app, and a [`TestClient`](crate::TestClient) tests it. Its OpenAPI document is at
-/// `/openapi.json` and its docs at `/docs`.
+/// `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`.
 ///
 /// ```
 /// use serde::Serialize;
@@ -93,10 +93,54 @@ impl App {
         self
     }
 
+    /// A short summary of the app, shown under its title.
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.openapi = self.openapi.summary(summary);
+        self
+    }
+
+    /// A description of the app, in Markdown, shown at the top of the docs.
+    #[must_use]
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.openapi = self.openapi.description(description);
+        self
+    }
+
     /// The app's version, shown beside its title.
     #[must_use]
     pub fn version(mut self, version: impl Into<String>) -> Self {
         self.openapi = self.openapi.version(version);
+        self
+    }
+
+    /// A URL to the terms of service of the API, like FastAPI's `terms_of_service`.
+    #[must_use]
+    pub fn terms_of_service(mut self, url: impl Into<String>) -> Self {
+        self.openapi = self.openapi.terms_of_service(url);
+        self
+    }
+
+    /// Who to contact about the API, like FastAPI's `contact`.
+    #[must_use]
+    pub fn contact(mut self, contact: Contact) -> Self {
+        self.openapi = self.openapi.contact(contact);
+        self
+    }
+
+    /// The API's license, like FastAPI's `license_info`.
+    #[must_use]
+    pub fn license(mut self, license: License) -> Self {
+        self.openapi = self.openapi.license(license);
+        self
+    }
+
+    /// Describes a tag in the docs, like an entry of FastAPI's `openapi_tags`; the docs list the tags in the order added.
+    ///
+    /// A tag added again under the same name replaces the first, keeping its place.
+    #[must_use]
+    pub fn tag(mut self, tag: Tag) -> Self {
+        self.openapi = self.openapi.tag(tag);
         self
     }
 
@@ -107,24 +151,38 @@ impl App {
         self
     }
 
-    /// Serves the docs page at `path` in place of `/docs`.
+    /// Serves Swagger UI at `path` in place of `/docs`.
     #[must_use]
     pub fn docs_path(mut self, path: impl Into<String>) -> Self {
         self.openapi = self.openapi.docs_path(path);
         self
     }
 
-    /// Serves no OpenAPI document, and so no docs page either, which needs it.
+    /// Serves ReDoc at `path` in place of `/redoc`.
+    #[must_use]
+    pub fn redoc_path(mut self, path: impl Into<String>) -> Self {
+        self.openapi = self.openapi.redoc_path(path);
+        self
+    }
+
+    /// Serves no OpenAPI document, and so neither docs page, which both read it, like FastAPI's `openapi_url=None`.
     #[must_use]
     pub fn without_openapi(mut self) -> Self {
         self.openapi = self.openapi.without_openapi();
         self
     }
 
-    /// Serves no docs page, keeping the OpenAPI document.
+    /// Serves no Swagger UI, keeping the OpenAPI document and ReDoc, like FastAPI's `docs_url=None`.
     #[must_use]
     pub fn without_docs(mut self) -> Self {
         self.openapi = self.openapi.without_docs();
+        self
+    }
+
+    /// Serves no ReDoc, keeping the OpenAPI document and Swagger UI, like FastAPI's `redoc_url=None`.
+    #[must_use]
+    pub fn without_redoc(mut self) -> Self {
+        self.openapi = self.openapi.without_redoc();
         self
     }
 

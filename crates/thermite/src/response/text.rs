@@ -1,7 +1,7 @@
 use http::StatusCode;
 use thermite_core::{Body, Response, ResponseDescription, Schema};
 
-use super::{IntoResponse, SUCCESSFUL_RESPONSE, returned_data, with_content_type};
+use super::{IntoResponse, returned_data, with_content_type};
 
 /// FastAPI's `HTMLResponse`: a page of HTML, which the docs list as `text/html`, as `response_class=HTMLResponse` does.
 ///
@@ -49,7 +49,7 @@ impl<T: Into<Body>> IntoResponse for PlainText<T> {
 }
 
 fn text_success(media_type: &'static str) -> ResponseDescription {
-    ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE)
+    ResponseDescription::success(StatusCode::OK)
         .with_schema(Schema::string())
         .with_media_type(media_type)
 }
@@ -84,19 +84,15 @@ mod tests {
     fn documents_a_string_under_the_media_type() {
         assert_eq!(
             Html::<String>::describe(),
-            [
-                ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE)
-                    .with_schema(Schema::string())
-                    .with_media_type("text/html")
-            ]
+            [ResponseDescription::success(StatusCode::OK)
+                .with_schema(Schema::string())
+                .with_media_type("text/html")]
         );
         assert_eq!(
             PlainText::<&str>::describe(),
-            [
-                ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE)
-                    .with_schema(Schema::string())
-                    .with_media_type("text/plain")
-            ]
+            [ResponseDescription::success(StatusCode::OK)
+                .with_schema(Schema::string())
+                .with_media_type("text/plain")]
         );
     }
 }

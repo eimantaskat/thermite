@@ -10,6 +10,7 @@ use crate::response::allows_body;
 use crate::schema::{Field, Schema};
 use crate::security::SecuritySchemeDescription;
 pub use response::ResponseDescription;
+pub(crate) use response::SUCCESSFUL_RESPONSE;
 
 /// A route as data: its method and path, what it reads from a request, and what it answers.
 ///
@@ -21,6 +22,7 @@ pub struct RouteDescription {
     path: String,
     name: Option<String>,
     tags: Vec<String>,
+    docs: OperationDocs,
     // kept so that registering the route can report it, like a second body
     invalid_prefix: Option<String>,
     declarations: Declarations,
@@ -28,6 +30,38 @@ pub struct RouteDescription {
     security: Vec<SecuritySchemeDescription>,
     // outermost first, each once
     scopes: Vec<String>,
+}
+
+// what the docs show of a route beside what it reads and answers
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OperationDocs {
+    pub(crate) summary: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) response_description: Option<String>,
+    pub(crate) operation_id: Option<String>,
+    pub(crate) deprecated: bool,
+    pub(crate) in_schema: bool,
+}
+
+impl Default for OperationDocs {
+    fn default() -> Self {
+        Self {
+            summary: None,
+            description: None,
+            response_description: None,
+            operation_id: None,
+            deprecated: false,
+            in_schema: true,
+        }
+    }
+}
+
+impl OperationDocs {
+    pub(crate) fn response_description(&self) -> &str {
+        self.response_description
+            .as_deref()
+            .unwrap_or(SUCCESSFUL_RESPONSE)
+    }
 }
 
 // what the router checks and keeps of a description
@@ -101,6 +135,7 @@ impl RouteDescription {
             path: path.into(),
             name: None,
             tags: Vec::new(),
+            docs: OperationDocs::default(),
             invalid_prefix: None,
             declarations: Declarations::default(),
             responses: Vec::new(),
@@ -120,6 +155,48 @@ impl RouteDescription {
     #[must_use]
     pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
         self.tags.push(tag.into());
+        self
+    }
+
+    /// Gives the operation a summary in the docs, in place of the one made from its name, like FastAPI's `summary`.
+    #[must_use]
+    pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
+        self.docs.summary = Some(summary.into());
+        self
+    }
+
+    /// Gives the operation a description in the docs, in Markdown, like FastAPI's `description` or a handler's docstring.
+    #[must_use]
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.docs.description = Some(description.into());
+        self
+    }
+
+    /// Describes the route's own success, each [`ResponseDescription::success`], in place of `Successful Response`, like FastAPI's `response_description`.
+    #[must_use]
+    pub fn with_response_description(mut self, description: impl Into<String>) -> Self {
+        self.docs.response_description = Some(description.into());
+        self
+    }
+
+    /// Gives the operation this id in the docs, in place of the one made from its name, path and method, like FastAPI's `operation_id`.
+    #[must_use]
+    pub fn with_operation_id(mut self, operation_id: impl Into<String>) -> Self {
+        self.docs.operation_id = Some(operation_id.into());
+        self
+    }
+
+    /// Marks the operation deprecated in the docs, like FastAPI's `deprecated=True`; it is still served.
+    #[must_use]
+    pub fn deprecated(mut self) -> Self {
+        self.docs.deprecated = true;
+        self
+    }
+
+    /// Leaves the route out of the docs while still serving it, like FastAPI's `include_in_schema=False`.
+    #[must_use]
+    pub fn excluded_from_schema(mut self) -> Self {
+        self.docs.in_schema = false;
         self
     }
 
@@ -180,7 +257,7 @@ impl RouteDescription {
 
     /// Lists the route's success at `status`, like FastAPI's `status_code`: the responses listed at 200 so far move to it.
     ///
-    /// When none was listed, the docs get a "Successful Response" at `status` in place of the
+    /// When none was listed, the docs get the route's [success](ResponseDescription::success) at `status` in place of the
     /// default 200, without a body when `status` is sent without one, such as 204.
     #[must_use]
     pub fn with_status(mut self, status: StatusCode) -> Self {
@@ -197,7 +274,7 @@ impl RouteDescription {
             .iter()
             .any(|response| response.status() == status)
         {
-            let success = ResponseDescription::new(status, "Successful Response");
+            let success = ResponseDescription::success(status);
             let success = if allows_body(status) {
                 success.with_schema(Schema::any())
             } else {
@@ -334,6 +411,10 @@ impl RouteDescription {
 
     pub(crate) fn tags(&self) -> &[String] {
         &self.tags
+    }
+
+    pub(crate) fn docs(&self) -> &OperationDocs {
+        &self.docs
     }
 
     pub(crate) fn invalid_prefix(&self) -> Option<&str> {

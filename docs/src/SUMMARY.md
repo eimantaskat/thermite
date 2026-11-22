@@ -24,6 +24,7 @@
 - [Form data](tutorial/request-forms.md)
 - [Request files](tutorial/request-files.md)
 - [Handling errors](tutorial/handling-errors.md)
+- [Route settings in the docs](tutorial/path-operation-configuration.md)
 - [Dependencies](tutorial/dependencies.md)
 - [Dependencies on routes, routers and the app](tutorial/route-dependencies.md)
 - [Dependencies with yield](tutorial/dependencies-with-yield.md)

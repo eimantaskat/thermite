@@ -1,9 +1,9 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use syn::{Error, ItemFn};
+use syn::{Attribute, Error, Expr, ExprLit, ItemFn, Lit, Meta, MetaNameValue};
 
 use crate::attributes_named;
-use crate::route_arguments::RouteArguments;
+use crate::route_arguments::{DocsSettings, RouteArguments};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RouteKind<'method> {
@@ -38,13 +38,20 @@ pub(crate) fn expand(
         RouteKind::Method(method) => {
             let method = Ident::new(method, Span::call_site());
             let handler = handler(&arguments, name);
-            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) }
+            let docs = docs_settings(&arguments.docs, &function.attrs);
+            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #docs }
         }
         RouteKind::WebSocket => {
             if let Some(setting) = arguments.first_response_setting {
                 return Err(Error::new(
                     setting,
                     "a WebSocket route takes only its path, dependencies and scopes, since it answers no status",
+                ));
+            }
+            if let Some(setting) = arguments.docs.first {
+                return Err(Error::new(
+                    setting,
+                    "a WebSocket route takes only its path, dependencies and scopes, since it is not in the docs",
                 ));
             }
             let handler = guarded(&quote!(::thermite::WebSocketHandler), &arguments, name);
@@ -88,6 +95,70 @@ fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
         };
     }
     handler
+}
+
+// the doc comment stands in for a description, as FastAPI reads the docstring
+fn docs_settings(settings: &DocsSettings, attributes: &[Attribute]) -> TokenStream {
+    let mut calls = TokenStream::new();
+    for tag in &settings.tags {
+        calls.extend(quote!(.tag(#tag)));
+    }
+    if let Some(summary) = &settings.summary {
+        calls.extend(quote!(.summary(#summary)));
+    }
+    match (&settings.description, doc_comment(attributes)) {
+        (Some(description), _) => calls.extend(quote!(.description(#description))),
+        (None, Some(doc_comment)) => calls.extend(quote!(.description(#doc_comment))),
+        (None, None) => {}
+    }
+    if let Some(description) = &settings.response_description {
+        calls.extend(quote!(.response_description(#description)));
+    }
+    if let Some(operation_id) = &settings.operation_id {
+        calls.extend(quote!(.operation_id(#operation_id)));
+    }
+    if attributes_named(attributes, "deprecated").next().is_some() {
+        calls.extend(quote!(.deprecated()));
+    }
+    if settings
+        .include_in_schema
+        .as_ref()
+        .is_some_and(|included| !included.value)
+    {
+        calls.extend(quote!(.excluded_from_schema()));
+    }
+    calls
+}
+
+// the text of the `///` lines, unindented as rustdoc does, without the blank lines around it
+fn doc_comment(attributes: &[Attribute]) -> Option<String> {
+    let texts: Vec<String> = attributes_named(attributes, "doc")
+        .filter_map(|attribute| match &attribute.meta {
+            Meta::NameValue(MetaNameValue {
+                value:
+                    Expr::Lit(ExprLit {
+                        lit: Lit::Str(text),
+                        ..
+                    }),
+                ..
+            }) => Some(text.value()),
+            _ => None,
+        })
+        .collect();
+    // split rather than lines, so the empty text of a blank `///` line stays a line
+    let lines: Vec<&str> = texts.iter().flat_map(|text| text.split('\n')).collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let common = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| indent(line))
+        .min()?;
+    let unindented: Vec<&str> = lines
+        .iter()
+        .map(|line| line.get(common..).unwrap_or_else(|| line.trim_start()))
+        .skip_while(|line| line.trim().is_empty())
+        .collect();
+    Some(unindented.join("\n").trim_end().to_owned())
 }
 
 // the handler with the dependencies and scopes of its route
@@ -319,6 +390,135 @@ mod tests {
     }
 
     #[test]
+    fn describes_the_route_with_its_doc_comment_unindented() {
+        let function = quote! {
+            /// Create an item.
+            ///
+            /// With all the information:
+            ///
+            ///     - name
+            #[doc = ""]
+            async fn create_item() {}
+        };
+
+        let expanded = expanded(quote!("/items"), function);
+
+        let expected = quote! {
+            .description("Create an item.\n\nWith all the information:\n\n    - name")
+        };
+        assert!(expanded.contains(&expected.to_string()), "{expanded}");
+    }
+
+    #[test]
+    fn reads_only_the_doc_attributes_that_hold_text() {
+        let function = quote! {
+            #[doc(alias = "make")]
+            #[doc = include_str!("item.md")]
+            /// Create an item.
+            async fn create_item() {}
+        };
+
+        let expanded = expanded(quote!("/items"), function);
+
+        assert!(
+            expanded.contains(r#". description ("Create an item.")"#),
+            "{expanded}"
+        );
+    }
+
+    #[test]
+    fn an_explicit_description_replaces_the_doc_comment() {
+        let function = quote! {
+            /// Kept for rustdoc only
+            async fn create_item() {}
+        };
+
+        let expanded = expanded(quote!("/items", description = "Shown"), function);
+
+        assert!(
+            expanded.contains(r#". description ("Shown")"#),
+            "{expanded}"
+        );
+        assert!(!expanded.contains(r#"description ("Kept"#));
+    }
+
+    #[test]
+    fn a_function_without_a_doc_comment_gets_no_description() {
+        let function = quote! {
+            #[doc = "   "]
+            async fn create_item() {}
+        };
+
+        assert!(!expanded(quote!("/items"), function).contains("description"));
+    }
+
+    #[test]
+    fn adds_the_docs_settings_after_the_handler() {
+        let function = quote! {
+            #[deprecated]
+            async fn read_items() {}
+        };
+        let arguments = quote! {
+            "/items",
+            tags("items", "shop"),
+            summary = "Read",
+            response_description = "The items",
+            operation_id = "readItems",
+            include_in_schema = false
+        };
+
+        let expected = quote! {
+            ::thermite::Route::new(::thermite::Method::GET, "/items", read_items)
+                .tag("items")
+                .tag("shop")
+                .summary("Read")
+                .response_description("The items")
+                .operation_id("readItems")
+                .deprecated()
+                .excluded_from_schema()
+        };
+        assert!(expanded(arguments, function).contains(&expected.to_string()));
+    }
+
+    #[test]
+    fn a_route_included_in_the_schema_is_not_excluded() {
+        let function = quote!(
+            async fn read_items() {}
+        );
+
+        let expanded = expanded(quote!("/items", include_in_schema = true), function);
+
+        assert!(!expanded.contains("excluded_from_schema"));
+    }
+
+    #[test]
+    fn rejects_docs_settings_on_a_websocket_route_and_ignores_its_doc_comment() {
+        let function = quote! {
+            /// Chat with everyone
+            #[deprecated]
+            async fn chat(socket: WebSocket) {}
+        };
+
+        let error = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", summary = "Chat"),
+            function.clone(),
+        )
+        .unwrap_err()
+        .to_string();
+        let expanded = expand(RouteKind::WebSocket, quote!("/chat"), function)
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            error,
+            "a WebSocket route takes only its path, dependencies and scopes, since it is not in the docs"
+        );
+        assert!(!expanded.contains(". description"));
+        assert!(!expanded.contains(". deprecated"));
+    }
+
+    #[test]
     fn leaves_out_the_route_wherever_the_function_is_left_out() {
         let function = quote! {
             #[cfg(feature = "admin")]
@@ -348,7 +548,7 @@ mod tests {
         );
         assert_eq!(
             error(quote!("/", "/home"), function),
-            "expected `status = ...`, `responses(...)`, `dependencies(...)` or `scopes(...)`"
+            crate::route_arguments::EXPECTED_SETTING
         );
     }
 

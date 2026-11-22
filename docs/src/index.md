@@ -6,7 +6,7 @@ You declare what a handler takes, and Thermite reads it from the request, valida
 ## Features
 
 - **Typed requests**: path and query parameters, headers, cookies, JSON bodies, forms and file uploads become Rust types. A request that doesn't fit is answered with FastAPI's 422 error body, which lists each problem with where it is.
-- **Automatic docs**: every app serves its OpenAPI schema at `/openapi.json` and Swagger UI at `/docs`, built from the same types the handlers use.
+- **Automatic docs**: every app serves its OpenAPI schema at `/openapi.json`, Swagger UI at `/docs` and ReDoc at `/redoc`, built from the same types the handlers use.
 - **Dependencies**: values shared between handlers, such as the current user, are declared once and injected where they are asked for.
 - **Security**: API keys, HTTP Basic and bearer tokens, shown in the docs with their own "Authorize" button.
 - **The rest of an app**: routers, middleware (CORS and GZip come with it), background tasks, static files, streaming, server-sent events and WebSockets.

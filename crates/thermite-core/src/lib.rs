@@ -35,7 +35,7 @@ pub use description::{Parameter, ParameterLocation, ResponseDescription, RouteDe
 pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;
 pub use middleware::{CorsMiddleware, GZipMiddleware, Middleware, MiddlewareStack, Next, Pipeline};
-pub use openapi::{Docs, OpenApi, OpenApiError};
+pub use openapi::{Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
 pub use response::{InvalidCookie, Redirect, SameSite, SetCookie, attach_error, response_error};
 pub use route_error::{RouteError, SchemaLocation, SchemaProblem};
 pub use router::Router;

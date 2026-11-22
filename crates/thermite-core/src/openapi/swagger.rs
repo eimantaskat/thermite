@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use super::escape_html;
+
 // FastAPI's Swagger UI page, loaded from the same CDN
 pub(super) fn page(title: &str, openapi_path: &str) -> String {
     format!(
@@ -32,21 +34,6 @@ const ui = SwaggerUIBundle({{
         title = escape_html(title),
         url = script_string(openapi_path),
     )
-}
-
-fn escape_html(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#x27;"),
-            _ => escaped.push(character),
-        }
-    }
-    escaped
 }
 
 // a JSON string is a JavaScript string, and an escaped `<` cannot close the script element

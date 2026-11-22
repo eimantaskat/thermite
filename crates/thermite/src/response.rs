@@ -11,8 +11,6 @@ pub(crate) use file::send_file;
 use file::with_pending_status;
 pub use text::{Html, PlainText};
 
-pub(crate) const SUCCESSFUL_RESPONSE: &str = "Successful Response";
-
 // on returned data only, whose status a route's `status` replaces as FastAPI's `status_code` does
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DefaultStatus;
@@ -71,10 +69,7 @@ impl IntoResponse for Redirect {
 
 impl IntoResponse for () {
     fn describe() -> Vec<ResponseDescription> {
-        vec![ResponseDescription::new(
-            StatusCode::OK,
-            SUCCESSFUL_RESPONSE,
-        )]
+        vec![ResponseDescription::success(StatusCode::OK)]
     }
 
     fn into_response(self) -> Response {
@@ -186,7 +181,7 @@ mod tests {
     }
 
     fn integer_success() -> ResponseDescription {
-        ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE).with_schema(Schema::integer())
+        ResponseDescription::success(StatusCode::OK).with_schema(Schema::integer())
     }
 
     fn not_found() -> ResponseDescription {
@@ -206,10 +201,7 @@ mod tests {
     fn documents_unit_as_a_success_without_a_body_and_json_with_its_schema() {
         assert_eq!(
             <()>::describe(),
-            [ResponseDescription::new(
-                StatusCode::OK,
-                SUCCESSFUL_RESPONSE
-            )]
+            [ResponseDescription::success(StatusCode::OK)]
         );
         assert_eq!(Json::<i64>::describe(), [integer_success()]);
     }

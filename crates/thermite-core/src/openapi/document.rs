@@ -1,7 +1,8 @@
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use super::{OpenApi, OpenApiError};
+use super::info::optional_entries;
+use super::{OpenApi, OpenApiError, Tag};
 use crate::description::{Parameter, ResponseDescription};
 use crate::http_error::HttpError;
 use crate::router::{Operation, Router};
@@ -16,7 +17,11 @@ pub(super) fn build<'docs>(
     openapi: &'docs OpenApi,
     router: &'docs Router,
 ) -> Result<Value, OpenApiError> {
-    let operations = router.operations();
+    let operations: Vec<Operation<'_>> = router
+        .operations()
+        .into_iter()
+        .filter(|operation| operation.docs.in_schema)
+        .collect();
     let mut components = Components::default();
     let validation = if let Some(responses) = &openapi.validation_responses {
         // checked even when no route lists them, since the mistake is in the handler's output type
@@ -52,10 +57,7 @@ pub(super) fn build<'docs>(
     }
     let mut document = entries([
         ("openapi", "3.1.0".into()),
-        (
-            "info",
-            json!({ "title": openapi.title, "version": openapi.version }),
-        ),
+        ("info", info(openapi)),
         ("paths", paths),
     ]);
     let mut documented_components = JsonSchema::new();
@@ -76,7 +78,29 @@ pub(super) fn build<'docs>(
     if !documented_components.is_empty() {
         document.insert("components".to_owned(), documented_components.into());
     }
+    if !openapi.tags.is_empty() {
+        let tags = openapi.tags.iter().map(Tag::to_json).collect();
+        document.insert("tags".to_owned(), Value::Array(tags));
+    }
     Ok(Value::Object(document))
+}
+
+// in FastAPI's key order, with only what the app gave
+fn info(openapi: &OpenApi) -> Value {
+    let mut info = entries([("title", openapi.title.clone().into())]);
+    info.extend(optional_entries([
+        ("summary", &openapi.summary),
+        ("description", &openapi.description),
+        ("termsOfService", &openapi.terms_of_service),
+    ]));
+    if let Some(contact) = &openapi.contact {
+        info.insert("contact".to_owned(), contact.to_json());
+    }
+    if let Some(license) = &openapi.license {
+        info.insert("license".to_owned(), license.to_json());
+    }
+    info.insert("version".to_owned(), openapi.version.clone().into());
+    Value::Object(info)
 }
 
 // unlike FastAPI, where the last scheme of a name replaces the others, two different ones are refused
@@ -123,10 +147,23 @@ fn describe<'router>(
     if !operation.tags.is_empty() {
         described.insert("tags".to_owned(), operation.tags.into());
     }
-    if let Some(name) = operation.name {
-        described.insert("summary".to_owned(), title(name).into());
+    let summary = operation
+        .docs
+        .summary
+        .clone()
+        .or_else(|| operation.name.map(title));
+    if let Some(summary) = summary {
+        described.insert("summary".to_owned(), summary.into());
     }
-    described.insert("operationId".to_owned(), operation_id(operation).into());
+    if let Some(description) = &operation.docs.description {
+        described.insert("description".to_owned(), description.clone().into());
+    }
+    let operation_id = operation
+        .docs
+        .operation_id
+        .clone()
+        .unwrap_or_else(|| operation_id(operation));
+    described.insert("operationId".to_owned(), operation_id.into());
     // like FastAPI, one requirement per scheme, which OpenAPI reads as alternatives
     if !operation.security.is_empty() {
         let security = operation
@@ -166,6 +203,9 @@ fn describe<'router>(
         "responses".to_owned(),
         describe_responses(operation, validation, components)?,
     );
+    if operation.docs.deprecated {
+        described.insert("deprecated".to_owned(), true.into());
+    }
     Ok(described)
 }
 
@@ -183,6 +223,7 @@ fn describe_responses<'router>(
     validation: &Validation<'router>,
     components: &mut Components<'router>,
 ) -> Result<Value, NameConflict> {
+    let success = operation.docs.response_description();
     let mut documented = Vec::new();
     if !operation
         .responses
@@ -191,12 +232,12 @@ fn describe_responses<'router>(
     {
         documented.push(Documented {
             status: StatusCode::OK,
-            descriptions: vec!["Successful Response"],
+            descriptions: vec![success],
             schemas: vec![(JSON, Some(json!({})))],
         });
     }
     for response in operation.responses {
-        merge_declared(&mut documented, response, components)?;
+        merge_declared(&mut documented, response, success, components)?;
     }
     // answered by the server before the app, so only a route with a body can be reached by it
     if operation.body.is_some() {
@@ -217,7 +258,7 @@ fn describe_responses<'router>(
             ),
             Validation::Replaced(responses) => {
                 for response in *responses {
-                    merge_declared(&mut documented, response, components)?;
+                    merge_declared(&mut documented, response, success, components)?;
                 }
             }
         }
@@ -237,6 +278,7 @@ fn describe_responses<'router>(
 fn merge_declared<'router>(
     documented: &mut Vec<Documented<'router>>,
     response: &'router ResponseDescription,
+    success: &'router str,
     components: &mut Components<'router>,
 ) -> Result<(), NameConflict> {
     let schema = response
@@ -252,7 +294,7 @@ fn merge_declared<'router>(
     merge(
         documented,
         response.status(),
-        response.description(),
+        response.description(success),
         content,
     );
     Ok(())
@@ -414,11 +456,21 @@ mod tests {
 
     use super::*;
     use crate::arguments::Arguments;
-    use crate::description::RouteDescription;
+    use crate::description::{OperationDocs, RouteDescription};
     use crate::handler::{Request, Response};
+    use crate::openapi::{Contact, ExternalDocs, License};
     use crate::route_error::SchemaProblem;
     use crate::schema::{Field, Schema};
     use crate::security::ApiKeyLocation;
+
+    static DOCS: OperationDocs = OperationDocs {
+        summary: None,
+        description: None,
+        response_description: None,
+        operation_id: None,
+        deprecated: false,
+        in_schema: true,
+    };
 
     fn operation(name: Option<&'static str>, path: &'static str) -> Operation<'static> {
         Operation {
@@ -426,6 +478,7 @@ mod tests {
             path,
             name,
             tags: &[],
+            docs: &DOCS,
             parameters: &[],
             body: None,
             responses: &[],
@@ -464,6 +517,130 @@ mod tests {
                 "paths": {}
             })
         );
+    }
+
+    #[test]
+    fn the_info_lists_what_the_app_gave_in_fastapis_order() {
+        let openapi = OpenApi::new()
+            .version("0.0.1")
+            .license(License::spdx("Apache 2.0", "Apache-2.0"))
+            .contact(Contact::new().name("Deadpoolio"))
+            .terms_of_service("http://example.com/terms/")
+            .description("Does *awesome* stuff")
+            .summary("Deadpool's favorite app")
+            .title("ChimichangApp");
+
+        let document = build(&openapi, &Router::new()).unwrap();
+
+        assert_eq!(
+            statuses(&document["info"]),
+            [
+                "title",
+                "summary",
+                "description",
+                "termsOfService",
+                "contact",
+                "license",
+                "version"
+            ]
+        );
+        assert_eq!(document["info"]["contact"], json!({"name": "Deadpoolio"}));
+    }
+
+    #[test]
+    fn lists_the_tags_last_in_the_order_added() {
+        let openapi = OpenApi::new()
+            .tag(Tag::new("users").description("Operations with users"))
+            .tag(Tag::new("items").external_docs(ExternalDocs::new("https://example.com/")));
+        let routes = router([items().body(Schema::model("Item", []))]);
+
+        let document = build(&openapi, &routes).unwrap();
+
+        assert_eq!(
+            statuses(&document),
+            ["openapi", "info", "paths", "components", "tags"]
+        );
+        assert_eq!(
+            document["tags"],
+            json!([
+                {"name": "users", "description": "Operations with users"},
+                {"name": "items", "externalDocs": {"url": "https://example.com/"}}
+            ])
+        );
+    }
+
+    #[test]
+    fn writes_the_route_docs_where_fastapi_does() {
+        let description = items()
+            .with_name("create_item")
+            .with_tag("items")
+            .with_summary("Create an item")
+            .with_description("With all the information")
+            .with_operation_id("createItem")
+            .deprecated()
+            .body(Schema::string());
+
+        let document = document(description).unwrap();
+
+        let operation = &document["paths"]["/items"]["post"];
+        assert_eq!(
+            statuses(operation),
+            [
+                "tags",
+                "summary",
+                "description",
+                "operationId",
+                "requestBody",
+                "responses",
+                "deprecated"
+            ]
+        );
+        assert_eq!(operation["summary"], "Create an item");
+        assert_eq!(operation["description"], "With all the information");
+        assert_eq!(operation["operationId"], "createItem");
+        assert_eq!(operation["deprecated"], true);
+    }
+
+    #[test]
+    fn a_route_without_docs_settings_has_no_description_and_is_not_deprecated() {
+        let document = document(items().with_name("create_item")).unwrap();
+
+        let operation = &document["paths"]["/items"]["post"];
+        assert_eq!(statuses(operation), ["summary", "operationId", "responses"]);
+        assert_eq!(operation["summary"], "Create Item");
+    }
+
+    #[test]
+    fn the_response_description_describes_the_route_success_only() {
+        let description = items()
+            .response(ResponseDescription::success(StatusCode::OK).with_schema(Schema::string()))
+            .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
+            .with_status(StatusCode::CREATED)
+            .with_response_description("The new item");
+        let without_success = items()
+            .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
+            .with_response_description("The items");
+
+        let responses = responses(description);
+        let defaulted = self::responses(without_success);
+
+        assert_eq!(responses["201"]["description"], "The new item");
+        assert_eq!(responses["404"]["description"], "Missing");
+        assert_eq!(defaulted["200"]["description"], "The items");
+    }
+
+    #[test]
+    fn a_route_excluded_from_the_schema_adds_nothing_to_it() {
+        let hidden = items()
+            .body(Schema::model("Secret", []))
+            .security(SecuritySchemeDescription::http_bearer())
+            .excluded_from_schema();
+        let health = RouteDescription::new(Method::GET, "/health");
+
+        let document = build(&OpenApi::new(), &router([hidden, health])).unwrap();
+
+        assert_eq!(statuses(&document["paths"]), ["/health"]);
+        assert!(document.get("components").is_none());
     }
 
     fn items() -> RouteDescription {

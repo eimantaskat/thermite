@@ -1,2 +1,2 @@
 # names the docs use as words, beside clippy's own list
-doc-valid-idents = ["FastAPI", "OpenAPI", "OAuth2", "WebSockets", "OpenID", ".."]
+doc-valid-idents = ["FastAPI", "OpenAPI", "OAuth2", "WebSockets", "OpenID", "ReDoc", ".."]

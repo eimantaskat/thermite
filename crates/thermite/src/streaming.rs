@@ -6,7 +6,7 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderValue, StatusCode};
 use thermite_core::{Body, BoxError, Response, ResponseDescription};
 
-use crate::response::{IntoResponse, SUCCESSFUL_RESPONSE, internal_server_error};
+use crate::response::{IntoResponse, internal_server_error};
 
 /// Starlette's `StreamingResponse`: a body written chunk by chunk as the stream produces it.
 #[derive(Debug)]
@@ -51,10 +51,7 @@ impl StreamingResponse {
 
 impl IntoResponse for StreamingResponse {
     fn describe() -> Vec<ResponseDescription> {
-        vec![ResponseDescription::new(
-            StatusCode::OK,
-            SUCCESSFUL_RESPONSE,
-        )]
+        vec![ResponseDescription::success(StatusCode::OK)]
     }
 
     fn into_response(self) -> Response {
@@ -134,10 +131,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
             StreamingResponse::describe(),
-            [ResponseDescription::new(
-                StatusCode::OK,
-                SUCCESSFUL_RESPONSE
-            )]
+            [ResponseDescription::success(StatusCode::OK)]
         );
     }
 }

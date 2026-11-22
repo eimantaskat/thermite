@@ -101,14 +101,15 @@ pub use test_client::{
     TestWebSocket, TestWebSocketError, TestWebSocketRequest,
 };
 pub use thermite_core::{
-    ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
-    CorsMiddleware, Field, FileError, FileResponse, GZipMiddleware, HttpAuthorizationCredentials,
-    HttpBasicCredentials, HttpError, InvalidCookie, InvalidCredentials, Limit, Message, Middleware,
-    Next, OAuth2Flow, OpenApiError, Parameter, ParameterLocation, Redirect, Request,
-    RequestValidationError, Response, ResponseDescription, RouteDescription, RouteError, SameSite,
-    Schema, SchemaLocation, SchemaProblem, SecuritySchemeDescription, Server, ServerError,
-    SetCookie, StaticFiles, Value, WebSocketDisconnect, read_api_key, read_authorization,
-    read_basic_credentials, read_bearer_credentials, read_bearer_token,
+    ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode, Contact,
+    CorsMiddleware, ExternalDocs, Field, FileError, FileResponse, GZipMiddleware,
+    HttpAuthorizationCredentials, HttpBasicCredentials, HttpError, InvalidCookie,
+    InvalidCredentials, License, Limit, Message, Middleware, Next, OAuth2Flow, OpenApiError,
+    Parameter, ParameterLocation, Redirect, Request, RequestValidationError, Response,
+    ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
+    SchemaProblem, SecuritySchemeDescription, Server, ServerError, SetCookie, StaticFiles, Tag,
+    Value, WebSocketDisconnect, read_api_key, read_authorization, read_basic_credentials,
+    read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,

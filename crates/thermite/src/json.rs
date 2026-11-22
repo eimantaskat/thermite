@@ -12,9 +12,7 @@ use thermite_core::{
 use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::rejection::ModelMismatch;
-use crate::response::{
-    IntoResponse, SUCCESSFUL_RESPONSE, internal_server_error, returned_data, with_content_type,
-};
+use crate::response::{IntoResponse, internal_server_error, returned_data, with_content_type};
 
 /// A JSON body: as an argument, the request body validated against `T`'s model; as an output, `T` answered as JSON.
 ///
@@ -75,7 +73,7 @@ impl<T: DeserializeOwned + Send + 'static> BodyDecoder for Serde<T> {
 
 impl<T: Serialize + ToSchema> IntoResponse for Json<T> {
     fn describe() -> Vec<ResponseDescription> {
-        vec![ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE).with_schema(T::schema())]
+        vec![ResponseDescription::success(StatusCode::OK).with_schema(T::schema())]
     }
 
     fn into_response(self) -> Response {

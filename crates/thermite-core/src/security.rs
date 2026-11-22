@@ -499,7 +499,7 @@ mod tests {
         let response = SecuritySchemeDescription::not_authenticated_response();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(response.description(), "Not authenticated");
+        assert_eq!(response.description(""), "Not authenticated");
         assert_eq!(response.schema(), Some(&HttpError::text_schema()));
     }
 

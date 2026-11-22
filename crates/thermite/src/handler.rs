@@ -388,7 +388,6 @@ mod tests {
     use super::*;
     use crate::dependency::{Dependency, Depends};
     use crate::json::Json;
-    use crate::response::SUCCESSFUL_RESPONSE;
 
     fn status(code: StatusCode) -> Response {
         let mut response = Response::default();
@@ -568,8 +567,7 @@ mod tests {
             description,
             RouteDescription::new(Method::GET, "/items")
                 .response(
-                    ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE)
-                        .with_schema(Schema::integer())
+                    ResponseDescription::success(StatusCode::OK).with_schema(Schema::integer())
                 )
                 .response(not_authenticated())
         );
@@ -585,8 +583,7 @@ mod tests {
             describe(&handler),
             RouteDescription::new(Method::GET, "/items")
                 .response(
-                    ResponseDescription::new(StatusCode::OK, SUCCESSFUL_RESPONSE)
-                        .with_schema(Schema::integer())
+                    ResponseDescription::success(StatusCode::OK).with_schema(Schema::integer())
                 )
                 .response(not_authenticated())
                 .response(ResponseDescription::new(
@@ -610,10 +607,7 @@ mod tests {
             describe(&handler),
             RouteDescription::new(Method::GET, "/items")
                 .with_name("read_items")
-                .response(ResponseDescription::new(
-                    StatusCode::OK,
-                    SUCCESSFUL_RESPONSE
-                ))
+                .response(ResponseDescription::success(StatusCode::OK))
                 .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
         );
     }

@@ -13,7 +13,9 @@ use http::header::ALLOW;
 use http::{HeaderValue, Method, StatusCode};
 
 use crate::arguments::Arguments;
-use crate::description::{BodyEncoding, Parameter, ResponseDescription, RouteDescription};
+use crate::description::{
+    BodyEncoding, OperationDocs, Parameter, ResponseDescription, RouteDescription,
+};
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::http_error::HttpError;
 use crate::response::internal_server_error;
@@ -51,6 +53,7 @@ const LARGE_BODY: usize = 64 * 1024;
 struct Route {
     name: Option<String>,
     tags: Vec<String>,
+    docs: OperationDocs,
     // shared with the thread that reads a large body
     inputs: Arc<Inputs>,
     responses: Vec<ResponseDescription>,
@@ -71,6 +74,7 @@ pub(crate) struct Operation<'router> {
     pub(crate) path: &'router str,
     pub(crate) name: Option<&'router str>,
     pub(crate) tags: &'router [String],
+    pub(crate) docs: &'router OperationDocs,
     pub(crate) parameters: &'router [Parameter],
     pub(crate) body: Option<(&'router Schema, &'router BodyEncoding)>,
     pub(crate) responses: &'router [ResponseDescription],
@@ -122,6 +126,7 @@ impl Router {
         let method = description.method().clone();
         let name = description.name().map(str::to_owned);
         let tags = description.tags().to_vec();
+        let docs = description.docs().clone();
         let Checked {
             inputs,
             responses,
@@ -134,6 +139,7 @@ impl Router {
             Route {
                 name,
                 tags,
+                docs,
                 inputs: Arc::new(inputs),
                 responses,
                 security,
@@ -207,6 +213,7 @@ impl Router {
                 path: pattern.as_str(),
                 name: route.name.as_deref(),
                 tags: &route.tags,
+                docs: &route.docs,
                 parameters: &route.inputs.parameters,
                 body: route
                     .inputs

@@ -1,4 +1,6 @@
 mod document;
+mod info;
+mod redoc;
 mod swagger;
 
 use bytes::Bytes;
@@ -10,6 +12,7 @@ use crate::handler::{Request, Response};
 use crate::route_error::SchemaProblem;
 use crate::router::Router;
 use crate::websocket::is_handshake;
+pub use info::{Contact, ExternalDocs, License, Tag};
 
 /// Why the OpenAPI document or docs page could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -21,8 +24,10 @@ pub enum OpenApiError {
         /// The path as given.
         path: String,
     },
-    /// The document and the docs page at the same path.
-    #[error("the OpenAPI document and the docs page cannot share the path `{path}`")]
+    /// Two of the document, Swagger UI and ReDoc at the same path.
+    #[error(
+        "the OpenAPI document, Swagger UI and ReDoc need paths of their own, but two are at `{path}`"
+    )]
     SamePath {
         /// The path both were given.
         path: String,
@@ -69,15 +74,23 @@ pub enum OpenApiError {
     },
 }
 
-/// The settings of an app's OpenAPI document and Swagger UI docs page.
+/// The settings of an app's OpenAPI document and its two docs pages, Swagger UI and ReDoc.
 ///
-/// By default the document is at `/openapi.json` and the docs page at `/docs`, as in FastAPI.
+/// By default the document is at `/openapi.json`, Swagger UI at `/docs` and ReDoc at `/redoc`,
+/// as in FastAPI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenApi {
     title: String,
+    summary: Option<String>,
+    description: Option<String>,
     version: String,
+    terms_of_service: Option<String>,
+    contact: Option<Contact>,
+    license: Option<License>,
+    tags: Vec<Tag>,
     openapi_path: Option<String>,
     docs_path: Option<String>,
+    redoc_path: Option<String>,
     validation_responses: Option<Vec<ResponseDescription>>,
 }
 
@@ -85,9 +98,16 @@ impl Default for OpenApi {
     fn default() -> Self {
         Self {
             title: "Thermite".to_owned(),
+            summary: None,
+            description: None,
             version: "0.1.0".to_owned(),
+            terms_of_service: None,
+            contact: None,
+            license: None,
+            tags: Vec::new(),
             openapi_path: Some("/openapi.json".to_owned()),
             docs_path: Some("/docs".to_owned()),
+            redoc_path: Some("/redoc".to_owned()),
             validation_responses: None,
         }
     }
@@ -107,6 +127,57 @@ impl OpenApi {
         self
     }
 
+    /// A short summary of the app, shown under its title.
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = Some(summary.into());
+        self
+    }
+
+    /// A description of the app, in Markdown, shown at the top of the docs.
+    #[must_use]
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// A URL to the terms of service of the API.
+    #[must_use]
+    pub fn terms_of_service(mut self, url: impl Into<String>) -> Self {
+        self.terms_of_service = Some(url.into());
+        self
+    }
+
+    /// Who to contact about the API.
+    #[must_use]
+    pub fn contact(mut self, contact: Contact) -> Self {
+        self.contact = Some(contact);
+        self
+    }
+
+    /// The API's license.
+    #[must_use]
+    pub fn license(mut self, license: License) -> Self {
+        self.license = Some(license);
+        self
+    }
+
+    /// Describes a tag, listed in the docs after those added before it, like an entry of FastAPI's `openapi_tags`.
+    ///
+    /// A tag added again under the same name replaces the first, keeping its place.
+    #[must_use]
+    pub fn tag(mut self, tag: Tag) -> Self {
+        match self
+            .tags
+            .iter_mut()
+            .find(|known| known.name() == tag.name())
+        {
+            Some(known) => *known = tag,
+            None => self.tags.push(tag),
+        }
+        self
+    }
+
     /// The app's version, shown beside its title.
     #[must_use]
     pub fn version(mut self, version: impl Into<String>) -> Self {
@@ -121,24 +192,38 @@ impl OpenApi {
         self
     }
 
-    /// Serves the docs page at `path` in place of `/docs`.
+    /// Serves Swagger UI at `path` in place of `/docs`.
     #[must_use]
     pub fn docs_path(mut self, path: impl Into<String>) -> Self {
         self.docs_path = Some(path.into());
         self
     }
 
-    /// Serves no document, and so no docs page either, which needs it.
+    /// Serves ReDoc at `path` in place of `/redoc`.
+    #[must_use]
+    pub fn redoc_path(mut self, path: impl Into<String>) -> Self {
+        self.redoc_path = Some(path.into());
+        self
+    }
+
+    /// Serves no document, and so neither docs page, which both read it.
     #[must_use]
     pub fn without_openapi(mut self) -> Self {
         self.openapi_path = None;
         self
     }
 
-    /// Serves no docs page, keeping the document.
+    /// Serves no Swagger UI, keeping the document and ReDoc, like FastAPI's `docs_url=None`.
     #[must_use]
     pub fn without_docs(mut self) -> Self {
         self.docs_path = None;
+        self
+    }
+
+    /// Serves no ReDoc, keeping the document and Swagger UI, like FastAPI's `redoc_url=None`.
+    #[must_use]
+    pub fn without_redoc(mut self) -> Self {
+        self.redoc_path = None;
         self
     }
 
@@ -153,11 +238,14 @@ impl OpenApi {
     }
 }
 
-/// The document and docs page of one router, built once, since its routes no longer change.
+/// The document and docs pages of one router, built once, since its routes no longer change.
 #[derive(Debug, Default)]
 pub struct Docs {
     pages: Vec<Page>,
 }
+
+// a docs page made from the app's title and the path of the document it reads
+type ViewerPage = fn(&str, &str) -> String;
 
 #[derive(Debug)]
 struct Page {
@@ -167,7 +255,7 @@ struct Page {
 }
 
 impl Docs {
-    /// Builds the document of `router` and the docs page with the settings of `openapi`.
+    /// Builds the document of `router` and the docs pages with the settings of `openapi`.
     ///
     /// # Errors
     ///
@@ -178,17 +266,23 @@ impl Docs {
             return Ok(Self::default());
         };
         let openapi_path = checked(openapi_path)?;
-        let docs_path = openapi.docs_path.as_deref().map(checked).transpose()?;
-        if docs_path.as_ref() == Some(&openapi_path) {
-            return Err(OpenApiError::SamePath { path: openapi_path });
-        }
+        let viewers: [(&Option<String>, ViewerPage); 2] = [
+            (&openapi.docs_path, swagger::page),
+            (&openapi.redoc_path, redoc::page),
+        ];
         let mut pages = Vec::new();
-        if let Some(docs_path) = docs_path {
-            pages.push(Page {
-                body: swagger::page(&openapi.title, &openapi_path).into(),
-                path: docs_path,
-                content_type: "text/html; charset=utf-8",
-            });
+        for (path, page) in viewers {
+            if let Some(path) = path {
+                let path = checked(path)?;
+                if path == openapi_path || pages.iter().any(|known: &Page| known.path == path) {
+                    return Err(OpenApiError::SamePath { path });
+                }
+                pages.push(Page {
+                    path,
+                    content_type: "text/html; charset=utf-8",
+                    body: page(&openapi.title, &openapi_path).into(),
+                });
+            }
         }
         pages.push(Page {
             body: document::build(openapi, router)?.to_string().into(),
@@ -235,6 +329,22 @@ impl Docs {
     }
 }
 
+// for the docs pages, which put the title and the document path into HTML
+fn escape_html(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#x27;"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
 fn checked(path: &str) -> Result<String, OpenApiError> {
     if path.starts_with('/') {
         Ok(path.to_owned())
@@ -273,9 +383,11 @@ mod tests {
             .respond(&request(Method::HEAD, "/openapi.json"))
             .unwrap();
         let page = docs.respond(&request(Method::GET, "/docs")).unwrap();
+        let redoc = docs.respond(&request(Method::GET, "/redoc")).unwrap();
 
         assert_eq!(document.headers()[CONTENT_TYPE], "application/json");
         assert_eq!(page.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(redoc.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
         assert!(docs.respond(&request(Method::POST, "/docs")).is_none());
         assert!(docs.respond(&request(Method::GET, "/docs/")).is_none());
     }
@@ -289,6 +401,27 @@ mod tests {
                 .is_none()
         );
         assert!(docs.respond(&request(Method::GET, "/docs")).is_none());
+        assert!(docs.respond(&request(Method::GET, "/redoc")).is_none());
+    }
+
+    #[test]
+    fn each_docs_page_can_be_moved_or_turned_off_alone() {
+        let moved = docs(&OpenApi::new().redoc_path("/reference").without_docs());
+        let without_redoc = docs(&OpenApi::new().without_redoc());
+
+        assert!(moved.respond(&request(Method::GET, "/reference")).is_some());
+        assert!(moved.respond(&request(Method::GET, "/redoc")).is_none());
+        assert!(moved.respond(&request(Method::GET, "/docs")).is_none());
+        assert!(
+            without_redoc
+                .respond(&request(Method::GET, "/redoc"))
+                .is_none()
+        );
+        assert!(
+            without_redoc
+                .respond(&request(Method::GET, "/docs"))
+                .is_some()
+        );
     }
 
     #[test]
@@ -296,6 +429,7 @@ mod tests {
         for openapi in [
             OpenApi::new().openapi_path("openapi.json"),
             OpenApi::new().docs_path("docs"),
+            OpenApi::new().redoc_path("redoc"),
         ] {
             assert!(matches!(
                 Docs::new(&openapi, &Router::new()),
@@ -363,14 +497,31 @@ mod tests {
     }
 
     #[test]
-    fn rejects_the_document_and_the_page_on_one_path() {
-        let openapi = OpenApi::new().docs_path("/openapi.json");
+    fn rejects_two_of_the_document_and_the_pages_on_one_path() {
+        for (openapi, path) in [
+            (OpenApi::new().docs_path("/openapi.json"), "/openapi.json"),
+            (OpenApi::new().redoc_path("/docs"), "/docs"),
+            (OpenApi::new().redoc_path("/openapi.json"), "/openapi.json"),
+        ] {
+            assert_eq!(
+                Docs::new(&openapi, &Router::new()).err(),
+                Some(OpenApiError::SamePath {
+                    path: path.to_owned()
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_tag_added_again_replaces_the_first_in_its_place() {
+        let openapi = OpenApi::new()
+            .tag(Tag::new("users"))
+            .tag(Tag::new("items"))
+            .tag(Tag::new("users").description("People"));
 
         assert_eq!(
-            Docs::new(&openapi, &Router::new()).err(),
-            Some(OpenApiError::SamePath {
-                path: "/openapi.json".to_owned()
-            })
+            openapi.tags,
+            [Tag::new("users").description("People"), Tag::new("items")]
         );
     }
 }

@@ -61,8 +61,14 @@ What changes on the way:
 | `@app.get("/")` | `#[get("/")]` on the function, then `App::new().routes(routes![...])` |
 | `@app.get(...)` with `responses=` | `#[get(path, responses(404 = "Item not found", 409 = ("Taken", Conflict)))]`, [Response models](../tutorial/response-model.md#other-responses-in-the-docs) |
 | `app.post(path, status_code=201)(handler)` | `App::post(path, handler.status(StatusCode::CREATED))`, with `.response(...)` and `.response_with_body::<T>(...)` from the `Handler` trait |
+| `@app.get(..., tags=[...], summary=..., response_description=...)` | `#[get(path, tags("items"), summary = "...", response_description = "...")]`, [Route settings in the docs](../tutorial/path-operation-configuration.md) |
+| A docstring on the handler | A `///` doc comment, or `description = "..."` |
+| `deprecated=True`, `operation_id=...`, `include_in_schema=False` | `#[deprecated]` on the handler, `operation_id = "..."`, `include_in_schema = false` |
 | `FastAPI(title=..., version=...)` | `App::new().title(...).version(...)`, [Metadata and docs URLs](../tutorial/metadata.md) |
-| `docs_url=`, `openapi_url=` | `.docs_path(...)`, `.openapi_path(...)` |
+| `summary=`, `description=`, `terms_of_service=` | `.summary(...)`, `.description(...)`, `.terms_of_service(...)` |
+| `contact={...}`, `license_info={...}` | `.contact(Contact::new().name(...))`, `.license(License::spdx(name, identifier))` |
+| `openapi_tags=[{"name": ..., "description": ...}]` | `.tag(Tag::new(name).description(...))`, once per tag |
+| `docs_url=`, `redoc_url=`, `openapi_url=` | `.docs_path(...)`, `.redoc_path(...)`, `.openapi_path(...)`, or `.without_docs()`, `.without_redoc()`, `.without_openapi()` for `None` |
 | `APIRouter(prefix=..., tags=[...])` | `Router::new().prefix(...).tag(...)`, [Bigger applications](../tutorial/bigger-applications.md) |
 | `app.include_router(router)` | `App::include_router(router)?` |
 | `uvicorn main:app` | `Server::bind(address).await?.serve(app).await?`, [Server settings](../advanced/server-settings.md) |

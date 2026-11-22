@@ -93,7 +93,8 @@ Each item links to the page that explains it.
 
 ## The docs
 
-- The app's `summary`, `description`, `terms_of_service`, `contact` and `license_info`, a description for each tag, and each route's `summary`, `description` and `deprecated` aren't there yet, nor is ReDoc. [Metadata and docs URLs](../tutorial/metadata.md)
+- A handler's doc comment is its description as a docstring is in FastAPI, but nothing cuts it short as a `\f` does a docstring; `description = "..."` replaces it. A handler is marked deprecated with Rust's `#[deprecated]`, not a `deprecated` setting. [Route settings in the docs](../tutorial/path-operation-configuration.md)
+- A tag described twice with `App::tag` is listed once, the second replacing the first, where FastAPI lists both entries of `openapi_tags`. [Metadata and docs URLs](../tutorial/metadata.md#metadata-for-tags)
 - The docs list some answers FastAPI leaves out, read from the types: the 413 of every route reading a body, and the 401 of a route needing credentials.
 
 ## Testing
