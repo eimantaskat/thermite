@@ -110,6 +110,11 @@ What changes on the way:
 | `app.dependency_overrides[get_user] = override` | `App::dependency_override(\|\| async { Ok(...) })`, [Testing dependencies with overrides](../advanced/testing-dependencies.md) |
 | `OAuth2PasswordBearer(tokenUrl="token")` | `#[derive(SecurityScheme)]` with `#[security(oauth2_password, token_url = "token")]`, [Security](../tutorial/security.md) |
 | `APIKeyHeader`, `HTTPBasic`, `HTTPBearer` | `#[security(api_key, header = ...)]`, `#[security(http_basic)]`, `#[security(http_bearer)]` |
+| `HTTPBasic(realm=...)`, `HTTPBearer(bearerFormat=...)` | `#[security(http_basic, realm = ...)]`, `#[security(http_bearer, bearer_format = ...)]` |
+| `OAuth2AuthorizationCodeBearer`, `OpenIdConnect` | `#[security(oauth2_authorization_code, authorization_url = ..., token_url = ...)]`, `#[security(open_id_connect, open_id_connect_url = ...)]` |
+| `OAuth2PasswordRequestForm` | `Form<OAuth2PasswordRequestForm>`, [Security](../tutorial/security.md) |
+| `scopes={...}`, `refreshUrl=` on an OAuth2 scheme | `scopes("me" = "...")`, `refresh_url = ...` in `#[security(...)]` |
+| `Security(get_current_user, scopes=["items"])`, `SecurityScopes` | `#[get(..., scopes("items"))]` and the `SecurityScopes` extractor, [OAuth2 scopes](../advanced/oauth2-scopes.md) |
 
 ## The rest of an app
 

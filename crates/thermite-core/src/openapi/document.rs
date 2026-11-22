@@ -131,7 +131,14 @@ fn describe<'router>(
         let security = operation
             .security
             .iter()
-            .map(|scheme| json!({ scheme.scheme_name(): [] }))
+            .map(|scheme| {
+                let scopes = if scheme.takes_scopes() {
+                    operation.scopes
+                } else {
+                    &[]
+                };
+                json!({ scheme.scheme_name(): scopes })
+            })
             .collect();
         described.insert("security".to_owned(), Value::Array(security));
     }
@@ -401,6 +408,7 @@ mod tests {
             body: None,
             responses: &[],
             security: &[],
+            scopes: &[],
         }
     }
 
@@ -861,6 +869,54 @@ mod tests {
             .collect();
         assert_eq!(schemes, ["OAuth2PasswordBearer", "APIKeyHeader"]);
         assert!(document["components"].get("schemas").is_none());
+    }
+
+    #[test]
+    fn lists_the_route_scopes_beside_its_oauth2_and_open_id_connect_schemes_only() {
+        let password = SecuritySchemeDescription::oauth2_password("token");
+        let open_id = SecuritySchemeDescription::open_id_connect("url");
+        let key = SecuritySchemeDescription::api_key(ApiKeyLocation::Header, "x-key");
+        let items = RouteDescription::new(Method::GET, "/users/me/items")
+            .security(password.clone())
+            .security(open_id)
+            .security(key)
+            .with_scopes(["items", "me"]);
+        let me = RouteDescription::new(Method::GET, "/users/me").security(password);
+
+        let document = build(&OpenApi::new(), &router([items, me])).unwrap();
+
+        assert_eq!(
+            security(&document, "get", "/users/me/items"),
+            json!([
+                { "OAuth2PasswordBearer": ["items", "me"] },
+                { "OpenIdConnect": ["items", "me"] },
+                { "APIKeyHeader": [] }
+            ])
+        );
+        assert_eq!(
+            security(&document, "get", "/users/me"),
+            json!([{ "OAuth2PasswordBearer": [] }])
+        );
+    }
+
+    #[test]
+    fn two_basic_schemes_differing_only_by_realm_are_listed_once() {
+        let admin = RouteDescription::new(Method::GET, "/admin")
+            .security(SecuritySchemeDescription::http_basic_with_realm("admin"))
+            .security(SecuritySchemeDescription::http_basic());
+        let users = RouteDescription::new(Method::GET, "/users")
+            .security(SecuritySchemeDescription::http_basic_with_realm("users"));
+
+        let document = build(&OpenApi::new(), &router([admin, users])).unwrap();
+
+        assert_eq!(
+            security(&document, "get", "/admin"),
+            json!([{ "HTTPBasic": [] }])
+        );
+        assert_eq!(
+            document["components"]["securitySchemes"],
+            json!({ "HTTPBasic": { "type": "http", "scheme": "basic" } })
+        );
     }
 
     // like header parameters, the names match case-insensitively, and the docs show the first as written

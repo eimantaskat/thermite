@@ -76,7 +76,7 @@ pub use dependency::{Closes, Dependency, Depends, Outcome};
 pub use error::Error;
 pub use extract::{Cookie, FromRequest, Header, Path, Query};
 pub use form::Form;
-pub use handler::{Handler, WithDependency, WithResponse, WithStatus};
+pub use handler::{Handler, WithDependency, WithResponse, WithScopes, WithStatus};
 pub use http::{self, Method, StatusCode};
 pub use json::Json;
 pub use lifespan::StartupError;
@@ -87,7 +87,10 @@ pub use resource::Resource;
 pub use response::IntoResponse;
 pub use route::Route;
 pub use router::Router;
-pub use security::{NotAuthenticated, SecurityScheme};
+pub use security::{
+    NotAuthenticated, OAuth2PasswordRequestForm, OAuth2PasswordRequestFormStrict, SecurityScheme,
+    SecurityScopes,
+};
 pub use sse::{EventError, EventSourceResponse, ServerSentEvent};
 pub use state::State;
 pub use streaming::StreamingResponse;
@@ -98,10 +101,10 @@ pub use test_client::{
 pub use thermite_core::{
     ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
     CorsMiddleware, Field, GZipMiddleware, HttpAuthorizationCredentials, HttpBasicCredentials,
-    HttpError, InvalidCredentials, Limit, Message, Middleware, Next, OpenApiError, Parameter,
-    ParameterLocation, Request, RequestValidationError, Response, ResponseDescription,
+    HttpError, InvalidCredentials, Limit, Message, Middleware, Next, OAuth2Flow, OpenApiError,
+    Parameter, ParameterLocation, Request, RequestValidationError, Response, ResponseDescription,
     RouteDescription, RouteError, Schema, SchemaLocation, SchemaProblem, SecuritySchemeDescription,
-    Server, ServerError, StaticFiles, Value, WebSocketDisconnect, read_api_key,
+    Server, ServerError, StaticFiles, Value, WebSocketDisconnect, read_api_key, read_authorization,
     read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{

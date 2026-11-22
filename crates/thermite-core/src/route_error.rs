@@ -101,6 +101,16 @@ pub enum RouteError {
         /// The header the API key is read from.
         name: String,
     },
+    /// HTTP basic authentication in a realm that can't go in the `WWW-Authenticate` header.
+    #[error(
+        "the basic authentication of `{path}` is in the realm {realm:?}, which can't go in a header"
+    )]
+    InvalidRealm {
+        /// The route's path, prefix included.
+        path: String,
+        /// The realm as written.
+        realm: String,
+    },
     /// A route declaring more than one body.
     #[error("`{path}` declares more than one body")]
     DuplicateBody {

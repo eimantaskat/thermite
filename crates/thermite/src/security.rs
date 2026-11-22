@@ -1,3 +1,6 @@
+mod password_form;
+mod scopes;
+
 use std::future::{Future, ready};
 
 use thermite_core::{
@@ -7,6 +10,9 @@ use thermite_core::{
 
 use crate::extract::FromRequest;
 use crate::response::IntoResponse;
+
+pub use password_form::{OAuth2PasswordRequestForm, OAuth2PasswordRequestFormStrict};
+pub use scopes::SecurityScopes;
 
 /// A way a request proves who sent it, like FastAPI's security classes; usually derived with [`#[derive(SecurityScheme)]`](derive@crate::SecurityScheme).
 ///

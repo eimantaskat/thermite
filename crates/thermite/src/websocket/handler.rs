@@ -10,8 +10,8 @@ use crate::dependency::{
     closing_on_panic,
 };
 use crate::extract::FromRequest;
-use crate::handler::{WithDependency, set_up};
-use crate::requirements::{RequestScope, Requirements};
+use crate::handler::{RequestSetup, WithDependency, WithScopes};
+use crate::requirements::Requirements;
 
 /// What a WebSocket handler may return: `()`, or `Result<(), WebSocketDisconnect>`.
 ///
@@ -68,6 +68,18 @@ pub trait WebSocketHandler<Extractors>: Send + Sync + 'static {
         Self: Sized,
     {
         WithDependency::new(self)
+    }
+
+    /// Requires OAuth2 scopes on the route, as [`Handler::scopes`](crate::Handler::scopes) does over HTTP.
+    #[must_use]
+    fn scopes<Scope: Into<String>>(
+        self,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> WithScopes<Self>
+    where
+        Self: Sized,
+    {
+        WithScopes::new(self, scopes.into_iter().map(Into::into).collect())
     }
 }
 
@@ -146,10 +158,33 @@ where
     }
 }
 
+#[diagnostic::do_not_recommend]
+impl<Function, Extractors> WebSocketHandler<Extractors> for WithScopes<Function>
+where
+    Function: WebSocketHandler<Extractors>,
+{
+    fn describe(&self, description: RouteDescription) -> RouteDescription {
+        self.add_scopes(self.handler().describe(description))
+    }
+
+    fn require(requirements: &mut Requirements) {
+        Function::require(requirements);
+    }
+
+    fn call(
+        &self,
+        request: Request,
+        arguments: Arguments,
+        socket: thermite_core::WebSocket,
+    ) -> impl Future<Output = ()> + Send {
+        self.handler().call(request, arguments, socket)
+    }
+}
+
 // a blanket core WebSocketHandler impl over every WebSocketHandler<Extractors> would leave Extractors unconstrained
 pub(crate) struct WebSocketEndpoint<Function, Extractors> {
     handler: Function,
-    scope: RequestScope,
+    setup: RequestSetup,
     dependencies: RouteDependencies,
     extractors: PhantomData<fn() -> Extractors>,
 }
@@ -157,12 +192,12 @@ pub(crate) struct WebSocketEndpoint<Function, Extractors> {
 impl<Function, Extractors> WebSocketEndpoint<Function, Extractors> {
     pub(crate) fn new(
         handler: Function,
-        scope: RequestScope,
+        setup: RequestSetup,
         dependencies: RouteDependencies,
     ) -> Self {
         Self {
             handler,
-            scope,
+            setup,
             dependencies,
             extractors: PhantomData,
         }
@@ -181,7 +216,7 @@ where
         arguments: Arguments,
         socket: thermite_core::WebSocket,
     ) -> impl Future<Output = ()> + Send {
-        set_up(self.scope, &mut request);
+        self.setup.set_up(&mut request);
         async move {
             match self.dependencies.resolve(&request, &arguments).await {
                 Ok(()) => self.handler.call(request, arguments, socket).await,

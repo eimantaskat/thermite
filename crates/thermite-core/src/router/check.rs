@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use super::path::PathPattern;
 use crate::description::{
-    Body, BodyEncoding, Declarations, Parameter, ParameterLocation, ResponseDescription,
-    RouteDescription,
+    Body, BodyEncoding, Declarations, DescriptionParts, Parameter, ParameterLocation,
+    ResponseDescription, RouteDescription,
 };
 use crate::response::allows_body;
 use crate::route_error::{RouteError, SchemaLocation};
@@ -25,6 +25,7 @@ pub(super) struct Checked {
     pub(super) inputs: Inputs,
     pub(super) responses: Vec<ResponseDescription>,
     pub(super) security: Vec<SecuritySchemeDescription>,
+    pub(super) scopes: Vec<String>,
 }
 
 pub(super) fn check_description(
@@ -32,7 +33,12 @@ pub(super) fn check_description(
     pattern: &PathPattern,
 ) -> Result<Checked, RouteError> {
     let path = description.path().to_owned();
-    let (declarations, responses, security) = description.into_parts();
+    let DescriptionParts {
+        declarations,
+        responses,
+        security,
+        scopes,
+    } = description.into_parts();
     let mut inputs = Inputs::default();
     flatten(declarations, &path, &mut inputs)?;
     for parameter in &inputs.parameters {
@@ -79,10 +85,20 @@ pub(super) fn check_description(
             name: name.to_owned(),
         });
     }
+    if let Some(realm) = security
+        .iter()
+        .find_map(SecuritySchemeDescription::invalid_realm)
+    {
+        return Err(RouteError::InvalidRealm {
+            path,
+            realm: realm.to_owned(),
+        });
+    }
     Ok(Checked {
         inputs,
         responses,
         security,
+        scopes,
     })
 }
 
@@ -279,6 +295,26 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(names, ["session", "limit", "x-key", "id", "q"]);
+    }
+
+    #[test]
+    fn a_dependency_s_scopes_become_the_route_s() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .with_scopes(["me"])
+            .dependency(|dependency| dependency.with_scopes(["items", "me"]))
+            .dependencies_first([|dependency: RouteDescription| dependency.with_scopes(["admin"])]);
+
+        assert_eq!(description.scopes(), ["admin", "me", "items"]);
+    }
+
+    #[test]
+    fn scopes_are_kept_once_with_those_added_first_ahead() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .with_scopes(["items", "me", "items"])
+            .with_scopes_first(["admin", "me"])
+            .with_scopes(["write"]);
+
+        assert_eq!(description.scopes(), ["admin", "me", "items", "write"]);
     }
 
     #[test]

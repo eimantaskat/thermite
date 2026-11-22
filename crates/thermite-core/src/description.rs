@@ -26,6 +26,16 @@ pub struct RouteDescription {
     declarations: Declarations,
     responses: Vec<ResponseDescription>,
     security: Vec<SecuritySchemeDescription>,
+    // outermost first, each once
+    scopes: Vec<String>,
+}
+
+// what the router checks and keeps of a description
+pub(crate) struct DescriptionParts {
+    pub(crate) declarations: Declarations,
+    pub(crate) responses: Vec<ResponseDescription>,
+    pub(crate) security: Vec<SecuritySchemeDescription>,
+    pub(crate) scopes: Vec<String>,
 }
 
 // what one handler or dependency declares, with what its dependencies declare nested inside
@@ -95,6 +105,7 @@ impl RouteDescription {
             declarations: Declarations::default(),
             responses: Vec::new(),
             security: Vec::new(),
+            scopes: Vec::new(),
         }
     }
 
@@ -206,9 +217,53 @@ impl RouteDescription {
         self
     }
 
+    /// Adds OAuth2 scopes the route requires, listed in the docs beside each OAuth2 and OpenID Connect scheme of the route, like the `scopes` of FastAPI's `Security`.
+    ///
+    /// A scope already required is not added again.
+    ///
+    /// ```
+    /// use http::Method;
+    /// use thermite_core::{RouteDescription, SecuritySchemeDescription};
+    ///
+    /// let description = RouteDescription::new(Method::GET, "/users/me/items")
+    ///     .security(SecuritySchemeDescription::oauth2_password("token"))
+    ///     .with_scopes(["me", "items"]);
+    /// assert_eq!(description.scopes(), ["me", "items"]);
+    /// ```
+    #[must_use]
+    pub fn with_scopes<Scope: Into<String>>(
+        mut self,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> Self {
+        for scope in scopes {
+            let scope = scope.into();
+            if !self.scopes.contains(&scope) {
+                self.scopes.push(scope);
+            }
+        }
+        self
+    }
+
+    /// Adds OAuth2 scopes ahead of those required so far, like those of a router around the route.
+    #[must_use]
+    pub fn with_scopes_first<Scope: Into<String>>(
+        mut self,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> Self {
+        let declared = mem::take(&mut self.scopes);
+        self = self.with_scopes(scopes);
+        self.with_scopes(declared)
+    }
+
+    /// The OAuth2 scopes the route requires, the outermost router's first.
+    #[must_use]
+    pub fn scopes(&self) -> &[String] {
+        &self.scopes
+    }
+
     /// Declares what a dependency reads, as a group of its own.
     ///
-    /// `describe` declares into an empty description; its responses and schemes become the route's.
+    /// `describe` declares into an empty description; its responses, schemes and scopes become the route's.
     #[must_use]
     pub fn dependency(self, describe: impl FnOnce(Self) -> Self) -> Self {
         self.add_dependencies([describe], Placed::Last)
@@ -233,16 +288,21 @@ impl RouteDescription {
     ) -> Self {
         let mut groups = Vec::new();
         let mut schemes = Vec::new();
+        let mut scopes = Vec::new();
         for describe in describes {
             let dependency = describe(Self::new(self.method.clone(), self.path.clone()));
             groups.push(dependency.declarations);
             self.responses.extend(dependency.responses);
             schemes.extend(dependency.security);
+            scopes.extend(dependency.scopes);
         }
         match placed {
             Placed::Last => {
                 self.declarations.dependencies.extend(groups);
-                schemes.into_iter().fold(self, Self::security)
+                schemes
+                    .into_iter()
+                    .fold(self, Self::security)
+                    .with_scopes(scopes)
             }
             Placed::First => {
                 self.declarations.dependencies.splice(0..0, groups);
@@ -251,6 +311,7 @@ impl RouteDescription {
                     .into_iter()
                     .chain(declared)
                     .fold(self, Self::security)
+                    .with_scopes_first(scopes)
             }
         }
     }
@@ -279,14 +340,13 @@ impl RouteDescription {
         self.invalid_prefix.as_deref()
     }
 
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Declarations,
-        Vec<ResponseDescription>,
-        Vec<SecuritySchemeDescription>,
-    ) {
-        (self.declarations, self.responses, self.security)
+    pub(crate) fn into_parts(self) -> DescriptionParts {
+        DescriptionParts {
+            declarations: self.declarations,
+            responses: self.responses,
+            security: self.security,
+            scopes: self.scopes,
+        }
     }
 }
 

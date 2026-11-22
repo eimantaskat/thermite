@@ -7,15 +7,16 @@ use syn::{
 };
 
 pub(crate) const EXPECTED_SETTING: &str =
-    "expected `status = ...`, `responses(...)` or `dependencies(...)`";
+    "expected `status = ...`, `responses(...)`, `dependencies(...)` or `scopes(...)`";
 const EXPECTED_STATUS: &str = "a status is a number from 100 to 999";
 
-// what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key)`
+// what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key), scopes("items")`
 pub(crate) struct RouteArguments {
     pub(crate) path: LitStr,
     pub(crate) status: Option<Status>,
     pub(crate) responses: Vec<ListedResponse>,
     pub(crate) dependencies: Vec<Type>,
+    pub(crate) scopes: Vec<LitStr>,
     // where the first status or response is, for an error on a route that answers none
     pub(crate) first_response_setting: Option<Span>,
 }
@@ -38,6 +39,7 @@ impl Parse for RouteArguments {
             status: None,
             responses: Vec::new(),
             dependencies: Vec::new(),
+            scopes: Vec::new(),
             first_response_setting: None,
         };
         while !input.is_empty() {
@@ -65,6 +67,19 @@ impl Parse for RouteArguments {
                     ));
                 }
                 arguments.dependencies = dependencies.into_iter().collect();
+                continue;
+            }
+            if name == "scopes" {
+                if !arguments.scopes.is_empty() {
+                    return Err(Error::new(name.span(), "the scopes are already listed"));
+                }
+                let content;
+                parenthesized!(content in input);
+                let scopes = Punctuated::<LitStr, Token![,]>::parse_terminated(&content)?;
+                if scopes.is_empty() {
+                    return Err(Error::new(name.span(), "`scopes(...)` lists no scope"));
+                }
+                arguments.scopes = scopes.into_iter().collect();
                 continue;
             }
             arguments.first_response_setting.get_or_insert(name.span());
@@ -199,6 +214,7 @@ mod tests {
             assert!(arguments.status.is_none());
             assert!(arguments.responses.is_empty());
             assert_eq!(arguments.dependencies.len(), 0);
+            assert_eq!(arguments.scopes.len(), 0);
             assert!(arguments.first_response_setting.is_none());
         }
     }
@@ -247,6 +263,15 @@ mod tests {
     }
 
     #[test]
+    fn reads_scopes_in_order_without_counting_them_as_a_response_setting() {
+        let arguments = arguments(quote!("/users/me/items", scopes("me", "items",)));
+
+        let scopes: Vec<_> = arguments.scopes.iter().map(LitStr::value).collect();
+        assert_eq!(scopes, ["me", "items"]);
+        assert!(arguments.first_response_setting.is_none());
+    }
+
+    #[test]
     fn rejects_a_number_that_is_not_a_status() {
         for tokens in [
             quote!("/", status = 99),
@@ -282,6 +307,12 @@ mod tests {
             error(quote!("/", dependencies())),
             "`dependencies(...)` lists no dependency"
         );
+        assert_eq!(
+            error(quote!("/", scopes("a"), scopes("b"))),
+            "the scopes are already listed"
+        );
+        assert_eq!(error(quote!("/", scopes())), "`scopes(...)` lists no scope");
+        assert_eq!(error(quote!("/", scopes(items))), "expected string literal");
     }
 
     #[test]

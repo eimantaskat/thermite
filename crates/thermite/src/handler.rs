@@ -1,5 +1,6 @@
 mod with_dependency;
 mod with_response;
+mod with_scopes;
 mod with_status;
 
 use std::any::type_name;
@@ -13,6 +14,7 @@ use thermite_core::{
 };
 pub use with_dependency::WithDependency;
 pub use with_response::WithResponse;
+pub use with_scopes::WithScopes;
 pub use with_status::WithStatus;
 
 use crate::arity::for_each_arity;
@@ -24,6 +26,7 @@ use crate::extract::FromRequest;
 use crate::model::ToSchema;
 use crate::requirements::{RequestScope, Requirements};
 use crate::response::{IntoResponse, describe_responses, own_status};
+use crate::security::SecurityScopes;
 
 // `Extractors` is the tuple of argument types, so one function type can only match one impl
 #[diagnostic::on_unimplemented(
@@ -126,6 +129,39 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
         Self: Sized,
     {
         WithDependency::new(self)
+    }
+
+    /// Requires OAuth2 scopes on the route, like the `scopes` of FastAPI's `Security`, which [`SecurityScopes`] hands to the dependency that checks them.
+    ///
+    /// The docs list them beside each OAuth2 and OpenID Connect scheme of the route. Unlike
+    /// FastAPI, where scopes belong to one dependency, they are the route's, after those of its
+    /// routers; a scope already required is not added again. Something the route runs must
+    /// take `SecurityScopes` to check them, or the app refuses to start with
+    /// [`StartupError::UncheckedScopes`](crate::StartupError::UncheckedScopes). The route
+    /// attribute takes them as `scopes("me", "items")`.
+    ///
+    /// ```
+    /// use thermite::{App, Handler, RouteError, SecurityScopes};
+    ///
+    /// // a real app checks them in the dependency that reads the token, as `SecurityScopes` shows
+    /// async fn read_own_items(scopes: SecurityScopes) -> String {
+    ///     format!("needs {}", scopes.scope_string())
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().get("/users/me/items", read_own_items.scopes(["me", "items"]))
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    fn scopes<Scope: Into<String>>(
+        self,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> WithScopes<Self>
+    where
+        Self: Sized,
+    {
+        WithScopes::new(self, scopes.into_iter().map(Into::into).collect())
     }
 
     /// Lists a response in the docs that the types cannot show, such as a status chosen at runtime.
@@ -255,7 +291,7 @@ pub(crate) fn handler_name<Function>() -> Option<&'static str> {
 // a blanket RouteHandler impl over every Handler<Extractors> would leave Extractors unconstrained
 pub(crate) struct HandlerEndpoint<Function, Extractors> {
     handler: Function,
-    scope: RequestScope,
+    setup: RequestSetup,
     dependencies: RouteDependencies,
     // `fn() -> Extractors` keeps the endpoint Send and Sync whatever the extractor types are
     extractors: PhantomData<fn() -> Extractors>,
@@ -264,12 +300,12 @@ pub(crate) struct HandlerEndpoint<Function, Extractors> {
 impl<Function, Extractors> HandlerEndpoint<Function, Extractors> {
     pub(crate) fn new(
         handler: Function,
-        scope: RequestScope,
+        setup: RequestSetup,
         dependencies: RouteDependencies,
     ) -> Self {
         Self {
             handler,
-            scope,
+            setup,
             dependencies,
             extractors: PhantomData,
         }
@@ -286,7 +322,7 @@ where
         mut request: Request,
         arguments: Arguments,
     ) -> impl Future<Output = Response> + Send {
-        set_up(self.scope, &mut request);
+        self.setup.set_up(&mut request);
         async move {
             match self.dependencies.resolve(&request, &arguments).await {
                 Ok(()) => self.handler.call(request, arguments).await,
@@ -296,13 +332,35 @@ where
     }
 }
 
-// the extractors that use these share one per request, so a dependency resolves once and every task added runs
-pub(crate) fn set_up(scope: RequestScope, request: &mut Request) {
-    if scope.dependency_cache {
-        request.extensions_mut().insert(DependencyCache::default());
+// what each request of a route gets before its extractors run
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RequestSetup {
+    scope: RequestScope,
+    // only when an extractor reads them and the route requires some
+    security_scopes: Option<SecurityScopes>,
+}
+
+impl RequestSetup {
+    pub(crate) fn new(scope: RequestScope, scopes: &[String]) -> Self {
+        let security_scopes =
+            (scope.security_scopes && !scopes.is_empty()).then(|| SecurityScopes::new(scopes));
+        Self {
+            scope,
+            security_scopes,
+        }
     }
-    if scope.background_tasks {
-        request.extensions_mut().insert(BackgroundTasks::new());
+
+    // the extractors that use these share one per request, so a dependency resolves once and every task added runs
+    pub(crate) fn set_up(&self, request: &mut Request) {
+        if self.scope.dependency_cache {
+            request.extensions_mut().insert(DependencyCache::default());
+        }
+        if self.scope.background_tasks {
+            request.extensions_mut().insert(BackgroundTasks::new());
+        }
+        if let Some(scopes) = &self.security_scopes {
+            request.extensions_mut().insert(scopes.clone());
+        }
     }
 }
 
@@ -453,8 +511,28 @@ mod tests {
             RequestScope {
                 dependency_cache: true,
                 background_tasks: true,
+                security_scopes: false,
             }
         );
+    }
+
+    #[test]
+    fn hands_the_route_scopes_only_to_a_route_that_reads_them() {
+        let reads = request_scope(&|_: SecurityScopes| async { Response::default() });
+        let scopes = ["me".to_owned()];
+        let mut request = Request::default();
+
+        RequestSetup::new(reads, &scopes).set_up(&mut request);
+        assert_eq!(
+            request.extensions().get::<SecurityScopes>(),
+            Some(&SecurityScopes::new(&scopes))
+        );
+        let mut unread = Request::default();
+        RequestSetup::new(RequestScope::default(), &scopes).set_up(&mut unread);
+        assert!(unread.extensions().get::<SecurityScopes>().is_none());
+        let mut none = Request::default();
+        RequestSetup::new(reads, &[]).set_up(&mut none);
+        assert!(none.extensions().get::<SecurityScopes>().is_none());
     }
 
     #[test]

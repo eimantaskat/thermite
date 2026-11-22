@@ -42,8 +42,8 @@ pub use router::Router;
 pub use schema::{Field, Limit, Schema};
 pub use security::{
     ApiKeyLocation, HttpAuthorizationCredentials, HttpBasicCredentials, InvalidCredentials,
-    SecuritySchemeDescription, read_api_key, read_basic_credentials, read_bearer_credentials,
-    read_bearer_token,
+    OAuth2Flow, SecuritySchemeDescription, read_api_key, read_authorization,
+    read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use serde_json::Value;
 pub use server::{InProcessServer, InProcessWebSocket, Server, ServerError, WebSocketHandshake};

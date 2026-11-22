@@ -39,8 +39,9 @@ Each item links to the page that explains it.
 
 ## Security
 
-- OAuth2 scopes (`SecurityScopes`), OpenID Connect and `OAuth2AuthorizationCodeBearer` aren't there yet. [Security](../tutorial/security.md)
-- Nor is `OAuth2PasswordRequestForm`, so a login reads its own `Form<T>` model, nor are the `refreshUrl`, `bearerFormat` and basic `realm` settings.
+- OAuth2 scopes belong to the route, `scopes("items", "me")`, not to a dependency as with FastAPI's `Security(dep, scopes=[...])`, so they don't add up through the dependencies, and a dependency resolves once per request whatever the scopes. A route with scopes that nothing it runs reads through `SecurityScopes` stops the app starting. The docs list them beside the route's OAuth2 and OpenID Connect schemes only, where FastAPI lists them beside every scheme a scoped dependency reads. [OAuth2 scopes](../advanced/oauth2-scopes.md)
+- `OAuth2PasswordRequestForm` is read with `Form<T>`, as a model, so the docs list it under its own name rather than as `Body_login_token_post`, and a 422 for a missing field shows the whole form as its `input`. Its `client_secret` is marked as a password inside the `anyOf`, where FastAPI marks it beside it. [Security](../tutorial/security.md)
+- `HTTPDigest` and the bare `OAuth2`, `HTTPBase` and `APIKeyBase` classes aren't there.
 
 ## Forms and files
 

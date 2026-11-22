@@ -1,13 +1,13 @@
+mod settings;
+
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::meta::ParseNestedMeta;
 use syn::spanned::Spanned;
-use syn::{Data, DeriveInput, Error, Fields, Ident, LitStr, Token};
+use syn::{Data, DeriveInput, Error, Fields};
 
-use crate::attributes_named;
+use settings::{Kind, Settings};
 
 const NEWTYPE_ONLY: &str = "`SecurityScheme` can only be derived for a struct with one unnamed field, like `struct Token(String)`";
-const SCHEMES: &str = "`api_key`, `http_basic`, `http_bearer` or `oauth2_password`";
 
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
@@ -26,16 +26,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let settings = Settings::read(input)?;
     let kind = settings.kind(name)?;
-    let mut scheme = match &kind {
-        Kind::ApiKey { location, name } => {
-            quote!(::thermite::SecuritySchemeDescription::api_key(#location, #name))
-        }
-        Kind::HttpBasic => quote!(::thermite::SecuritySchemeDescription::http_basic()),
-        Kind::HttpBearer => quote!(::thermite::SecuritySchemeDescription::http_bearer()),
-        Kind::OAuth2Password { token_url } => {
-            quote!(::thermite::SecuritySchemeDescription::oauth2_password(#token_url))
-        }
-    };
+    let mut scheme = describe(&kind);
     if let Some(scheme_name) = &settings.scheme_name {
         scheme.extend(quote!(.with_scheme_name(#scheme_name)));
     }
@@ -50,18 +41,23 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 ::thermite::read_api_key(request, #location, #name).map(|credentials| #wrap)
             )
         },
-        Kind::HttpBasic => quote! {
+        Kind::HttpBasic { .. } => quote! {
             ::thermite::read_basic_credentials(request)
                 .map(|found| found.map(|credentials| #wrap))
         },
-        Kind::HttpBearer => quote! {
+        Kind::HttpBearer { .. } => quote! {
             ::std::result::Result::Ok(
                 ::thermite::read_bearer_credentials(request).map(|credentials| #wrap)
             )
         },
-        Kind::OAuth2Password { .. } => quote! {
+        Kind::OAuth2 { .. } => quote! {
             ::std::result::Result::Ok(
                 ::thermite::read_bearer_token(request).map(|credentials| #wrap)
+            )
+        },
+        Kind::OpenIdConnect { .. } => quote! {
+            ::std::result::Result::Ok(
+                ::thermite::read_authorization(request).map(|credentials| #wrap)
             )
         },
     };
@@ -99,136 +95,41 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-enum Kind {
-    ApiKey { location: TokenStream, name: LitStr },
-    HttpBasic,
-    HttpBearer,
-    OAuth2Password { token_url: LitStr },
-}
-
-// each setting keeps the name it was written with, to point errors at it
-#[derive(Default)]
-struct Settings {
-    scheme: Option<Ident>,
-    // with the ApiKeyLocation it stands for
-    location: Option<(Ident, TokenStream, LitStr)>,
-    token_url: Option<(Ident, LitStr)>,
-    scheme_name: Option<LitStr>,
-    description: Option<LitStr>,
-}
-
-impl Settings {
-    fn read(input: &DeriveInput) -> syn::Result<Self> {
-        let mut settings = Self::default();
-        for attribute in attributes_named(&input.attrs, "security") {
-            attribute.parse_nested_meta(|meta| settings.read_one(&meta))?;
+fn describe(kind: &Kind) -> TokenStream {
+    let description = quote!(::thermite::SecuritySchemeDescription);
+    match kind {
+        Kind::ApiKey { location, name } => quote!(#description::api_key(#location, #name)),
+        Kind::HttpBasic { realm: None } => quote!(#description::http_basic()),
+        Kind::HttpBasic { realm: Some(realm) } => {
+            quote!(#description::http_basic_with_realm(#realm))
         }
-        Ok(settings)
-    }
-
-    fn read_one(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
-        let Some(ident) = meta.path.get_ident().cloned() else {
-            return Err(meta.error(unknown_setting()));
-        };
-        match ident.to_string().as_str() {
-            "api_key" | "http_basic" | "http_bearer" | "oauth2_password" => {
-                if meta.input.peek(Token![=]) {
-                    return Err(meta.error(format!("`{ident}` takes no value")));
-                }
-                if let Some(scheme) = &self.scheme {
-                    return Err(meta.error(format!("the scheme is already `{scheme}`")));
-                }
-                self.scheme = Some(ident);
+        Kind::HttpBearer {
+            bearer_format: None,
+        } => quote!(#description::http_bearer()),
+        Kind::HttpBearer {
+            bearer_format: Some(bearer_format),
+        } => quote!(#description::http_bearer_with_format(#bearer_format)),
+        Kind::OAuth2 {
+            authorization_url,
+            token_url,
+            refresh_url,
+            scopes,
+        } => {
+            let mut flow = if let Some(authorization_url) = authorization_url {
+                quote!(::thermite::OAuth2Flow::authorization_code(#authorization_url, #token_url))
+            } else {
+                quote!(::thermite::OAuth2Flow::password(#token_url))
+            };
+            if let Some(refresh_url) = refresh_url {
+                flow.extend(quote!(.with_refresh_url(#refresh_url)));
             }
-            "header" | "query" | "cookie" => {
-                if let Some((location, ..)) = &self.location {
-                    return Err(meta.error(format!("the key is already read from the {location}")));
-                }
-                let variant = match ident.to_string().as_str() {
-                    "header" => quote!(Header),
-                    "query" => quote!(Query),
-                    _ => quote!(Cookie),
-                };
-                let location = quote!(::thermite::ApiKeyLocation::#variant);
-                self.location = Some((ident, location, meta.value()?.parse()?));
+            for (scope, scope_description) in scopes {
+                flow.extend(quote!(.with_scope(#scope, #scope_description)));
             }
-            "token_url" => set_once(&mut self.token_url, meta, |value| (ident, value))?,
-            "scheme_name" => set_once(&mut self.scheme_name, meta, |value| value)?,
-            "description" => set_once(&mut self.description, meta, |value| value)?,
-            _ => return Err(meta.error(unknown_setting())),
+            quote!(#description::oauth2(#flow))
         }
-        Ok(())
+        Kind::OpenIdConnect { url } => quote!(#description::open_id_connect(#url)),
     }
-
-    fn kind(&self, target: &Ident) -> syn::Result<Kind> {
-        let Some(scheme) = &self.scheme else {
-            return Err(Error::new(
-                target.span(),
-                format!("add `#[security(...)]` naming a scheme: {SCHEMES}"),
-            ));
-        };
-        let is_api_key = scheme == "api_key";
-        if let Some((location, ..)) = self.location.as_ref().filter(|_| !is_api_key) {
-            return Err(Error::new(
-                location.span(),
-                format!("`{location}` is only for `api_key`"),
-            ));
-        }
-        let is_oauth2 = scheme == "oauth2_password";
-        if let Some((token_url, _)) = self.token_url.as_ref().filter(|_| !is_oauth2) {
-            return Err(Error::new(
-                token_url.span(),
-                "`token_url` is only for `oauth2_password`",
-            ));
-        }
-        match scheme.to_string().as_str() {
-            "api_key" => {
-                let (_, location, name) = self.location.as_ref().ok_or_else(|| {
-                    Error::new(
-                        scheme.span(),
-                        "`api_key` needs `header`, `query` or `cookie` with the key's name",
-                    )
-                })?;
-                Ok(Kind::ApiKey {
-                    location: location.clone(),
-                    name: name.clone(),
-                })
-            }
-            "http_basic" => Ok(Kind::HttpBasic),
-            "http_bearer" => Ok(Kind::HttpBearer),
-            _ => {
-                let (_, token_url) = self.token_url.as_ref().ok_or_else(|| {
-                    Error::new(scheme.span(), "`oauth2_password` needs `token_url`")
-                })?;
-                Ok(Kind::OAuth2Password {
-                    token_url: token_url.clone(),
-                })
-            }
-        }
-    }
-}
-
-fn set_once<T>(
-    slot: &mut Option<T>,
-    meta: &ParseNestedMeta<'_>,
-    make: impl FnOnce(LitStr) -> T,
-) -> syn::Result<()> {
-    if slot.is_some() {
-        let name = meta
-            .path
-            .get_ident()
-            .map(Ident::to_string)
-            .unwrap_or_default();
-        return Err(meta.error(format!("`{name}` is already set")));
-    }
-    *slot = Some(make(meta.value()?.parse()?));
-    Ok(())
-}
-
-fn unknown_setting() -> String {
-    format!(
-        "expected a scheme, {SCHEMES}, or one of `header`, `query`, `cookie`, `token_url`, `scheme_name` and `description`"
-    )
 }
 
 #[cfg(test)]
@@ -249,7 +150,7 @@ mod tests {
 
     #[test]
     fn describes_and_reads_each_kind_of_scheme() {
-        let cases: [(DeriveInput, &str, &str); 6] = [
+        let cases: [(DeriveInput, &str, &str); 10] = [
             (
                 parse_quote!(
                     #[security(api_key, header = "x-key")]
@@ -284,6 +185,14 @@ mod tests {
             ),
             (
                 parse_quote!(
+                    #[security(http_basic, realm = "simple")]
+                    struct Admin(Credentials);
+                ),
+                r#"http_basic_with_realm ("simple")"#,
+                "read_basic_credentials (request)",
+            ),
+            (
+                parse_quote!(
                     #[security(http_bearer)]
                     struct Bearer(Credentials);
                 ),
@@ -292,11 +201,39 @@ mod tests {
             ),
             (
                 parse_quote!(
+                    #[security(http_bearer, bearer_format = "JWT")]
+                    struct Bearer(Credentials);
+                ),
+                r#"http_bearer_with_format ("JWT")"#,
+                "read_bearer_credentials (request)",
+            ),
+            (
+                parse_quote!(
                     #[security(oauth2_password, token_url = "token")]
                     struct Token(String);
                 ),
-                r#"oauth2_password ("token")"#,
+                r#"oauth2 (:: thermite :: OAuth2Flow :: password ("token"))"#,
                 "read_bearer_token (request)",
+            ),
+            (
+                parse_quote!(
+                    #[security(
+                        oauth2_authorization_code,
+                        authorization_url = "authorize",
+                        token_url = "token"
+                    )]
+                    struct Token(String);
+                ),
+                r#"oauth2 (:: thermite :: OAuth2Flow :: authorization_code ("authorize" , "token"))"#,
+                "read_bearer_token (request)",
+            ),
+            (
+                parse_quote!(
+                    #[security(open_id_connect, open_id_connect_url = "https://example.com")]
+                    struct Authorization(String);
+                ),
+                r#"open_id_connect ("https://example.com")"#,
+                "read_authorization (request)",
             ),
         ];
 
@@ -309,6 +246,19 @@ mod tests {
                 "{expanded}"
             );
         }
+    }
+
+    #[test]
+    fn gives_an_oauth2_flow_its_refresh_url_and_scopes_in_order() {
+        let input = parse_quote! {
+            #[security(oauth2_password, token_url = "token", refresh_url = "refresh")]
+            #[security(scopes("me" = "Read me.", "items" = "Read items."))]
+            struct Token(String);
+        };
+
+        assert!(expanded(&input).contains(
+            r#"password ("token") . with_refresh_url ("refresh") . with_scope ("me" , "Read me.") . with_scope ("items" , "Read items.")"#
+        ));
     }
 
     #[test]
@@ -365,109 +315,5 @@ mod tests {
             error(&input),
             "`SecurityScheme` cannot be derived for a generic struct"
         );
-    }
-
-    #[test]
-    fn names_what_is_missing() {
-        let cases: [(DeriveInput, String); 3] = [
-            (
-                parse_quote!(
-                    #[security(description = "x")]
-                    struct Token(String);
-                ),
-                format!("add `#[security(...)]` naming a scheme: {SCHEMES}"),
-            ),
-            (
-                parse_quote!(
-                    #[security(api_key)]
-                    struct Key(String);
-                ),
-                "`api_key` needs `header`, `query` or `cookie` with the key's name".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(oauth2_password)]
-                    struct Token(String);
-                ),
-                "`oauth2_password` needs `token_url`".to_owned(),
-            ),
-        ];
-
-        for (input, message) in cases {
-            assert_eq!(error(&input), message);
-        }
-    }
-
-    #[test]
-    fn rejects_settings_that_do_not_fit() {
-        let cases: [(DeriveInput, String); 9] = [
-            (
-                parse_quote!(
-                    #[security(http_basic, header = "x-key")]
-                    struct Key(String);
-                ),
-                "`header` is only for `api_key`".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(http_bearer, token_url = "token")]
-                    struct Token(String);
-                ),
-                "`token_url` is only for `oauth2_password`".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(http_basic, http_bearer)]
-                    struct Token(String);
-                ),
-                "the scheme is already `http_basic`".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(http_basic = "x")]
-                    struct Token(String);
-                ),
-                "`http_basic` takes no value".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(api_key, header = "a", query = "b")]
-                    struct Key(String);
-                ),
-                "the key is already read from the header".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(http_basic, scheme_name = "a", scheme_name = "b")]
-                    struct Admin(String);
-                ),
-                "`scheme_name` is already set".to_owned(),
-            ),
-            (
-                parse_quote!(
-                    #[security(http_basic, realm = "a")]
-                    struct Admin(String);
-                ),
-                unknown_setting(),
-            ),
-            (
-                parse_quote!(
-                    #[security(thermite::http_basic)]
-                    struct Admin(String);
-                ),
-                unknown_setting(),
-            ),
-            (
-                parse_quote!(
-                    #[security(http_basic, description = 1)]
-                    struct Admin(String);
-                ),
-                "expected string literal".to_owned(),
-            ),
-        ];
-
-        for (input, message) in cases {
-            assert_eq!(error(&input), message);
-        }
     }
 }

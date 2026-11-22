@@ -37,6 +37,7 @@ pub struct Router {
     prefix: String,
     tags: Vec<String>,
     dependencies: Vec<RouteDependency>,
+    scopes: Vec<String>,
     routes: Vec<Route>,
     mounts: Vec<Mount>,
 }
@@ -146,6 +147,17 @@ impl Router {
         self
     }
 
+    /// Requires OAuth2 scopes on every route of the router, ahead of the route's own, as FastAPI's `APIRouter(dependencies=[Security(..., scopes=[...])])` does.
+    ///
+    /// Like [`dependency`](Router::dependency), it counts for every route of the router and of
+    /// the routers included in it, and the scopes of the routers around this one come first.
+    /// [`SecurityScopes`](crate::SecurityScopes) has what the route requires.
+    #[must_use]
+    pub fn scopes<Scope: Into<String>>(mut self, scopes: impl IntoIterator<Item = Scope>) -> Self {
+        self.scopes.extend(scopes.into_iter().map(Into::into));
+        self
+    }
+
     /// Adds `handler` as the route for `method` at `path`.
     #[must_use]
     pub fn route<Function, Extractors>(
@@ -213,6 +225,7 @@ impl Router {
             prefix,
             tags,
             dependencies,
+            scopes,
             routes,
             mounts,
         } = self;
@@ -222,7 +235,7 @@ impl Router {
             .collect();
         let routes = routes
             .into_iter()
-            .map(move |route| route.nest_in(&prefix, &tags, &dependencies));
+            .map(move |route| route.nest_in(&prefix, &tags, &dependencies, &scopes));
         (routes, mounts)
     }
 }

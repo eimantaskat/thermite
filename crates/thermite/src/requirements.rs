@@ -50,6 +50,7 @@ pub(crate) struct StateType {
 pub(crate) struct RequestScope {
     pub(crate) dependency_cache: bool,
     pub(crate) background_tasks: bool,
+    pub(crate) security_scopes: bool,
 }
 
 impl Requirements {
@@ -61,6 +62,10 @@ impl Requirements {
             },
             dependencies: self.dependencies.clone(),
         });
+    }
+
+    pub(crate) fn read_security_scopes(&mut self) {
+        self.request_scope.security_scopes = true;
     }
 
     pub(crate) fn cache_dependencies(&mut self) {

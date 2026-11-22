@@ -67,7 +67,7 @@ impl Schema {
     ) -> Validated {
         let constraints = self.constraints.as_deref();
         let coerced = match &self.kind {
-            Kind::String => string(&value, constraints),
+            Kind::String(_) => string(&value, constraints),
             Kind::Integer(range) => integer(&value, *range, constraints),
             Kind::Number => number(&value, constraints),
             Kind::Boolean => boolean(&value).map_err(Refusal::from),

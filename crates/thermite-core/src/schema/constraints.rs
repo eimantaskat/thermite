@@ -228,7 +228,7 @@ impl Constraints {
         }
         let sized = matches!(
             kind,
-            Kind::String | Kind::Array(_) | Kind::Set(_) | Kind::Map(_)
+            Kind::String(_) | Kind::Array(_) | Kind::Set(_) | Kind::Map(_)
         );
         for (name, length) in [
             ("min_length", self.min_length),
@@ -242,7 +242,7 @@ impl Constraints {
             }
         }
         match &self.pattern {
-            Some(_) if *kind != Kind::String => {
+            Some(_) if !matches!(kind, Kind::String(_)) => {
                 Some(ConstraintProblem::new("pattern", "applies only to strings"))
             }
             Some(Pattern {
@@ -367,7 +367,7 @@ impl Constraints {
             }
         }
         let (minimum_key, maximum_key) = match kind {
-            Kind::String => ("minLength", "maxLength"),
+            Kind::String(_) => ("minLength", "maxLength"),
             Kind::Map(_) => ("minProperties", "maxProperties"),
             _ => ("minItems", "maxItems"),
         };

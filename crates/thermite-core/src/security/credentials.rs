@@ -82,6 +82,12 @@ pub fn read_api_key(request: &Request, location: ApiKeyLocation, name: &str) -> 
     key.filter(|key| !key.is_empty())
 }
 
+/// The whole `Authorization` header, as FastAPI's `OpenIdConnect` reads it, or `None` without one or with an empty one.
+#[must_use]
+pub fn read_authorization(request: &Request) -> Option<String> {
+    authorization(request).map(Cow::into_owned)
+}
+
 /// The token of an `Authorization: Bearer` header, as `OAuth2PasswordBearer` reads it, which may be empty.
 #[must_use]
 pub fn read_bearer_token(request: &Request) -> Option<String> {
@@ -232,6 +238,16 @@ mod tests {
             read_api_key(&request, ApiKeyLocation::Header, "x-key").as_deref(),
             Some("café")
         );
+    }
+
+    #[test]
+    fn reads_the_whole_authorization_header_whatever_its_scheme() {
+        assert_eq!(
+            read_authorization(&authorized("Whatever abc")).as_deref(),
+            Some("Whatever abc")
+        );
+        assert_eq!(read_authorization(&authorized("")), None);
+        assert_eq!(read_authorization(&request("/", &[])), None);
     }
 
     #[test]

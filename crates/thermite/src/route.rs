@@ -4,9 +4,9 @@ use http::Method;
 use thermite_core::{RouteDescription, RouteError};
 
 use crate::dependency::{RouteDependencies, RouteDependency};
-use crate::handler::{Handler, HandlerEndpoint};
+use crate::handler::{Handler, HandlerEndpoint, RequestSetup};
 use crate::lifespan::Lifespan;
-use crate::requirements::{RequestScope, Requirements};
+use crate::requirements::Requirements;
 use crate::websocket::{WebSocketEndpoint, WebSocketHandler};
 
 // the scope and dependencies are known only once the routers around the route have added theirs
@@ -14,7 +14,7 @@ type AddRoute = Box<
     dyn FnOnce(
             &mut thermite_core::Router,
             RouteDescription,
-            RequestScope,
+            RequestSetup,
             RouteDependencies,
         ) -> Result<(), RouteError>
         + Send
@@ -58,10 +58,10 @@ impl Route {
             description: handler.describe(RouteDescription::new(method, path)),
             tags: Vec::new(),
             requirements,
-            add: Box::new(move |router, description, scope, dependencies| {
+            add: Box::new(move |router, description, setup, dependencies| {
                 router.route(
                     description,
-                    HandlerEndpoint::<_, Extractors>::new(handler, scope, dependencies),
+                    HandlerEndpoint::<_, Extractors>::new(handler, setup, dependencies),
                 )
             }),
         }
@@ -80,10 +80,10 @@ impl Route {
             description: handler.describe(RouteDescription::new(Method::GET, path)),
             tags: Vec::new(),
             requirements,
-            add: Box::new(move |router, description, scope, dependencies| {
+            add: Box::new(move |router, description, setup, dependencies| {
                 router.websocket(
                     description,
-                    WebSocketEndpoint::<_, Extractors>::new(handler, scope, dependencies),
+                    WebSocketEndpoint::<_, Extractors>::new(handler, setup, dependencies),
                 )
             }),
         }
@@ -94,8 +94,12 @@ impl Route {
         prefix: &str,
         tags: &[String],
         dependencies: &[RouteDependency],
+        scopes: &[String],
     ) -> Self {
-        self.description = self.description.with_prefix(prefix);
+        self.description = self
+            .description
+            .with_prefix(prefix)
+            .with_scopes_first(scopes.iter().cloned());
         self.tags.splice(0..0, tags.iter().cloned());
         self.requirements.add_route_dependencies_first(dependencies);
         self
@@ -117,10 +121,14 @@ impl Route {
             .fold(description, RouteDescription::with_tag);
         let needed_by = shown(self.kind, &description);
         let scope = self.requirements.request_scope();
+        if !scope.security_scopes && !description.scopes().is_empty() {
+            lifespan.note_unchecked_scopes(&needed_by, description.scopes());
+        }
+        let setup = RequestSetup::new(scope, description.scopes());
         (self.add)(
             router,
             description,
-            scope,
+            setup,
             RouteDependencies::new(dependencies),
         )?;
         lifespan.require(needed_by, self.requirements);

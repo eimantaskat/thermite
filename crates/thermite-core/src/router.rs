@@ -55,6 +55,7 @@ struct Route {
     inputs: Arc<Inputs>,
     responses: Vec<ResponseDescription>,
     security: Vec<SecuritySchemeDescription>,
+    scopes: Vec<String>,
     endpoint: Box<dyn Endpoint>,
 }
 
@@ -74,6 +75,7 @@ pub(crate) struct Operation<'router> {
     pub(crate) body: Option<(&'router Schema, &'router BodyEncoding)>,
     pub(crate) responses: &'router [ResponseDescription],
     pub(crate) security: &'router [SecuritySchemeDescription],
+    pub(crate) scopes: &'router [String],
 }
 
 enum Dispatch<'router> {
@@ -124,6 +126,7 @@ impl Router {
             inputs,
             responses,
             security,
+            scopes,
         } = check_description(description, &pattern)?;
         self.routes.insert(
             method,
@@ -134,6 +137,7 @@ impl Router {
                 inputs: Arc::new(inputs),
                 responses,
                 security,
+                scopes,
                 endpoint: Box::new(handler),
             },
         )
@@ -211,6 +215,7 @@ impl Router {
                     .map(|schema| (schema, &route.inputs.encoding)),
                 responses: &route.responses,
                 security: &route.security,
+                scopes: &route.scopes,
             })
             .collect()
     }
@@ -405,6 +410,30 @@ mod tests {
         assert_eq!(
             format!("{router:?}"),
             "Router { routes: [], websockets: [], mounts: [] }"
+        );
+    }
+
+    #[test]
+    fn refuses_a_basic_realm_that_cannot_go_in_a_header() {
+        let mut router = Router::new();
+        let description = RouteDescription::new(Method::GET, "/admin")
+            .security(SecuritySchemeDescription::http_basic_with_realm("a\nb"));
+
+        let outcome = router.route(description, |_: Request, _: Arguments| async {
+            Response::default()
+        });
+
+        let error = outcome.unwrap_err();
+        assert_eq!(
+            error,
+            RouteError::InvalidRealm {
+                path: "/admin".to_owned(),
+                realm: "a\nb".to_owned()
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            r#"the basic authentication of `/admin` is in the realm "a\nb", which can't go in a header"#
         );
     }
 }

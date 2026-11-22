@@ -51,6 +51,20 @@ pub enum StartupError {
         /// The first route added before it.
         route: String,
     },
+    /// A route requiring OAuth2 scopes that nothing it runs reads with [`SecurityScopes`](crate::SecurityScopes), so nothing checks them.
+    ///
+    /// In FastAPI the scopes go on the `Security(...)` dependency that checks them; here they
+    /// go on the route, so the app refuses to start rather than document scopes it doesn't
+    /// require.
+    #[error(
+        "{route} requires the scopes {scopes:?}, but nothing it runs takes SecurityScopes to check them"
+    )]
+    UncheckedScopes {
+        /// The route.
+        route: String,
+        /// The scopes it requires.
+        scopes: Vec<String>,
+    },
     /// A resource added twice, or added both as a resource and as state.
     #[error("the resource {resource} is added more than once, as a resource or as state")]
     DuplicateResource {
@@ -93,6 +107,8 @@ pub(crate) struct Lifespan {
     requirements: Vec<(String, Requirements)>,
     // reported at startup rather than serve the routes before it unguarded
     dependency_after_routes: Option<(&'static str, String)>,
+    // the first route whose scopes nothing checks, with them
+    unchecked_scopes: Option<(String, Vec<String>)>,
     running: OnceCell<Running>,
 }
 
@@ -125,6 +141,12 @@ impl Lifespan {
             && let Some((route, _)) = self.requirements.first()
         {
             self.dependency_after_routes = Some((dependency, route.clone()));
+        }
+    }
+
+    pub(crate) fn note_unchecked_scopes(&mut self, route: &str, scopes: &[String]) {
+        if self.unchecked_scopes.is_none() {
+            self.unchecked_scopes = Some((route.to_owned(), scopes.to_vec()));
         }
     }
 
@@ -181,6 +203,12 @@ impl Lifespan {
             return Err(StartupError::DependencyAfterRoutes {
                 dependency,
                 route: route.clone(),
+            });
+        }
+        if let Some((route, scopes)) = &self.unchecked_scopes {
+            return Err(StartupError::UncheckedScopes {
+                route: route.clone(),
+                scopes: scopes.clone(),
             });
         }
         let added = |id| self.states.contains(id) || self.resource_starting(id).is_some();

@@ -44,6 +44,7 @@
 - [WebSockets](advanced/websockets.md)
 - [Lifespan events](advanced/events.md)
 - [Testing dependencies with overrides](advanced/testing-dependencies.md)
+- [OAuth2 scopes](advanced/oauth2-scopes.md)
 - [Exception handlers](advanced/exception-handlers.md)
 - [Advanced middleware](advanced/middleware.md)
 - [Using the request directly](advanced/using-request-directly.md)

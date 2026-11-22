@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Field, IntegerRange, Kind, Presence, Schema, json_integer};
+use super::{Field, IntegerRange, Kind, Presence, Schema, Text, json_integer};
 
 pub(crate) type JsonSchema = Map<String, Value>;
 
@@ -55,7 +55,8 @@ impl Schema {
         components: &mut Components<'schema>,
     ) -> Result<JsonSchema, NameConflict> {
         let mut schema = match &self.kind {
-            Kind::String => of_type("string"),
+            Kind::String(Text::Plain) => of_type("string"),
+            Kind::String(Text::Password) => of_format("password"),
             Kind::Integer(None) => of_type("integer"),
             Kind::Integer(Some(IntegerRange { minimum, maximum })) => entries([
                 ("maximum", json_integer(*maximum)),
@@ -267,6 +268,10 @@ mod tests {
                 json!({"format": "date-time", "type": "string"}),
             ),
             (Schema::uuid(), json!({"format": "uuid", "type": "string"})),
+            (
+                Schema::password(),
+                json!({"format": "password", "type": "string"}),
+            ),
         ];
 
         for (schema, expected) in cases {

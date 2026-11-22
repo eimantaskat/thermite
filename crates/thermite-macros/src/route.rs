@@ -1,6 +1,6 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use syn::{Error, ItemFn, Type};
+use syn::{Error, ItemFn};
 
 use crate::attributes_named;
 use crate::route_arguments::RouteArguments;
@@ -44,14 +44,10 @@ pub(crate) fn expand(
             if let Some(setting) = arguments.first_response_setting {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path and dependencies, since it answers no status",
+                    "a WebSocket route takes only its path, dependencies and scopes, since it answers no status",
                 ));
             }
-            let handler = with_dependencies(
-                &quote!(::thermite::WebSocketHandler),
-                quote!(#name),
-                &arguments.dependencies,
-            );
+            let handler = guarded(&quote!(::thermite::WebSocketHandler), &arguments, name);
             quote! { ::thermite::Route::websocket(#path, #handler) }
         }
     };
@@ -78,11 +74,7 @@ pub(crate) fn expand(
 
 // the status goes on first, so a 200 listed by `responses` is not moved to it
 fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
-    let mut handler = with_dependencies(
-        &quote!(::thermite::Handler),
-        quote!(#name),
-        &arguments.dependencies,
-    );
+    let mut handler = guarded(&quote!(::thermite::Handler), arguments, name);
     if let Some(status) = &arguments.status {
         handler = quote!(::thermite::Handler::status(#handler, #status));
     }
@@ -98,15 +90,17 @@ fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
     handler
 }
 
-fn with_dependencies(
-    handler_trait: &TokenStream,
-    handler: TokenStream,
-    dependencies: &[Type],
-) -> TokenStream {
-    dependencies.iter().fold(
-        handler,
+// the handler with the dependencies and scopes of its route
+fn guarded(handler_trait: &TokenStream, arguments: &RouteArguments, name: &Ident) -> TokenStream {
+    let handler = arguments.dependencies.iter().fold(
+        quote!(#name),
         |handler, dependency| quote!(#handler_trait::dependency::<#dependency>(#handler)),
-    )
+    );
+    if arguments.scopes.is_empty() {
+        return handler;
+    }
+    let scopes = &arguments.scopes;
+    quote!(#handler_trait::scopes(#handler, [#(#scopes),*]))
 }
 
 #[cfg(test)]
@@ -246,6 +240,42 @@ mod tests {
     }
 
     #[test]
+    fn adds_the_scopes_after_the_dependencies() {
+        let function = quote! {
+            async fn read_own_items() {}
+        };
+        let arguments = quote!("/users/me/items", scopes("me", "items"), dependencies(Key));
+
+        let expected = quote! {
+            ::thermite::Handler::scopes(
+                ::thermite::Handler::dependency::<Key>(read_own_items),
+                ["me", "items"]
+            )
+        };
+        assert!(expanded(arguments, function).contains(&expected.to_string()));
+    }
+
+    #[test]
+    fn a_websocket_route_takes_scopes() {
+        let function = quote! {
+            async fn chat(socket: WebSocket) {}
+        };
+
+        let expanded = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", scopes("chat")),
+            function,
+        )
+        .unwrap()
+        .to_string();
+
+        let expected = quote! {
+            ::thermite::Route::websocket("/chat", ::thermite::WebSocketHandler::scopes(chat, ["chat"]))
+        };
+        assert!(expanded.contains(&expected.to_string()));
+    }
+
+    #[test]
     fn a_websocket_route_takes_dependencies() {
         let function = quote! {
             async fn chat(socket: WebSocket) {}
@@ -283,7 +313,7 @@ mod tests {
 
             assert_eq!(
                 error,
-                "a WebSocket route takes only its path and dependencies, since it answers no status"
+                "a WebSocket route takes only its path, dependencies and scopes, since it answers no status"
             );
         }
     }
@@ -318,7 +348,7 @@ mod tests {
         );
         assert_eq!(
             error(quote!("/", "/home"), function),
-            "expected `status = ...`, `responses(...)` or `dependencies(...)`"
+            "expected `status = ...`, `responses(...)`, `dependencies(...)` or `scopes(...)`"
         );
     }
 

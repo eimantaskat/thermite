@@ -1,11 +1,11 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thermite::http::HeaderValue;
 use thermite::http::header::WWW_AUTHENTICATE;
 use thermite::{
-    Dependency, Form, HttpError, Json, Model, Router, SecurityScheme, State, StatusCode, post,
-    routes,
+    Dependency, Form, HttpError, Json, Model, OAuth2PasswordRequestForm, Router, SecurityScheme,
+    State, StatusCode, post, routes,
 };
 
 use crate::database::Database;
@@ -49,12 +49,6 @@ fn invalid_token() -> AppError {
 }
 // ANCHOR_END: current_user
 
-#[derive(Deserialize, Model)]
-struct Login {
-    username: String,
-    password: String,
-}
-
 #[derive(Serialize, Model)]
 struct AccessToken {
     access_token: String,
@@ -69,7 +63,7 @@ struct Credentials {
 
 #[post("/login/access-token")]
 async fn login(
-    Form(login): Form<Login>,
+    Form(login): Form<OAuth2PasswordRequestForm>,
     State(database): State<Database>,
     State(settings): State<Settings>,
 ) -> Result<Json<AccessToken>, AppError> {

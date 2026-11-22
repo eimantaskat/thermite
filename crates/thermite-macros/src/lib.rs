@@ -88,6 +88,9 @@ macro_rules! method_attributes {
         #[doc = "FastAPI's `responses=`. `dependencies(VerifiedKey)` runs each dependency listed before the"]
         #[doc = "handler's arguments, its value unused, like FastAPI's `dependencies=`, as"]
         #[doc = "[`Handler::dependency`](../thermite/trait.Handler.html#method.dependency) does."]
+        #[doc = "`scopes(\"me\", \"items\")` requires OAuth2 scopes, which the docs list and"]
+        #[doc = "[`SecurityScopes`](../thermite/struct.SecurityScopes.html) reads, as"]
+        #[doc = "[`Handler::scopes`](../thermite/trait.Handler.html#method.scopes) does."]
         #[doc = ""]
         #[doc = "```"]
         #[doc = concat!("use thermite::{App, RouteError, ", stringify!($name), ", routes};")]
@@ -116,10 +119,14 @@ macro_rules! method_attributes {
 /// The scheme decides what the newtype holds:
 ///
 /// - `api_key, header = "x-key"`, or `query = ...` or `cookie = ...`: the key, a `String`
-/// - `http_basic`: `HttpBasicCredentials`
-/// - `http_bearer`: `HttpAuthorizationCredentials`
+/// - `http_basic`: `HttpBasicCredentials`; `realm = "..."` names the realm in the 401
+/// - `http_bearer`: `HttpAuthorizationCredentials`; `bearer_format = "JWT"` tells the docs what the token is
 /// - `oauth2_password, token_url = "token"`: the bearer token, a `String`
+/// - `oauth2_authorization_code, authorization_url = "...", token_url = "..."`: the bearer token, a `String`
+/// - `open_id_connect, open_id_connect_url = "..."`: the whole `Authorization` header, a `String`, as FastAPI's `OpenIdConnect` reads it
 ///
+/// Both OAuth2 schemes also take `refresh_url = "..."` and the scopes a client can ask for,
+/// `scopes("items" = "Read items.", ...)`, which the docs' Authorize button offers.
 /// `scheme_name = "..."` and `description = "..."` change how the docs list it. A handler
 /// taking the newtype answers 401 without credentials; one taking `Option` of it gets `None`.
 ///
@@ -150,7 +157,8 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 ///
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
 /// returns `()` or `Result<(), WebSocketDisconnect>`. After the path, the attribute takes only
-/// `dependencies(...)`, as the method attributes do, since a WebSocket answers no status of its own.
+/// `dependencies(...)` and `scopes(...)`, as the method attributes do, since a WebSocket answers
+/// no status of its own.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

@@ -4,12 +4,12 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thermite::http::HeaderValue;
 use thermite::http::header::WWW_AUTHENTICATE;
 use thermite::{
-    App, Dependency, Depends, Form, HttpError, Json, Model, RouteError, SecurityScheme, Server,
-    StatusCode, get, post, routes,
+    App, Dependency, Depends, Form, HttpError, Json, Model, OAuth2PasswordRequestForm, RouteError,
+    SecurityScheme, Server, StatusCode, get, post, routes,
 };
 // ANCHOR_END: imports
 
@@ -48,12 +48,6 @@ fn find_user(username: &str) -> Option<&'static StoredUser> {
 // ANCHOR_END: users
 
 // ANCHOR: login
-#[derive(Deserialize, Model)]
-struct Login {
-    username: String,
-    password: String,
-}
-
 #[derive(Serialize, Model)]
 struct AccessToken {
     access_token: String,
@@ -61,7 +55,9 @@ struct AccessToken {
 }
 
 #[post("/token")]
-async fn login(Form(login): Form<Login>) -> Result<Json<AccessToken>, HttpError> {
+async fn login(
+    Form(login): Form<OAuth2PasswordRequestForm>,
+) -> Result<Json<AccessToken>, HttpError> {
     match find_user(&login.username) {
         Some(user) if user.password == login.password => Ok(Json(AccessToken {
             access_token: user.username.to_owned(),

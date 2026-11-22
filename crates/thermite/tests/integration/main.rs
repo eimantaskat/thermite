@@ -21,6 +21,8 @@ mod route_dependencies;
 mod routers;
 mod schema_types;
 mod security;
+mod security_schemes;
+mod security_scopes;
 mod state;
 mod static_files;
 mod streaming;

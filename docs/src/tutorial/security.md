@@ -37,8 +37,12 @@ The "Authorize" button at the top of `/docs` asks for a username and password, s
 The other schemes are written the same way:
 
 - `#[security(api_key, header = "x-key")]`, or `query = ...`, or `cookie = ...`, holding a `String`;
-- `#[security(http_basic)]`, holding an `HttpBasicCredentials` with `username` and `password`;
-- `#[security(http_bearer)]`, holding an `HttpAuthorizationCredentials`.
+- `#[security(http_basic)]`, holding an `HttpBasicCredentials` with `username` and `password`; `realm = "..."` names the realm in the 401's `WWW-Authenticate: Basic realm="..."`;
+- `#[security(http_bearer)]`, holding an `HttpAuthorizationCredentials`; `bearer_format = "JWT"` tells the docs what the token is;
+- `#[security(oauth2_authorization_code, authorization_url = "...", token_url = "...")]`, FastAPI's `OAuth2AuthorizationCodeBearer`, holding the token as a `String`, like `oauth2_password`;
+- `#[security(open_id_connect, open_id_connect_url = "...")]`, FastAPI's `OpenIdConnect`, holding the whole `Authorization` header, which it leaves to the app to check, as FastAPI does.
+
+Both OAuth2 schemes also take `refresh_url = "..."` and `scopes("me" = "Read information about the current user.", ...)`, the scopes a client can ask for, which [OAuth2 scopes](../advanced/oauth2-scopes.md) puts to use.
 
 Taking `Option<Token>` in place of `Token` makes the credentials optional, as `auto_error=False` does in FastAPI: a request without them gets `None` instead of a 401.
 
@@ -60,7 +64,9 @@ This example keeps its users in a list:
 {{#include ../../../docs_src/src/bin/security.rs:login}}
 ```
 
-The username and password come as a form, as OAuth2 requires; [Form data](request-forms.md) covers forms.
+The username and password come as a form, as OAuth2 requires, which `OAuth2PasswordRequestForm` reads as FastAPI's class of the same name does; [Form data](request-forms.md) covers forms.
+It has the fields of the spec: `username`, `password`, the optional `grant_type`, `client_id` and `client_secret`, and the `scopes` asked for, sent as one `scope` field separated by spaces.
+A `grant_type` other than `password` is refused with a 422; `OAuth2PasswordRequestFormStrict` requires it, as FastAPI's strict form does.
 `Some(user) if ...` is a pattern with a guard: it matches only when a user was found and the guard is true, and anything else falls through to `_`.
 
 Sending `username=johndoe` and `password=secret` answers:
@@ -74,9 +80,6 @@ A wrong password answers 400:
 ```json
 {"detail":"Incorrect username or password"}
 ```
-
-FastAPI reads this form with `OAuth2PasswordRequestForm`, which Thermite doesn't have yet.
-A `Form` model with `username` and `password` does the same here, and the other fields Swagger UI sends, such as `grant_type`, are ignored.
 
 As in FastAPI's example, the token is just the username, so anyone can make one.
 A real app hashes the stored passwords and signs its tokens, for example as JWTs.
@@ -119,10 +122,6 @@ The routes are listed in `app()`, and `main` is the same as in [First steps](fir
 ```
 
 `cargo run -p docs_src --bin security` runs this page's app.
-
-## What is missing
-
-Thermite has no OAuth2 scopes yet, FastAPI's `SecurityScopes`, and no OpenID Connect scheme.
 
 ## Testing it
 

@@ -27,7 +27,7 @@ pub struct Schema {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {
-    String,
+    String(Text),
     // without a range, any integer an i64 holds
     Integer(Option<IntegerRange>),
     Number,
@@ -59,6 +59,13 @@ enum Kind {
     File,
 }
 
+// what the docs say a string holds; validation treats them alike
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Text {
+    Plain,
+    Password,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct IntegerRange {
     minimum: i128,
@@ -83,7 +90,13 @@ impl Schema {
     /// A string.
     #[must_use]
     pub fn string() -> Self {
-        Self::of(Kind::String)
+        Self::of(Kind::String(Text::Plain))
+    }
+
+    /// A string the docs mark as a password, with `"format": "password"`, so Swagger UI hides what is typed; validated as any string.
+    #[must_use]
+    pub fn password() -> Self {
+        Self::of(Kind::String(Text::Password))
     }
 
     /// An integer; in a parameter or form field, text such as `"42"` is coerced to one.
