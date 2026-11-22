@@ -4,7 +4,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use thermite::http::{HeaderName, HeaderValue};
-use thermite::{App, HttpError, Json, Model, Path, RouteError, Server, StatusCode, get, routes};
+use thermite::{
+    App, HttpError, Json, Model, Path, RequestInfo, RouteError, Server, StatusCode, get, routes,
+};
 // ANCHOR_END: imports
 
 // ANCHOR: not_found
@@ -93,7 +95,7 @@ async fn read_unicorn(
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
     App::new()
-        .exception_handler(|error: &UnicornError| {
+        .exception_handler(|_: &RequestInfo, error: &UnicornError| {
             let message = format!(
                 "Oops! {} did something. There goes a rainbow...",
                 error.name

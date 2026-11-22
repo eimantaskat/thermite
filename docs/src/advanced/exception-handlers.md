@@ -14,7 +14,8 @@ This page replaces how every `HttpError` is answered, and says which errors reac
 ```
 
 FastAPI's example answers every `HTTPException` in plain text, by registering a handler for Starlette's `HTTPException`.
-This is the same: the handler gets the `HttpError` and builds the response from its status and detail.
+This is the same: the handler gets the request and the `HttpError`, as FastAPI's gets `(request, exc)`, and builds the response from the error's status and detail.
+The request is a [`RequestInfo`](using-request-directly.md), with the method, path, headers and client of the request that failed; this handler doesn't need it, so it names it `_`.
 
 The detail is a JSON `Value`, so a text detail is taken as it is with `as_str()`, and any other value is written as JSON.
 `extend` copies the error's headers onto the response, which matters for errors that carry one, such as the `Allow` of a 405 or the `WWW-Authenticate` of a 401.
@@ -23,8 +24,9 @@ The detail is a JSON `Value`, so a text detail is taken as it is with `as_str()`
 {{#include ../../../docs_src/src/bin/exception_handlers.rs:app}}
 ```
 
-`exception_handler` takes any function from `&E` to a response, a named `fn` as here or a closure as in the tutorial.
-The type of `E` comes from the function's argument, so this one handles `HttpError` and nothing else.
+`exception_handler` takes any function from `&RequestInfo` and `&E` to a response, a named `fn` as here or a closure as in the tutorial.
+The type of `E` comes from the function's second argument, so this one handles `HttpError` and nothing else.
+FastAPI's handlers are `async`; these are plain functions, so a handler that has to wait on something, such as a database, can't yet.
 
 `/items/3` now answers a 418 in plain text:
 
@@ -34,9 +36,25 @@ content-type: text/plain; charset=utf-8
 Nope! I don't like 3.
 ```
 
-Without the handler it would answer `{"detail":"Nope! I don't like 3."}`, which `error.clone().into_response()` still builds, so a handler can fall back to the default answer for the errors it doesn't want to change.
+Without the handler it would answer `{"detail":"Nope! I don't like 3."}`.
 
 `cargo run -p docs_src --bin exception_handlers` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
+
+## Reusing the default handlers
+
+FastAPI's `fastapi.exception_handlers` holds the handlers it answers with by default, so a handler of your own can do something first, then answer as they do.
+`thermite::exception_handlers` holds the same two:
+
+```rust
+{{#include ../../../docs_src/src/bin/exception_handlers_reuse.rs:imports}}
+
+{{#include ../../../docs_src/src/bin/exception_handlers_reuse.rs:reuse}}
+```
+
+`exception_handlers::http_error` answers `{"detail": ...}` with the error's status and headers, and `exception_handlers::request_validation_error` answers the 422, as the app does without a handler.
+They take the same two arguments as any handler, so `.exception_handler(exception_handlers::http_error)` is a handler too.
+Here each one logs through `tracing` first, where FastAPI's example prints, along with the path of the request that failed.
+This app serves the same `read_item`; `cargo run -p docs_src --bin exception_handlers_reuse` runs it.
 
 ## Which errors reach a handler
 
@@ -62,11 +80,6 @@ An error no handler takes keeps its own answer: its status and detail for an `Ht
 The docs list the errors a route's types declare, such as the 422, with their default bodies.
 Only a handler for `RequestValidationError` changes what the docs show, as the tutorial explains, since it is the one error every route that reads input can raise.
 A handler for `HttpError` leaves the docs as they were, so here they still describe a 422 as JSON, which this handler doesn't change, and list no 418.
-
-## What is missing
-
-FastAPI's handlers also get the `Request`, to log its path or answer in the client's language; here they get only the error.
-There is no `http_exception_handler` to import and call, but `error.clone().into_response()` gives the same default answer.
 
 ## Testing it
 

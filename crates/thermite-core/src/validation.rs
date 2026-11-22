@@ -454,6 +454,19 @@ impl RequestValidationError {
         self.values
             .get_or_init(|| self.errors.iter().map(ValidationError::to_json).collect())
     }
+
+    /// The 422 answering the error, `{"detail": [...]}` with its errors.
+    ///
+    /// The response carries the error too, so an exception handler can still read it.
+    #[must_use]
+    pub fn into_response(self) -> Response {
+        let mut response = json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Detail(&self.errors).to_string(),
+        );
+        attach_error(&mut response, Arc::new(self));
+        response
+    }
 }
 
 impl PartialEq for RequestValidationError {
@@ -490,12 +503,7 @@ impl fmt::Display for Detail<'_> {
 }
 
 pub(crate) fn validation_failed(errors: Vec<ValidationError>) -> Response {
-    let mut response = json_response(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        Detail(&errors).to_string(),
-    );
-    attach_error(&mut response, Arc::new(RequestValidationError::new(errors)));
-    response
+    RequestValidationError::new(errors).into_response()
 }
 
 #[cfg(test)]

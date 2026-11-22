@@ -5,7 +5,7 @@ use serde_json::json;
 use thermite::http::header::CONTENT_TYPE;
 use thermite::{
     App, Dependency, Depends, Field, Handler, Header, IntoResponse, Json, Method, Model,
-    ModelMismatch, OpenApiError, Path, Query, RequestValidationError, Response,
+    ModelMismatch, OpenApiError, Path, Query, RequestInfo, RequestValidationError, Response,
     ResponseDescription, Server, ServerError, StatusCode, ToSchema, Value,
 };
 
@@ -640,8 +640,12 @@ impl IntoResponse for BadInput {
 #[tokio::test]
 async fn the_latest_validation_error_handler_replaces_the_422_in_the_docs() -> TestResult {
     let app = App::new()
-        .exception_handler(|_: &RequestValidationError| StatusCode::UNPROCESSABLE_ENTITY)
-        .exception_handler(|error: &RequestValidationError| BadInput(error.to_string()))
+        .exception_handler(|_: &RequestInfo, _: &RequestValidationError| {
+            StatusCode::UNPROCESSABLE_ENTITY
+        })
+        .exception_handler(|_: &RequestInfo, error: &RequestValidationError| {
+            BadInput(error.to_string())
+        })
         .post("/items", create_item)?;
     let server = RunningServer::start(app).await?;
 

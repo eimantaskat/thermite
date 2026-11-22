@@ -1,0 +1,163 @@
+use std::convert::Infallible;
+use std::fmt::Display;
+use std::future::{Future, ready};
+use std::net::SocketAddr;
+
+use http::{HeaderMap, Method, Uri};
+use thermite_core::{Arguments, Request, RouteUrls, UrlForError, base_url, client_address};
+
+use crate::extract::FromRequest;
+
+/// What a handler knows of its request beside its parameters, like taking FastAPI's `request: Request`.
+///
+/// It holds the method, URL, headers and extensions, not the body, which the handler reads with
+/// [`Json`](crate::Json) or [`Form`](crate::Form). An [exception handler](crate::App::exception_handler)
+/// gets one too.
+///
+/// ```
+/// use serde::Deserialize;
+/// use thermite::{App, Error, Model, Path, RequestInfo, TestClient, get, routes};
+///
+/// #[derive(Deserialize, Model)]
+/// struct ItemPath {
+///     item_id: String,
+/// }
+///
+/// #[get("/items/{item_id}")]
+/// async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<String, Error> {
+///     let client = request.client().map(|client| client.ip().to_string());
+///     let url = request.url_for("read_item", [("item_id", &item.item_id)])?;
+///     Ok(format!("{url} for {}", client.unwrap_or_default()))
+/// }
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let client = TestClient::start(App::new().routes(routes![read_item])?).await?;
+/// let response = client.get("/items/5").send().await?;
+/// assert_eq!(response.text()?, "http://testserver/items/5 for 127.0.0.1");
+/// client.stop().await;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct RequestInfo(http::Request<()>);
+
+impl RequestInfo {
+    pub(crate) fn new(request: &Request) -> Self {
+        let mut head = http::Request::new(());
+        *head.method_mut() = request.method().clone();
+        *head.uri_mut() = request.uri().clone();
+        *head.version_mut() = request.version();
+        *head.headers_mut() = request.headers().clone();
+        *head.extensions_mut() = request.extensions().clone();
+        Self(head)
+    }
+
+    /// The request's method.
+    #[must_use]
+    pub fn method(&self) -> &Method {
+        self.0.method()
+    }
+
+    /// The request's URI as sent: its path and query, like Starlette's `request.url` without the scheme and host.
+    #[must_use]
+    pub fn uri(&self) -> &Uri {
+        self.0.uri()
+    }
+
+    /// The request's headers.
+    #[must_use]
+    pub fn headers(&self) -> &HeaderMap {
+        self.0.headers()
+    }
+
+    /// The address of the client, like Starlette's `request.client`.
+    ///
+    /// A [`TestClient`](crate::TestClient) reports `127.0.0.1:50000`. `None` when no server
+    /// received the request.
+    #[must_use]
+    pub fn client(&self) -> Option<SocketAddr> {
+        client_address(&self.0)
+    }
+
+    /// A value of type `T` a middleware put in the request's extensions, like reading FastAPI's `request.state`.
+    ///
+    /// [`Extension<T>`](crate::Extension) takes one as an argument instead.
+    #[must_use]
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.0.extensions().get::<T>()
+    }
+
+    /// The URL the app is served at, like Starlette's `request.base_url`: `http://` and the `Host` header, ending with `/`.
+    #[must_use]
+    pub fn base_url(&self) -> String {
+        base_url(&self.0)
+    }
+
+    /// The absolute URL of the route named `name`, its `{parameters}` filled from `parameters`, like Starlette's `request.url_for`.
+    ///
+    /// A route made by an attribute is named after its handler. Each value is percent-encoded.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`UrlForError`] when no route has that name and exactly those parameters, or a
+    /// value is empty, `.`, `..` or holds a `/`. Returned from a handler with `?`, it answers 500, as
+    /// Starlette's `NoMatchFound` does.
+    pub fn url_for<'parameter, Value: Display>(
+        &self,
+        name: &str,
+        parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
+    ) -> Result<String, UrlForError> {
+        self.urls().url_for(&self.0, name, parameters)
+    }
+
+    /// The path of the route named `name`, like Starlette's `url_path_for`: [`url_for`](Self::url_for) without the base URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`UrlForError`] of [`url_for`](Self::url_for).
+    pub fn url_path_for<'parameter, Value: Display>(
+        &self,
+        name: &str,
+        parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
+    ) -> Result<String, UrlForError> {
+        self.urls().path_for(name, parameters)
+    }
+
+    // an app that never started has no table, so every name is unknown
+    fn urls(&self) -> RouteUrls {
+        self.extension::<RouteUrls>().cloned().unwrap_or_default()
+    }
+}
+
+impl FromRequest for RequestInfo {
+    type Rejection = Infallible;
+
+    fn from_request(
+        request: &Request,
+        _: &Arguments,
+    ) -> impl Future<Output = Result<Self, Infallible>> + Send {
+        ready(Ok(Self::new(request)))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_of_an_app_never_started_finds_no_route() {
+        let request = RequestInfo::new(&Request::default());
+
+        assert_eq!(
+            request.url_path_for("root", [("a", 1)]),
+            Err(UrlForError::NoRoute {
+                name: "root".to_owned(),
+                parameters: vec!["a".to_owned()]
+            })
+        );
+        assert_eq!(request.client(), None);
+        assert_eq!(request.base_url(), "http://localhost/");
+    }
+}

@@ -13,6 +13,7 @@ use super::panic::{call_catching_panics, run_catching_panics, run_session_catchi
 use super::{DEFAULT_BODY_LIMIT, ServerError, content_too_large};
 use crate::background::{run_in_order, take_background_tasks};
 use crate::body::{Body, BodyError};
+use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER};
 use crate::handler::{Request, RequestHandler, Response};
 use crate::response::allows_body;
 use crate::websocket::{
@@ -135,7 +136,12 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         self.handler.shutdown().await;
     }
 
-    async fn call(&self, request: Request) -> Response {
+    async fn call(&self, mut request: Request) -> Response {
+        Connection {
+            client: IN_PROCESS_CLIENT,
+            server: IN_PROCESS_SERVER,
+        }
+        .add_to(&mut request);
         if request.body().len() > self.body_limit {
             return content_too_large();
         }

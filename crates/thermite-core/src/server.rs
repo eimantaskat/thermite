@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinSet};
 
 use crate::background::{Task, take_background_tasks};
+use crate::connection::Connection;
 use crate::handler::{RequestHandler, Response};
 use crate::http_error::HttpError;
 use crate::websocket::{Session, Shutdown, take_session};
@@ -275,10 +276,19 @@ fn serve_connection<Handler: RequestHandler>(
 ) -> impl Future<Output = ()> + Send + 'static {
     let (sent, mut received) = mpsc::unbounded_channel::<Task>();
     let session_shutdown = shutdown.clone();
+    // fails only for a socket already closed, which sends no request to read it
+    let server_address = stream
+        .local_addr()
+        .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
+    let connection = Connection {
+        client: peer_address,
+        server: server_address,
+    };
     let service = service_fn(move |mut request: http::Request<Incoming>| {
         let handler = Arc::clone(&handler);
         let sent = sent.clone();
         let shutdown = session_shutdown.clone();
+        connection.add_to(&mut request);
         async move {
             let access = AccessLog::start(peer_address, &request);
             let upgrade = request.extensions_mut().remove::<OnUpgrade>();

@@ -16,6 +16,7 @@ mod forms;
 mod gzip;
 mod middleware;
 mod openapi;
+mod request_info;
 mod response_classes;
 mod response_parts;
 mod responses;

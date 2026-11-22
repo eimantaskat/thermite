@@ -1,44 +1,52 @@
 # Using the request directly
 
 FastAPI's handlers can take the Starlette `Request` and read anything from it.
-A Thermite handler doesn't take the request itself: what it reads, it reads through an extractor, such as `Path`, `Header` or a [dependency](../tutorial/dependencies.md).
-For anything those don't cover, you write an extractor of your own, which gets the whole request.
+A Thermite handler reads what it declares through extractors, such as `Path`, `Header` or a [dependency](../tutorial/dependencies.md), and the docs list those.
+For the rest of the request, it takes `RequestInfo`, the counterpart of `request: Request`.
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:imports}}
 ```
 
-## An extractor of your own
+## RequestInfo
 
 ```rust
-{{#include ../../../docs_src/src/bin/using_request_directly.rs:extractor}}
+{{#include ../../../docs_src/src/bin/using_request_directly.rs:request_info}}
 ```
 
-An extractor is a type that implements the `FromRequest` trait.
-`from_request` gets the `Request` and builds the value, or fails with its `Rejection`, which the client gets as the answer.
-Reading the method, the path and a header can't fail, so the rejection is `Infallible`, a type with no values, which tells the compiler the `Err` never happens.
+`RequestInfo` holds what came with the request, except the body:
 
-`Request` is `http::Request<Bytes>`, the `http` crate's request with its body already read:
+- `method()`, `uri()` with `path()` and `query()`, and `headers()`;
+- `client()`, the client's address, FastAPI's `request.client`;
+- `base_url()`, `http://` and the `Host` header, FastAPI's `request.base_url`;
+- `extension::<T>()`, a value a middleware put there, as the next section does;
+- `url_for(...)` and `url_path_for(...)`, the URL of another route, as the section after that does.
 
-- `request.method()`, `request.uri()` with `path()` and `query()`, and `request.headers()`;
-- `request.body()`, the bytes the client sent;
-- `request.extensions()`, values that middleware put there, as the next section does.
+The body is read by `Json`, `Form` and the others, which validate it, so a handler that needs it takes one of those.
 
-The second argument, `&Arguments`, holds the path, query, header and cookie values the route declared, already validated; an extractor that reads only the request ignores it with `_`.
+`/items/foo` answers:
 
-A handler takes the extractor as an argument, in any position: `info: RequestInfo`.
+```json
+{"item_id":"foo","method":"GET","path":"/items/foo","client_host":"127.0.0.1"}
+```
+
+`client()` is a `SocketAddr`, an IP address and a port, with `ip()` the host FastAPI calls `client.host`.
+It is the address the connection came from, so behind a proxy it is the proxy's.
+It is `Option`, as FastAPI's is, though a request the server or the test client sends always has one.
+The test client reports `127.0.0.1:50000`, where FastAPI's reports the host `testclient`: a `SocketAddr` holds an IP address, which `testclient` isn't.
 
 ## A value from a middleware
 
 FastAPI's middleware hand values to handlers through `request.state`.
-Here a middleware puts them in the request's extensions, a map holding one value of each type, and an extractor takes them out:
+Here a middleware puts them in the request's extensions, a map holding one value of each type, and `Extension<T>` takes one out:
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:request_id}}
 ```
 
-`extensions().get::<RequestId>()` looks the value up by its type, and `.copied()` copies it out of the request, which `#[derive(Clone, Copy)]` allows for a type as small as one number.
-If no middleware put one there, it is a mistake in the app rather than in the request, so the extractor answers a 500.
+The handler gets a clone of the value, which `#[derive(Clone, Copy)]` makes cheap for a type as small as one number.
+If no middleware put one there, it is a mistake in the app rather than in the request, so the route answers a 500 and the app logs which type was missing, as FastAPI answers 500 when `request.state` lacks the attribute.
+`request.extension::<RequestId>()` reads the same value from a `RequestInfo`, as an `Option`.
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:app}}
@@ -52,26 +60,48 @@ It returns `next.run(request)` itself, a future, instead of an `async` block, si
 The closure is the counter's only owner and changes it only through `&`, so it needs no `Arc` or lock.
 A middleware can't take [`State`](../tutorial/background-tasks.md#state-shared-by-every-request), so it holds what it needs itself.
 
-`/items/foo` answers:
+## The URL of a route
 
-```json
-{"item_id":"foo","method":"GET","path":"/items/foo","user_agent":null,"request_id":1}
+```rust
+{{#include ../../../docs_src/src/bin/using_request_directly.rs:url_for}}
 ```
 
-and without the middleware, the route answers a 500 with `{"detail":"No request id was set"}`.
+`url_for("read_item", [("item_id", ...)])` is FastAPI's `request.url_for("read_item", item_id=...)`.
+A route made by an attribute is named after its handler, as in FastAPI, and a WebSocket route too.
+The parameters are pairs of a name and any value that `Display`s, such as a string or a number.
+`/latest` answers:
+
+```json
+{"href":"http://testserver/items/new%20arrivals"}
+```
+
+The value is percent-encoded, so the space becomes `%20`; Starlette puts it in as it is, which makes a URL a client may refuse.
+`url_path_for` gives only the path, `/items/new%20arrivals`, like Starlette's `app.url_path_for`.
+
+It fails with a `UrlForError` when no route has that name and exactly those parameters, or when a value is empty, `.`, `..` or holds a `/`, which would change the path's segments.
+With `?`, the error answers a 500, as Starlette's `NoMatchFound` does, since a wrong name is a mistake in the app.
+The app builds the table of names when it starts, so it holds every route, whenever it was added.
+
+## An extractor of your own
+
+```rust
+{{#include ../../../docs_src/src/bin/using_request_directly.rs:extractor}}
+```
+
+An extractor is a type that implements the `FromRequest` trait, as `RequestInfo` and `Extension` do.
+`from_request` gets the `Request` and builds the value, or fails with its `Rejection`, which the client gets as the answer.
+Reading a header can't fail here, so the rejection is `Infallible`, a type with no values, which tells the compiler the `Err` never happens.
+
+`Request` is `http::Request<Bytes>`, the `http` crate's request with its body already read, so an extractor sees `request.body()` too.
+The second argument, `&Arguments`, holds the path, query, header and cookie values the route declared, already validated; an extractor that reads only the request ignores it with `_`.
 
 `cargo run -p docs_src --bin using_request_directly` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
 
 ## In the docs
 
-An extractor of your own adds nothing to the docs, since the docs can't know what it reads.
+`RequestInfo`, `Extension` and an extractor of your own add nothing to the docs, since the docs can't know what they read, as FastAPI's `Request` adds nothing.
 A value the docs should show, such as a header the client has to send, belongs in a `Header` model, which a [dependency](../tutorial/dependencies.md) can then read.
 An extractor can also add to the route's description and responses through the trait's `describe` method, which the built-in extractors use.
-
-## What is missing
-
-The client's address, FastAPI's `request.client.host`, is known to the server but not passed to the app yet.
-There is no `request.url_for` either, nor an extractor for the extensions, which every app writes as above.
 
 ## Testing it
 

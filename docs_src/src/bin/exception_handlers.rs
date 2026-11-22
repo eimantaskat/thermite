@@ -3,13 +3,13 @@ use std::error::Error;
 
 use serde::Deserialize;
 use thermite::{
-    App, HttpError, IntoResponse, Model, Path, Response, RouteError, Server, StatusCode, get,
-    routes,
+    App, HttpError, IntoResponse, Model, Path, RequestInfo, Response, RouteError, Server,
+    StatusCode, get, routes,
 };
 // ANCHOR_END: imports
 
 // ANCHOR: handler
-fn plain_text_error(error: &HttpError) -> Response {
+fn plain_text_error(_: &RequestInfo, error: &HttpError) -> Response {
     let detail = match error.detail().as_str() {
         Some(text) => text.to_owned(),
         None => error.detail().to_string(),

@@ -6,7 +6,8 @@ use std::num::ParseIntError;
 
 use criterion::{Criterion, criterion_group};
 use thermite::{
-    App, BackgroundTasks, Dependency, Depends, Error, Next, Request, Response, State, StatusCode,
+    App, BackgroundTasks, Dependency, Depends, Error, Next, Request, RequestInfo, Response, State,
+    StatusCode,
 };
 
 use crate::support::{bench_send, request, runtime, start};
@@ -114,7 +115,7 @@ fn features(criterion: &mut Criterion) {
         (
             "exception_handler",
             App::new()
-                .exception_handler(|error: &ParseIntError| {
+                .exception_handler(|_: &RequestInfo, error: &ParseIntError| {
                     (StatusCode::BAD_REQUEST, error.to_string())
                 })
                 .get("/", fails),

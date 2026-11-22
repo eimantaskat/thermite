@@ -3,6 +3,7 @@ mod extract;
 mod mount;
 mod path;
 mod table;
+mod urls;
 
 use std::future::Future;
 use std::panic::resume_unwind;
@@ -33,6 +34,7 @@ use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body};
 use mount::Mount;
 use path::PathPattern;
 use table::{Lookup, RouteTable};
+pub use urls::{RouteUrls, UrlForError};
 
 /// The routes of an app: it checks each route's description as it is added, and answers requests.
 ///
@@ -63,6 +65,7 @@ struct Route {
 }
 
 struct WebSocketRoute {
+    name: Option<String>,
     inputs: Inputs,
     // the handler's future outlives the request once the connection is upgraded
     handler: Arc<dyn BoxedWebSocketHandler>,
@@ -162,6 +165,7 @@ impl Router {
     ) -> Result<(), RouteError> {
         let pattern = parse_path(&description)?;
         let path = description.path().to_owned();
+        let name = description.name().map(str::to_owned);
         if description.method() != Method::GET {
             return Err(RouteError::WebSocketMethod {
                 method: description.method().clone(),
@@ -176,6 +180,7 @@ impl Router {
             Method::GET,
             pattern,
             WebSocketRoute {
+                name,
                 inputs,
                 handler: Arc::new(handler),
             },
@@ -203,6 +208,22 @@ impl Router {
             .partition_point(|existing| existing.depth() >= mount.depth());
         self.mounts.insert(index, mount);
         Ok(())
+    }
+
+    /// The paths of the named routes, which build a route's URL from its name.
+    ///
+    /// The HTTP routes come first, in the order added, then the WebSocket routes.
+    #[must_use]
+    pub fn urls(&self) -> RouteUrls {
+        let routes = self
+            .routes
+            .iter()
+            .filter_map(|(_, pattern, route)| Some((route.name.as_deref()?, pattern)));
+        let websockets = self
+            .websockets
+            .iter()
+            .filter_map(|(_, pattern, route)| Some((route.name.as_deref()?, pattern)));
+        RouteUrls::new(routes.chain(websockets))
     }
 
     pub(crate) fn operations(&self) -> Vec<Operation<'_>> {

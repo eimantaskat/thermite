@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use serde_json::json;
 use thermite::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE};
 use thermite::{
-    App, FileError, FileResponse, Handler, Html, HttpError, PlainText, Redirect, StatusCode,
-    TestClient, Value,
+    App, FileError, FileResponse, Handler, Html, HttpError, PlainText, Redirect, RequestInfo,
+    StatusCode, TestClient, Value,
 };
 
 use crate::support::TestResult;
@@ -162,7 +162,7 @@ async fn a_missing_file_answers_a_500_an_exception_handler_can_replace() -> Test
     let handled = TestClient::start(
         App::new()
             .get("/file", found(missing))?
-            .exception_handler(|_: &FileError| StatusCode::NOT_FOUND),
+            .exception_handler(|_: &RequestInfo, _: &FileError| StatusCode::NOT_FOUND),
     )
     .await?;
 

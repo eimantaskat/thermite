@@ -88,7 +88,9 @@ What changes on the way:
 | `Header()`, `Cookie()` | `Header<T>`, `Cookie<T>`, [Header and cookie parameters](../tutorial/header-cookie-params.md) |
 | `Form()` | `Form<T>`, [Form data](../tutorial/request-forms.md) |
 | `UploadFile` | `UploadFile` as a field of a `Form<T>` model, [Request files](../tutorial/request-files.md) |
-| `request: Request` | A `FromRequest` of your own, [Using the request directly](../advanced/using-request-directly.md) |
+| `request: Request` | `request: RequestInfo`, or a `FromRequest` of your own, [Using the request directly](../advanced/using-request-directly.md) |
+| `request.client`, `request.url_for(...)` | `request.client()`, `request.url_for(name, [(parameter, value)])`, [Using the request directly](../advanced/using-request-directly.md) |
+| `request.state.user` | `Extension<User>`, [Using the request directly](../advanced/using-request-directly.md) |
 
 ## Responses and errors
 
@@ -106,7 +108,8 @@ What changes on the way:
 | `StreamingResponse` | `StreamingResponse`, [Stream data](../advanced/stream-data.md) |
 | `EventSourceResponse` | `EventSourceResponse` of `ServerSentEvent`s, [Server-sent events](../advanced/server-sent-events.md) |
 | `raise HTTPException(404, ...)` | `return Err(HttpError::new(StatusCode::NOT_FOUND, ...))`, [Handling errors](../tutorial/handling-errors.md) |
-| `@app.exception_handler(E)` | `App::exception_handler(\|error: &E\| ...)`, [Exception handlers](../advanced/exception-handlers.md) |
+| `@app.exception_handler(E)` | `App::exception_handler(\|request: &RequestInfo, error: &E\| ...)`, [Exception handlers](../advanced/exception-handlers.md) |
+| `fastapi.exception_handlers` | `thermite::exception_handlers`, [Exception handlers](../advanced/exception-handlers.md#reusing-the-default-handlers) |
 | `RequestValidationError` | `RequestValidationError` |
 
 ## Dependencies and security

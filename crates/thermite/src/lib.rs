@@ -48,6 +48,8 @@ mod background;
 mod dependency;
 mod error;
 mod exception;
+pub mod exception_handlers;
+mod extension;
 mod extract;
 mod form;
 mod handler;
@@ -56,6 +58,7 @@ mod lifespan;
 mod method_routes;
 mod model;
 mod rejection;
+mod request_info;
 mod requirements;
 mod resource;
 mod response;
@@ -75,6 +78,7 @@ pub use app::App;
 pub use bytes::{self, Bytes};
 pub use dependency::{Closes, Dependency, Depends, Outcome};
 pub use error::Error;
+pub use extension::Extension;
 pub use extract::{Cookie, FromRequest, Header, Path, Query};
 pub use form::Form;
 pub use handler::{Handler, WithDependency, WithResponse, WithScopes, WithStatus};
@@ -83,6 +87,7 @@ pub use json::Json;
 pub use lifespan::StartupError;
 pub use model::{DefaultValue, Model, ToSchema};
 pub use rejection::ModelMismatch;
+pub use request_info::RequestInfo;
 pub use requirements::Requirements;
 pub use resource::Resource;
 pub use response::{Html, IntoResponse, PlainText};
@@ -108,8 +113,8 @@ pub use thermite_core::{
     Parameter, ParameterLocation, Redirect, Request, RequestValidationError, Response,
     ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
     SchemaProblem, SecuritySchemeDescription, Server, ServerError, SetCookie, StaticFiles, Tag,
-    Value, WebSocketDisconnect, read_api_key, read_authorization, read_basic_credentials,
-    read_bearer_credentials, read_bearer_token,
+    UrlForError, Value, WebSocketDisconnect, read_api_key, read_authorization,
+    read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,

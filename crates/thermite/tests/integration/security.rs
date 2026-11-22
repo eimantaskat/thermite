@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use thermite::http::header::{AUTHORIZATION, COOKIE, WWW_AUTHENTICATE};
 use thermite::{
     App, Dependency, Depends, HttpAuthorizationCredentials, HttpBasicCredentials, HttpError,
-    SecurityScheme, StatusCode, TestClient,
+    RequestInfo, SecurityScheme, StatusCode, TestClient,
 };
 
 use crate::support::TestResult;
@@ -212,7 +212,7 @@ async fn optional_credentials_are_none_when_missing_but_bad_basic_ones_are_refus
 
 #[tokio::test]
 async fn the_401_reaches_an_exception_handler_for_http_errors() -> TestResult {
-    let app = app()?.exception_handler(|error: &HttpError| {
+    let app = app()?.exception_handler(|_: &RequestInfo, error: &HttpError| {
         let challenge = error.headers()[WWW_AUTHENTICATE]
             .to_str()
             .unwrap_or_default();

@@ -12,8 +12,9 @@ use thermite::http::HeaderValue;
 use thermite::http::header::{CONTENT_TYPE, SEC_WEBSOCKET_PROTOCOL, WWW_AUTHENTICATE};
 use thermite::{
     App, Bytes, CloseCode, Dependency, Depends, HttpError, Json, Message, Model, Next, Path, Query,
-    Request, Route, RouteError, Router, SecurityScheme, ServerError, State, StatusCode, TestClient,
-    TestResponse, TestWebSocketError, WebSocket, WebSocketDisconnect, routes, websocket,
+    Request, RequestInfo, Route, RouteError, Router, SecurityScheme, ServerError, State,
+    StatusCode, TestClient, TestResponse, TestWebSocketError, WebSocket, WebSocketDisconnect,
+    routes, websocket,
 };
 
 use tokio::sync::oneshot;
@@ -287,7 +288,7 @@ async fn exception_handlers_apply_to_a_denial_but_middleware_never_sees_a_handsh
                 .insert("x-middleware", HeaderValue::from_static("yes"));
             response
         })
-        .exception_handler(|error: &HttpError| {
+        .exception_handler(|_: &RequestInfo, error: &HttpError| {
             (error.status(), Json(json!({"custom": error.detail()})))
         })
         .websocket("/denies", denies)?
@@ -569,7 +570,7 @@ async fn what_a_handler_does_after_denying_runs_when_an_exception_handler_answer
         }
     };
     let app = App::new()
-        .exception_handler(|error: &HttpError| {
+        .exception_handler(|_: &RequestInfo, error: &HttpError| {
             (error.status(), Json(json!({"custom": error.detail()})))
         })
         .websocket("/denies", denies)?;

@@ -29,7 +29,7 @@ Each item links to the page that explains it.
 
 ## Errors
 
-- Exception handlers get only the error, not the `Request`, and there is no `http_exception_handler` to import; `error.clone().into_response()` gives the default answer. [Exception handlers](../advanced/exception-handlers.md)
+- Exception handlers are plain functions of the request and the error, not `async`, so they can't wait on anything. There is no handler for `WebSocketRequestValidationError`, since a WebSocket whose parameters fail validation answers a 403 without reaching one. [Exception handlers](../advanced/exception-handlers.md)
 - A `RequestValidationError` handler that answers with a `(StatusCode, body)` pair leaves the docs listing no error for an invalid request. [Handling errors](../tutorial/handling-errors.md)
 
 ## Dependencies
@@ -74,7 +74,7 @@ Each item links to the page that explains it.
 
 ## The request
 
-- The client's address, `request.url_for` and `request.state` aren't there yet; a value a middleware stores goes in the request's extensions, read by an extractor of your own. [Using the request directly](../advanced/using-request-directly.md)
+- A handler takes `RequestInfo` for what FastAPI's `request: Request` gives, without the body, and `Extension<T>` for a value a middleware stored, FastAPI's `request.state`. The client's address is a `SocketAddr`, so the test client reports `127.0.0.1:50000` where FastAPI's reports `testclient`. `url_for` percent-encodes the values, where Starlette puts them in as they are, and a mount can't be named for it yet. [Using the request directly](../advanced/using-request-directly.md)
 - Nor are `root_path`, the `servers` list in the docs, or reading the forwarded headers of trusted proxies. [Behind a proxy](../advanced/behind-a-proxy.md)
 
 ## Lifespan and background tasks

@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use thermite::http::HeaderValue;
 use thermite::http::header::{ALLOW, CONTENT_TYPE};
 use thermite::{
-    App, Error, HttpError, IntoResponse, Json, Model, Next, Query, Request, RequestValidationError,
-    Response, StatusCode,
+    App, Error, HttpError, IntoResponse, Json, Model, Next, Query, Request, RequestInfo,
+    RequestValidationError, Response, StatusCode,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -77,7 +77,7 @@ async fn an_unhandled_error_answers_500_in_plain_text() -> TestResult {
 #[tokio::test]
 async fn a_handler_for_an_error_type_replaces_its_response() -> TestResult {
     let app = App::new()
-        .exception_handler(|error: &ParseIntError| {
+        .exception_handler(|_: &RequestInfo, error: &ParseIntError| {
             (StatusCode::BAD_REQUEST, format!("not a number: {error}"))
         })
         .get("/items", find_item)?;
@@ -96,7 +96,7 @@ async fn a_handler_for_an_error_type_replaces_its_response() -> TestResult {
 #[tokio::test]
 async fn the_validation_error_handler_reshapes_every_422() -> TestResult {
     let app = App::new()
-        .exception_handler(|error: &RequestValidationError| {
+        .exception_handler(|_: &RequestInfo, error: &RequestValidationError| {
             let fields: Vec<&Value> = error.errors().iter().map(|error| &error["loc"]).collect();
             (StatusCode::BAD_REQUEST, Json(json!({ "invalid": fields })))
         })
@@ -123,8 +123,8 @@ async fn the_last_http_error_handler_sees_routing_errors_and_middleware_sees_its
             response.headers_mut().insert("x-seen-status", status);
             response
         })
-        .exception_handler(|_: &HttpError| StatusCode::IM_A_TEAPOT)
-        .exception_handler(|error: &HttpError| {
+        .exception_handler(|_: &RequestInfo, _: &HttpError| StatusCode::IM_A_TEAPOT)
+        .exception_handler(|_: &RequestInfo, error: &HttpError| {
             let detail = error.detail().as_str().unwrap_or_default().to_owned();
             let mut response = (StatusCode::GONE, detail).into_response();
             if let Some(allow) = error.headers().get(ALLOW) {

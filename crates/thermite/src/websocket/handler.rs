@@ -10,7 +10,7 @@ use crate::dependency::{
     closing_on_panic,
 };
 use crate::extract::FromRequest;
-use crate::handler::{RequestSetup, WithDependency, WithScopes};
+use crate::handler::{RequestSetup, WithDependency, WithScopes, handler_name};
 use crate::requirements::Requirements;
 
 /// What a WebSocket handler may return: `()`, or `Result<(), WebSocketDisconnect>`.
@@ -91,7 +91,12 @@ macro_rules! impl_websocket_handler {
             Output: Future<Output: WebSocketOutput> + Send,
             $($extractor: FromRequest,)*
         {
+            // named after the function, as an HTTP handler is, so url_for finds it
             fn describe(&self, description: RouteDescription) -> RouteDescription {
+                let description = match handler_name::<Function>() {
+                    Some(name) => description.with_name(name),
+                    None => description,
+                };
                 <($($extractor,)*) as FromRequest>::describe(description)
             }
 

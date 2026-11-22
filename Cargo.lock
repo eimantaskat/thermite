@@ -428,6 +428,7 @@ dependencies = [
  "serde_json",
  "thermite",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

@@ -3,7 +3,8 @@ use std::error::Error;
 
 use serde::{Deserialize, Serialize};
 use thermite::{
-    App, Json, Model, Path, RequestValidationError, RouteError, Server, StatusCode, get, routes,
+    App, Json, Model, Path, RequestInfo, RequestValidationError, RouteError, Server, StatusCode,
+    get, routes,
 };
 // ANCHOR_END: imports
 
@@ -25,7 +26,7 @@ async fn read_item(Path(ItemPath { item_id }): Path<ItemPath>) -> Json<Item> {
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
     App::new()
-        .exception_handler(|error: &RequestValidationError| {
+        .exception_handler(|_: &RequestInfo, error: &RequestValidationError| {
             let lines: Vec<String> = error
                 .errors()
                 .iter()

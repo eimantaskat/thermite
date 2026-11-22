@@ -10,8 +10,8 @@ use thermite::http::header::{
     CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE,
 };
 use thermite::{
-    App, GZipMiddleware, HttpError, RouteError, Router, StaticFiles, StatusCode, TestClient,
-    TestResponse,
+    App, GZipMiddleware, HttpError, RequestInfo, RouteError, Router, StaticFiles, StatusCode,
+    TestClient, TestResponse,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -638,7 +638,9 @@ async fn an_unchecked_directory_created_later_is_served() -> TestResult {
 async fn its_errors_reach_the_exception_handlers() -> TestResult {
     let site = Site::new()?;
     let app = App::new()
-        .exception_handler(|error: &HttpError| (StatusCode::GONE, error.to_string()))
+        .exception_handler(|_: &RequestInfo, error: &HttpError| {
+            (StatusCode::GONE, error.to_string())
+        })
         .mount("/static", site.files())?;
     let client = TestClient::start(app).await?;
 

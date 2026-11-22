@@ -13,6 +13,7 @@ futures-util.workspace = true
 serde = { workspace = true, features = ["derive"] }
 thermite = { workspace = true, features = ["chrono", "uuid"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]

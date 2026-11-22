@@ -62,8 +62,9 @@ To answer it differently, register an exception handler for its type, the counte
 {{#include ../../../docs_src/src/bin/handling_errors.rs:app}}
 ```
 
-The handler is a closure, `|error: &UnicornError| ...`, a function written inline, like a Python `lambda` that can hold several statements.
-It borrows the error (`&`), which Thermite still owns and lends to it, and returns anything a route handler can return.
+The handler is a closure, `|_: &RequestInfo, error: &UnicornError| ...`, a function written inline, like a Python `lambda` that can hold several statements.
+It gets the request and the error, as FastAPI's `(request, exc)`, and `_` names the request it doesn't read.
+It borrows both (`&`), which Thermite still owns and lends to it, and returns anything a route handler can return.
 
 `/unicorns/yolo` now answers 418 with:
 

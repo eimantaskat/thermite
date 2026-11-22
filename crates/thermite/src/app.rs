@@ -6,7 +6,7 @@ use std::sync::Arc;
 use http::Method;
 use thermite_core::{
     Contact, Docs, License, Middleware, MiddlewareStack, Next, OpenApi, Pipeline, Request,
-    RequestHandler, RequestValidationError, Response, RouteError, StaticFiles, Tag,
+    RequestHandler, RequestValidationError, Response, RouteError, RouteUrls, StaticFiles, Tag,
 };
 use tokio::sync::OnceCell;
 
@@ -15,6 +15,7 @@ use crate::exception::ExceptionHandlers;
 use crate::handler::Handler;
 use crate::lifespan::Lifespan;
 use crate::method_routes::method_routes;
+use crate::request_info::RequestInfo;
 use crate::resource::Resource;
 use crate::response::IntoResponse;
 use crate::route::Route;
@@ -68,6 +69,7 @@ pub struct App {
     dependencies: Vec<RouteDependency>,
     // built when the app starts, once every route is added
     docs: OnceCell<Docs>,
+    urls: OnceCell<RouteUrls>,
 }
 
 impl App {
@@ -197,13 +199,23 @@ impl App {
 
     /// Answers every response carrying an error of type `E` with what `handler` makes of it, like FastAPI's `exception_handler`.
     ///
-    /// `E` can be [`HttpError`](crate::HttpError), [`RequestValidationError`], or an error type
-    /// of the app's own that its handlers return. Exception handlers run inside the middleware,
-    /// which sees the replaced response, as in Starlette.
+    /// `handler` gets the request and the error, as FastAPI's `(request, exc)`. `E` can be
+    /// [`HttpError`](crate::HttpError), [`RequestValidationError`], or an error type of the app's
+    /// own that its handlers return. Exception handlers run inside the middleware, which sees the
+    /// replaced response, as in Starlette. [`exception_handlers`](crate::exception_handlers)
+    /// holds the default ones, to answer as they do.
+    ///
+    /// ```
+    /// use thermite::{App, HttpError, RequestInfo};
+    ///
+    /// let app = App::new().exception_handler(|request: &RequestInfo, error: &HttpError| {
+    ///     (error.status(), format!("{} failed: {error}", request.uri().path()))
+    /// });
+    /// ```
     #[must_use]
     pub fn exception_handler<E, Output>(
         mut self,
-        handler: impl Fn(&E) -> Output + Send + Sync + 'static,
+        handler: impl Fn(&RequestInfo, &E) -> Output + Send + Sync + 'static,
     ) -> Self
     where
         E: StdError + Send + Sync + 'static,
@@ -443,8 +455,10 @@ impl Pipeline for App {
         if let Some(response) = self.docs.get().and_then(|docs| docs.respond(&request)) {
             return response;
         }
+        // the router takes the request, so a copy is kept for the exception handlers
+        let info = (!self.exception_handlers.is_empty()).then(|| RequestInfo::new(&request));
         let response = self.router.handle(request).await;
-        self.exception_handlers.handle(response)
+        self.exception_handlers.handle(info.as_ref(), response)
     }
 }
 
@@ -454,6 +468,9 @@ impl RequestHandler for App {
         mut request: Request,
     ) -> impl Future<Output = Response> + Send + 'static {
         self.lifespan.hand_state_and_overrides_to(&mut request);
+        if let Some(urls) = self.urls.get() {
+            request.extensions_mut().insert(urls.clone());
+        }
         Next::start(self, request)
     }
 
@@ -462,6 +479,7 @@ impl RequestHandler for App {
         self.docs
             .get_or_try_init(|| async { Docs::new(&self.openapi, &self.router) })
             .await?;
+        self.urls.get_or_init(|| async { self.router.urls() }).await;
         Ok(self.lifespan.startup().await?)
     }
 
