@@ -10,65 +10,85 @@ This page covers what that changes for the app.
 
 ## A path prefix
 
-FastAPI's `root_path` serves an app under a prefix that the gateway strips: the gateway gets `/api/v1/items` and sends `/items` to the app, and `root_path="/api/v1"` tells the docs where they really are.
-Thermite has no `root_path` yet.
-Instead, the gateway passes the path on as it is, and the app serves everything under the prefix itself:
+A gateway often serves an app under a prefix that it strips: it gets `/api/v1/app` and sends `/app` to the app.
+The routes are written without the prefix, as if the app were served at the root:
 
 ```rust
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:app}}
 ```
 
-The routes go in a [router](../tutorial/bigger-applications.md) with the prefix, and the docs and the schema move under it with `docs_path` and `openapi_path`, as on [Metadata and docs URLs](../tutorial/metadata.md).
-The docs then list `/api/v1/client`, Swagger UI at `/api/v1/docs` loads `/api/v1/openapi.json`, and "Try it out" sends its requests through the gateway to the right path.
-A request to `/client` without the prefix answers 404.
-
-In nginx, `proxy_pass http://app:8000;` without a path after the address passes the path unchanged, and so does Traefik unless a `StripPrefix` middleware is added.
-Kong strips the matched path by default, so its route needs `strip_path: false`.
-
-## The client's address and scheme
-
-The app sees the gateway as its client, so the gateway sends the original client's address and scheme in headers, most often `X-Forwarded-For` and `X-Forwarded-Proto`.
-They are read like any other [header](../tutorial/header-cookie-params.md).
-
-`X-Forwarded-For` lists every proxy a request went through, and each one appends the address it saw.
-Anything before the last address came from the client, who can send the header with any value, so only the last one, added by your gateway, can be trusted.
-`rsplit(',').next()` takes that one: `rsplit` splits from the end, and `next()` gives its first part.
-With two gateways in a row, the trusted address is the second to last, and so on.
-
-With `X-Forwarded-For: 203.0.113.7, 198.51.100.2` and `X-Forwarded-Proto: https`, `/api/v1/client` answers:
-
-```json
-{"client":"198.51.100.2","scheme":"https"}
-```
-
-Uvicorn reads these headers itself with `--proxy-headers` and `--forwarded-allow-ips`, setting `request.client` and the URL's scheme.
-Thermite doesn't read them yet, and doesn't give the app the address of the connection either, so the headers are the only way to know the client.
-An app reachable without the gateway should not trust them at all.
-
-## HTTPS
-
-The gateway holds the certificate and talks HTTPS with clients, and the app speaks plain HTTP to the gateway, which suits Thermite, since its server has no TLS.
-The connection between them is inside your network, or on the same machine.
-
-The redirects Thermite sends, such as the trailing-slash redirect of [static files](../tutorial/static-files.md), give a path without a scheme or host, so the browser stays on `https://` and the gateway's host.
-Starlette writes a whole URL there, which is why a FastAPI app behind a gateway needs the forwarded scheme to redirect to `https://`.
-
-## The server behind a gateway
+The app still has to know the prefix, since the links it hands out have to go through the gateway.
+`Server::with_root_path` tells it, like uvicorn's `--root-path`, which FastAPI now recommends over `FastAPI(root_path=...)`:
 
 ```rust
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:main}}
 ```
+
+With it, a request for `/app` answers:
+
+```json
+{"message":"Hello World","root_path":"/api/v1"}
+```
+
+`RequestInfo::root_path` is FastAPI's `request.scope["root_path"]`.
+The prefix also goes in front of the URLs the app writes:
+
+- `base_url` and `url_for` on [`RequestInfo`](using-request-directly.md) give `http://example.com/api/v1/...`.
+- Swagger UI at `/docs`, reached as `/api/v1/docs`, loads the document from `/api/v1/openapi.json`, and so does ReDoc.
+- The document lists `/api/v1` first among its `servers`, so "Try it out" sends its requests through the gateway.
+
+The routes still match the path the gateway sends, so `/api/v1/app` sent straight to the app answers 404.
+In nginx, `proxy_pass http://app:8000/;` with a `/` after the address strips the `location`'s prefix; in Traefik a `StripPrefix` middleware does, and Kong strips the matched path by default.
+
+## The servers in the docs
+
+```rust
+{{#include ../../../docs_src/src/bin/behind_a_proxy.rs:servers}}
+```
+
+`App::server` adds an entry to the document's `servers`, FastAPI's `servers=[...]`, and Swagger UI offers each in a menu above the routes.
+The root path is put first, unless one of the servers already has its URL; `App::without_root_path_in_servers()` leaves it out, as `root_path_in_servers=False` does.
+
+## The client's address and scheme
+
+The app sees the gateway as its client, so the gateway sends the original client's address and scheme in headers, `X-Forwarded-For` and `X-Forwarded-Proto`.
+Anyone can send those headers, so the server believes them only from the gateways it is told to trust:
+
+```rust
+{{#include ../../../docs_src/src/bin/behind_a_proxy.rs:client}}
+```
+
+`with_trusted_proxies(TrustedProxies::new([...])?)` in `main` above takes addresses such as `127.0.0.1` and networks such as `10.0.0.0/8`, like uvicorn's `--forwarded-allow-ips`, and `TrustedProxies::any()` trusts every peer, for a server only the gateway can reach.
+A request from one of them gets its client and scheme from the headers, read as uvicorn reads them:
+
+- `X-Forwarded-For` lists every proxy a request went through, each appending the address it heard from, so the server walks it from the right and takes the first address that isn't a trusted proxy.
+- `X-Forwarded-Proto` sets the scheme when it is `http`, `https`, `ws` or `wss`.
+
+With `X-Forwarded-For: 203.0.113.7` and `X-Forwarded-Proto: https` from the gateway, `/client` answers:
+
+```json
+{"client":"203.0.113.7","scheme":"https","url":"https://example.com/api/v1/client"}
+```
+
+Uvicorn trusts `127.0.0.1` and `::1` by default; Thermite trusts no one until told, so an app reachable without the gateway can't be fooled by the headers.
+
+## HTTPS
+
+The gateway holds the certificate and talks HTTPS with clients, and the app speaks plain HTTP to the gateway, which suits Thermite, since its server has no TLS.
+With the gateway trusted, `X-Forwarded-Proto` makes `request.scheme()` `https`, so `url_for` writes `https://` links, and `HttpsRedirectMiddleware`, on [Advanced middleware](middleware.md#the-middleware-thermite-provides), lets the request through.
+
+## The server behind a gateway
 
 - `0.0.0.0` listens on every network interface, so a gateway in another container or machine can reach the app; `127.0.0.1` accepts only connections from the same machine.
 - `with_header_read_timeout(None)` turns off the header read timeout, which also closes idle keep-alive connections, so the gateway's pool of connections to the app stays open as long as the gateway wants; the gateway already protects the app from slow clients.
 - The [body limit](server-settings.md) still applies, and the gateway's own limit, such as nginx's `client_max_body_size` of 1 MiB by default, has to be at least as large.
 - [CORS](../tutorial/cors.md) and [GZip](../tutorial/middleware.md#gzip) are often done by the gateway, and then stay off in the app.
 
-`cargo run -p docs_src --bin behind_a_proxy` runs this page's app on port 8000 of every interface.
+`cargo run -p docs_src --bin behind_a_proxy` runs this page's app on port 8000 of every interface, under `/api/v1`.
 
 ## What is missing
 
-`root_path`, the `servers` list in the docs, reading the forwarded headers with a list of trusted proxies, the standard `Forwarded` header, and the connection's own address are not in Thermite yet.
+The standard `Forwarded` header, and server variables in a `servers` entry, are not in Thermite yet.
 
 ## Testing it
 
@@ -76,4 +96,5 @@ Starlette writes a whole URL there, which is why a FastAPI app behind a gateway 
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:test}}
 ```
 
-A test sends the headers a gateway would, and a request without them gets the app's defaults.
+`TestClient::with_root_path` sends each request as if through a gateway that stripped the prefix, like FastAPI's `TestClient(app, root_path=...)`.
+The forwarded headers are read by the server, not the app, so the second test starts a server on a free port and sends a real request, as the gateway would.

@@ -2,7 +2,7 @@ use http::StatusCode;
 use serde_json::{Value, json};
 
 use super::info::optional_entries;
-use super::{OpenApi, OpenApiError, Tag};
+use super::{ApiServer, OpenApi, OpenApiError, Tag};
 use crate::description::{Parameter, ResponseDescription};
 use crate::http_error::HttpError;
 use crate::router::{Operation, Router};
@@ -55,11 +55,12 @@ pub(super) fn build<'docs>(
             })?;
         paths[operation.path][operation.method.as_str().to_lowercase()] = Value::Object(described);
     }
-    let mut document = entries([
-        ("openapi", "3.1.0".into()),
-        ("info", info(openapi)),
-        ("paths", paths),
-    ]);
+    let mut document = entries([("openapi", "3.1.0".into()), ("info", info(openapi))]);
+    if !openapi.servers.is_empty() {
+        let servers = openapi.servers.iter().map(ApiServer::to_json).collect();
+        document.insert("servers".to_owned(), Value::Array(servers));
+    }
+    document.insert("paths".to_owned(), paths);
     let mut documented_components = JsonSchema::new();
     if !security_schemes.is_empty() {
         let security_schemes = security_schemes

@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinSet};
 
 use crate::background::{Task, take_background_tasks};
-use crate::connection::Connection;
+use crate::connection::{Connection, RootPath, TrustedProxies};
 use crate::handler::{RequestHandler, Response};
 use crate::http_error::HttpError;
 use crate::websocket::{Session, Shutdown, take_session};
@@ -89,6 +89,14 @@ pub struct Server {
     shutdown_timeout: Duration,
     header_read_timeout: Option<Duration>,
     body_limit: usize,
+    requests: RequestSettings,
+}
+
+// what the server tells each request about where it came from
+#[derive(Debug, Clone, Default)]
+struct RequestSettings {
+    root_path: Option<RootPath>,
+    trusted_proxies: TrustedProxies,
 }
 
 impl Server {
@@ -128,6 +136,7 @@ impl Server {
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
             header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
             body_limit: DEFAULT_BODY_LIMIT,
+            requests: RequestSettings::default(),
         }
     }
 
@@ -156,6 +165,29 @@ impl Server {
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
+        self
+    }
+
+    /// Tells the app it is served under `path`, a prefix the proxy in front strips before passing a request on, like uvicorn's `--root-path`.
+    ///
+    /// Routes still match the path the proxy sends, without the prefix, while the docs pages,
+    /// [`base_url`](crate::base_url) and `url_for` put it back, so the links they make go
+    /// through the proxy. A missing leading `/` is added and a trailing one dropped; `""` or
+    /// `"/"` is no prefix.
+    #[must_use]
+    pub fn with_root_path(mut self, path: impl AsRef<str>) -> Self {
+        self.requests.root_path = RootPath::new(path.as_ref());
+        self
+    }
+
+    /// Believes the `X-Forwarded-For` and `X-Forwarded-Proto` headers of requests from `proxies`, like uvicorn's `--forwarded-allow-ips`.
+    ///
+    /// A request from one of them gets its [client address](crate::client_address) and
+    /// [scheme](crate::scheme) from those headers. By default the server trusts no proxy,
+    /// where uvicorn trusts `127.0.0.1` and `::1`.
+    #[must_use]
+    pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
+        self.requests.trusted_proxies = proxies;
         self
     }
 
@@ -195,6 +227,7 @@ impl Server {
     ) -> Result<(), ServerError> {
         handler.startup().await.map_err(ServerError::Startup)?;
         let handler = Arc::new(handler);
+        let requests = Arc::new(self.requests.clone());
         let mut builder = http1::Builder::new();
         builder
             .timer(TokioTimer::new())
@@ -218,6 +251,7 @@ impl Server {
                             peer_address,
                             Arc::clone(&handler),
                             self.body_limit,
+                            &requests,
                         ));
                     }
                     Err(error) => {
@@ -273,6 +307,7 @@ fn serve_connection<Handler: RequestHandler>(
     peer_address: SocketAddr,
     handler: Arc<Handler>,
     body_limit: usize,
+    settings: &Arc<RequestSettings>,
 ) -> impl Future<Output = ()> + Send + 'static {
     let (sent, mut received) = mpsc::unbounded_channel::<Task>();
     let session_shutdown = shutdown.clone();
@@ -280,17 +315,21 @@ fn serve_connection<Handler: RequestHandler>(
     let server_address = stream
         .local_addr()
         .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
-    let connection = Connection {
-        client: peer_address,
-        server: server_address,
-    };
+    let settings = Arc::clone(settings);
     let service = service_fn(move |mut request: http::Request<Incoming>| {
         let handler = Arc::clone(&handler);
         let sent = sent.clone();
         let shutdown = session_shutdown.clone();
+        let mut connection = Connection::new(peer_address, server_address);
+        settings
+            .trusted_proxies
+            .apply(&mut connection, request.headers());
         connection.add_to(&mut request);
+        if let Some(root_path) = &settings.root_path {
+            root_path.add_to(&mut request);
+        }
         async move {
-            let access = AccessLog::start(peer_address, &request);
+            let access = AccessLog::start(connection.client, &request);
             let upgrade = request.extensions_mut().remove::<OnUpgrade>();
             let mut response = handle_request(&handler, request, body_limit).await;
             if let Some(access) = access {

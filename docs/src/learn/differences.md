@@ -56,7 +56,8 @@ Each item links to the page that explains it.
 
 - `CorsMiddleware` takes `allow_origin_fn(|origin| ...)` in place of `allow_origin_regex`, and the function must check the whole origin itself. An origin that isn't UTF-8 matches only `"*"`. [CORS](../tutorial/cors.md)
 - `GZipMiddleware` compresses an empty stream, into 20 bytes, where Starlette sends it as it is. [Middleware](../tutorial/middleware.md#gzip)
-- Starlette's `HTTPSRedirectMiddleware` and `TrustedHostMiddleware` aren't there, nor is a pure ASGI middleware that sees the body as it arrives. Middleware never sees a WebSocket handshake, so one checking hosts or credentials leaves the WebSocket routes open. [Advanced middleware](../advanced/middleware.md)
+- There is no pure ASGI middleware that sees the body as it arrives. A middleware sees a WebSocket handshake only when its `runs_on_handshakes` says so, as `TrustedHostMiddleware` and `HttpsRedirectMiddleware` do, so one written to check hosts or credentials leaves the WebSocket routes open unless it opts in. [Advanced middleware](../advanced/middleware.md)
+- `TrustedHostMiddleware` reads the `Host` header with the `http` crate's parser, which may accept a few hosts Starlette's pattern refuses, such as one with `_`.
 
 ## Static files
 
@@ -75,7 +76,8 @@ Each item links to the page that explains it.
 ## The request
 
 - A handler takes `RequestInfo` for what FastAPI's `request: Request` gives, without the body, and `Extension<T>` for a value a middleware stored, FastAPI's `request.state`. The client's address is a `SocketAddr`, so the test client reports `127.0.0.1:50000` where FastAPI's reports `testclient`. `url_for` percent-encodes the values, where Starlette puts them in as they are, and a mount can't be named for it yet. [Using the request directly](../advanced/using-request-directly.md)
-- Nor are `root_path`, the `servers` list in the docs, or reading the forwarded headers of trusted proxies. [Behind a proxy](../advanced/behind-a-proxy.md)
+- The root path is set on the server, as FastAPI now recommends, not on the app; FastAPI's deprecated `FastAPI(root_path=...)` also let a route match with the prefix in front, which Thermite never does. With no `servers` given, the root path's entry goes after `info` in the document, where FastAPI puts it last. [Behind a proxy](../advanced/behind-a-proxy.md)
+- The forwarded headers are read only from the proxies given, where uvicorn trusts `127.0.0.1` and `::1` by default. An `X-Forwarded-For` entry that isn't an IP address, such as `unknown`, leaves the client the proxy's address, where uvicorn reports `unknown`; trusted proxies are IP addresses or networks, not other names. The `Forwarded` header and server variables in `servers` aren't there yet.
 
 ## Lifespan and background tasks
 

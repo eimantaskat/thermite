@@ -7,19 +7,31 @@ use crate::websocket::is_handshake;
 
 mod cors;
 mod gzip;
+mod https_redirect;
+mod trusted_host;
 mod vary;
 
 pub use cors::CorsMiddleware;
 pub use gzip::GZipMiddleware;
+pub use https_redirect::HttpsRedirectMiddleware;
+pub use trusted_host::{InvalidHostPattern, TrustedHostMiddleware};
 
 /// Code that runs around every request, like a FastAPI `http` middleware.
 ///
 /// A closure taking the request and [`Next`] is one. It calls [`Next::run`] to pass the request
 /// on, and may change the request before and the response after, or answer by itself.
-/// WebSocket handshakes skip middleware, as in FastAPI.
+/// WebSocket handshakes skip a middleware, as they skip FastAPI's `http` middleware, unless it
+/// [runs on handshakes](Self::runs_on_handshakes).
 pub trait Middleware: Send + Sync + 'static {
     /// Answers `request`, calling `next` to pass it on.
     fn call(&self, request: Request, next: Next) -> impl Future<Output = Response> + Send;
+
+    /// Whether WebSocket handshakes pass through this middleware too, as through a Starlette ASGI middleware such as `TrustedHostMiddleware`; `false` by default.
+    ///
+    /// A response other than the `101` a WebSocket route answers denies the handshake.
+    fn runs_on_handshakes(&self) -> bool {
+        false
+    }
 }
 
 impl<Function, Output> Middleware for Function
@@ -73,6 +85,7 @@ pub trait Pipeline: Send + Sync + 'static {
 pub struct Next {
     pipeline: Arc<dyn BoxedPipeline>,
     remaining: usize,
+    handshake: bool,
 }
 
 impl Next {
@@ -81,15 +94,10 @@ impl Next {
         pipeline: &Arc<impl Pipeline>,
         request: Request,
     ) -> impl Future<Output = Response> + Send + 'static {
-        // like FastAPI's http middleware, which never sees a WebSocket
-        let remaining = if is_handshake(&request) {
-            0
-        } else {
-            pipeline.middleware_stack().0.len()
-        };
         let next = Self {
             pipeline: Arc::clone(pipeline) as Arc<dyn BoxedPipeline>,
-            remaining,
+            remaining: pipeline.middleware_stack().0.len(),
+            handshake: is_handshake(&request),
         };
         next.run(request)
     }
@@ -97,10 +105,20 @@ impl Next {
     /// Passes `request` to the next middleware, or to the endpoint after the last one.
     pub async fn run(mut self, request: Request) -> Response {
         let pipeline = Arc::clone(&self.pipeline);
-        let index = self.remaining.checked_sub(1);
-        match index.and_then(|index| pipeline.middleware_stack().0.get(index)) {
-            Some(middleware) => {
-                self.remaining -= 1;
+        let stack = pipeline
+            .middleware_stack()
+            .0
+            .get(..self.remaining)
+            .unwrap_or_default();
+        // like FastAPI's http middleware, which never sees a WebSocket
+        let next = stack
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, middleware)| !self.handshake || middleware.runs_on_handshakes_boxed());
+        match next {
+            Some((index, middleware)) => {
+                self.remaining = index;
                 middleware.call_boxed(request, self).await
             }
             None => pipeline.endpoint_boxed(request).await,
@@ -120,11 +138,17 @@ impl fmt::Debug for Next {
 // Middleware and Pipeline return impl Future, which rules out dyn, so storage goes through these
 trait BoxedMiddleware: Send + Sync + 'static {
     fn call_boxed(&self, request: Request, next: Next) -> BoxedResponseFuture<'_>;
+
+    fn runs_on_handshakes_boxed(&self) -> bool;
 }
 
 impl<Inner: Middleware> BoxedMiddleware for Inner {
     fn call_boxed(&self, request: Request, next: Next) -> BoxedResponseFuture<'_> {
         Box::pin(self.call(request, next))
+    }
+
+    fn runs_on_handshakes_boxed(&self) -> bool {
+        self.runs_on_handshakes()
     }
 }
 
@@ -217,6 +241,54 @@ mod tests {
         assert_eq!(
             *pipeline.events.lock().unwrap(),
             [
+                "outer before",
+                "inner before",
+                "endpoint",
+                "inner after",
+                "outer after"
+            ]
+        );
+    }
+
+    struct OnHandshakes;
+
+    impl Middleware for OnHandshakes {
+        async fn call(&self, request: Request, next: Next) -> Response {
+            let mut response = next.run(request).await;
+            response
+                .headers_mut()
+                .insert("x-seen", http::HeaderValue::from_static("yes"));
+            response
+        }
+
+        fn runs_on_handshakes(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_handshake_passes_only_the_middleware_that_runs_on_handshakes() {
+        let mut pipeline = Recording::new();
+        pipeline.wrap("inner");
+        pipeline.middleware.push(OnHandshakes);
+        pipeline.wrap("outer");
+        let pipeline = Arc::new(pipeline);
+        let handshake = http::Request::builder()
+            .uri("/chat")
+            .header(http::header::CONNECTION, "upgrade")
+            .header(http::header::UPGRADE, "websocket")
+            .body(Bytes::new())
+            .unwrap();
+
+        let response = Next::start(&pipeline, handshake).await;
+        let plain = Next::start(&pipeline, request("/items")).await;
+
+        assert_eq!(response.headers()["x-seen"], "yes");
+        assert_eq!(plain.headers()["x-seen"], "yes");
+        assert_eq!(
+            *pipeline.events.lock().unwrap(),
+            [
+                "endpoint",
                 "outer before",
                 "inner before",
                 "endpoint",

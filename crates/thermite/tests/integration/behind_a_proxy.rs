@@ -1,0 +1,202 @@
+use http::header::{HOST, LOCATION};
+use serde::Deserialize;
+use thermite::{
+    ApiServer, App, Error, HttpsRedirectMiddleware, Model, Path, RequestInfo, StatusCode,
+    TestClient, TestWebSocketError, TrustedHostMiddleware, TrustedProxies, Value, WebSocket,
+    WebSocketDisconnect, get, routes, websocket,
+};
+
+use crate::support::{RunningServer, TestResult};
+
+#[derive(Deserialize, Model)]
+struct ItemPath {
+    item_id: String,
+}
+
+#[get("/items/{item_id}")]
+async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<String, Error> {
+    Ok(format!(
+        "{} {} {} {} {} {}",
+        request.root_path(),
+        request.url(),
+        request.base_url(),
+        request.url_for("read_item", [("item_id", &item.item_id)])?,
+        request.url_for("chat", [("room", "lobby")])?,
+        request
+            .client()
+            .map(|client| client.to_string())
+            .unwrap_or_default(),
+    ))
+}
+
+#[derive(Deserialize, Model)]
+struct RoomPath {
+    room: String,
+}
+
+#[websocket("/rooms/{room}")]
+async fn chat(socket: WebSocket, Path(room): Path<RoomPath>) -> Result<(), WebSocketDisconnect> {
+    let mut connection = socket.accept().await?;
+    connection.send_text(room.room).await
+}
+
+fn app() -> Result<App, thermite::RouteError> {
+    App::new().routes(routes![read_item, chat])
+}
+
+#[tokio::test]
+async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResult {
+    let client = TestClient::start(app()?.server(ApiServer::new("https://stag.example.com")))
+        .await?
+        .with_root_path("/api/v1/");
+
+    let item = client.get("/items/5?q=1").send().await?;
+    let swagger = client.get("/docs").send().await?;
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+
+    assert_eq!(
+        item.text()?,
+        "/api/v1 http://testserver/api/v1/items/5?q=1 http://testserver/api/v1/ \
+         http://testserver/api/v1/items/5 ws://testserver/api/v1/rooms/lobby 127.0.0.1:50000"
+    );
+    assert!(swagger.text()?.contains(r#"url: "/api/v1/openapi.json","#));
+    assert_eq!(
+        document["servers"],
+        serde_json::json!([{ "url": "/api/v1" }, { "url": "https://stag.example.com" }])
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_root_path_can_stay_out_of_the_servers() -> TestResult {
+    let client = TestClient::start(app()?.without_root_path_in_servers())
+        .await?
+        .with_root_path("/api");
+
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+
+    assert_eq!(document.get("servers"), None);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_trusted_proxy_names_the_client_and_scheme() -> TestResult {
+    let proxies = TrustedProxies::new(["127.0.0.1", "::1"])?;
+    let server = RunningServer::start_with(app()?, |server| {
+        server.with_root_path("/api").with_trusted_proxies(proxies)
+    })
+    .await?;
+
+    let text = reqwest::Client::new()
+        .get(server.url("/items/5"))
+        .header(HOST, "example.com")
+        .header("x-forwarded-for", "1.2.3.4, 10.0.0.1")
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await?
+        .text()
+        .await?;
+
+    assert_eq!(
+        text,
+        "/api https://example.com/api/items/5 https://example.com/api/ \
+         https://example.com/api/items/5 wss://example.com/api/rooms/lobby 10.0.0.1:0"
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn the_server_believes_no_proxy_by_default() -> TestResult {
+    let server = RunningServer::start(app()?).await?;
+
+    let text = reqwest::Client::new()
+        .get(server.url("/items/5"))
+        .header(HOST, "example.com")
+        .header("x-forwarded-for", "1.2.3.4")
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await?
+        .text()
+        .await?;
+
+    assert!(
+        text.starts_with(" http://example.com/items/5 ") && text.contains(" 127.0.0.1:"),
+        "{text}"
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn trusted_host_refuses_other_hosts_websockets_included() -> TestResult {
+    let allowed =
+        TestClient::start(app()?.middleware(TrustedHostMiddleware::new(["testserver"])?)).await?;
+    let refusing =
+        TestClient::start(app()?.middleware(TrustedHostMiddleware::new(["example.com"])?)).await?;
+
+    let passed = allowed.get("/items/5").send().await?;
+    let mut socket = allowed.websocket("/rooms/lobby").connect().await?;
+    let refused = refusing.get("/items/5").send().await?;
+    let denied = refusing.websocket("/rooms/lobby").connect().await;
+
+    assert_eq!(passed.status(), StatusCode::OK);
+    assert_eq!(socket.receive_text().await?, "lobby");
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(refused.text()?, "Invalid host header");
+    let Err(TestWebSocketError::Denied(denial)) = denied else {
+        return Err("the handshake was accepted".into());
+    };
+    assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    allowed.stop().await;
+    refusing.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn https_redirect_sends_plain_requests_and_handshakes_to_their_secure_scheme() -> TestResult {
+    let client = TestClient::start(app()?.middleware(HttpsRedirectMiddleware::new()))
+        .await?
+        .with_root_path("/api");
+
+    let redirected = client.get("/items/5?q=1").send().await?;
+    let denied = client.websocket("/rooms/lobby").connect().await;
+
+    assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        redirected.headers()[LOCATION],
+        "https://testserver/api/items/5?q=1"
+    );
+    let Err(TestWebSocketError::Denied(denial)) = denied else {
+        return Err("the handshake was accepted".into());
+    };
+    assert_eq!(
+        denial.headers()[LOCATION],
+        "wss://testserver/api/rooms/lobby"
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn https_redirect_lets_through_what_a_trusted_proxy_says_is_https() -> TestResult {
+    let server = RunningServer::start_with(
+        app()?.middleware(HttpsRedirectMiddleware::new()),
+        |server| server.with_trusted_proxies(TrustedProxies::any()),
+    )
+    .await?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+
+    let secure = client
+        .get(server.url("/items/5"))
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await?;
+    let plain = client.get(server.url("/items/5")).send().await?;
+
+    assert_eq!(secure.status(), StatusCode::OK);
+    assert_eq!(plain.status(), StatusCode::TEMPORARY_REDIRECT);
+    server.stop().await
+}

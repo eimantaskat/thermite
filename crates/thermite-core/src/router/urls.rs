@@ -2,7 +2,7 @@ use std::fmt::{self, Display};
 use std::sync::Arc;
 
 use super::path::{PathPattern, Segment};
-use crate::connection::base_url;
+use crate::connection::{Protocol, base_url_for};
 use crate::parse::percent_encode;
 
 // what a path segment may hold as it is, beside the unreserved characters, apart from `/`
@@ -38,6 +38,7 @@ pub struct RouteUrls(Arc<[NamedPath]>);
 struct NamedPath {
     name: String,
     pattern: PathPattern,
+    protocol: Protocol,
 }
 
 impl NamedPath {
@@ -53,14 +54,15 @@ impl NamedPath {
 
 impl RouteUrls {
     pub(crate) fn new<'route>(
-        routes: impl IntoIterator<Item = (&'route str, &'route PathPattern)>,
+        routes: impl IntoIterator<Item = (&'route str, &'route PathPattern, Protocol)>,
     ) -> Self {
         Self(
             routes
                 .into_iter()
-                .map(|(name, pattern)| NamedPath {
+                .map(|(name, pattern, protocol)| NamedPath {
                     name: name.to_owned(),
                     pattern: pattern.clone(),
+                    protocol,
                 })
                 .collect(),
         )
@@ -81,6 +83,14 @@ impl RouteUrls {
         name: &str,
         parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
     ) -> Result<String, UrlForError> {
+        self.find(name, parameters).map(|(_, path)| path)
+    }
+
+    fn find<'parameter, Value: Display>(
+        &self,
+        name: &str,
+        parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
+    ) -> Result<(&NamedPath, String), UrlForError> {
         let given: Vec<(&str, String)> = parameters
             .into_iter()
             .map(|(parameter, value)| (parameter, value.to_string()))
@@ -116,10 +126,12 @@ impl RouteUrls {
             };
             path.push_str(&percent_encode(value, SEGMENT_SAFE));
         }
-        Ok(path)
+        Ok((route, path))
     }
 
     /// The absolute URL of the route named `name`, like Starlette's `request.url_for`: the [`path_for`](Self::path_for) after the request's [`base_url`](crate::base_url).
+    ///
+    /// A WebSocket route's URL starts with `ws://`, or `wss://` when the request came over `https`.
     ///
     /// # Errors
     ///
@@ -130,8 +142,8 @@ impl RouteUrls {
         name: &str,
         parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
     ) -> Result<String, UrlForError> {
-        let path = self.path_for(name, parameters)?;
-        let base = base_url(request);
+        let (route, path) = self.find(name, parameters)?;
+        let base = base_url_for(request, route.protocol);
         Ok(format!("{}{path}", base.trim_end_matches('/')))
     }
 }
@@ -188,7 +200,14 @@ mod tests {
             .iter()
             .map(|(name, path)| (*name, PathPattern::parse(path).unwrap()))
             .collect();
-        RouteUrls::new(patterns.iter().map(|(name, pattern)| (*name, pattern)))
+        RouteUrls::new(patterns.iter().map(|(name, pattern)| {
+            let protocol = if name.starts_with("ws_") {
+                Protocol::WebSocket
+            } else {
+                Protocol::Http
+            };
+            (*name, pattern, protocol)
+        }))
     }
 
     fn urls() -> RouteUrls {
@@ -198,6 +217,7 @@ mod tests {
             ("read_user", "/users/{user_id}/items/{item_id}"),
             ("root", "/"),
             ("cafe", "/caf\u{e9} menu/{dish}/"),
+            ("ws_chat", "/chat/{room}"),
         ])
     }
 
@@ -333,6 +353,12 @@ mod tests {
         assert_eq!(
             urls().url_for::<_, &str>(&request, "root", []).unwrap(),
             "http://example.com:8080/"
+        );
+        assert_eq!(
+            urls()
+                .url_for(&request, "ws_chat", [("room", "a")])
+                .unwrap(),
+            "ws://example.com:8080/chat/a"
         );
     }
 }

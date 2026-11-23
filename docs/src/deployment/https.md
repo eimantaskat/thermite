@@ -41,4 +41,4 @@ The complete app can also turn the timeout off with `HEADER_READ_TIMEOUT_SECONDS
 
 ## What the app sees
 
-Requests arrive from Caddy's address, over HTTP/1.1, with the client's address in `X-Forwarded-For` and the scheme in `X-Forwarded-Proto`, which [Behind a proxy](../advanced/behind-a-proxy.md#the-clients-address-and-scheme) shows how to read.
+Requests arrive from Caddy's address, over HTTP/1.1, with the client's address in `X-Forwarded-For` and the scheme in `X-Forwarded-Proto`, which the server reads once Caddy is among its trusted proxies, as [Behind a proxy](../advanced/behind-a-proxy.md#the-clients-address-and-scheme) shows.

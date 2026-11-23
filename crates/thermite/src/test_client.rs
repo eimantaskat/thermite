@@ -81,6 +81,15 @@ impl TestClient {
         self
     }
 
+    /// Sends every request as if through a proxy that strips `path`, as [`Server::with_root_path`](crate::Server::with_root_path) sets it, like FastAPI's `TestClient(app, root_path=...)`.
+    ///
+    /// Requests still name the paths without the prefix.
+    #[must_use]
+    pub fn with_root_path(mut self, path: impl AsRef<str>) -> Self {
+        self.server = self.server.with_root_path(path);
+        self
+    }
+
     /// Answers a panic in a handler with the server's 500, instead of failing the test with it.
     #[must_use]
     pub fn catch_panics(mut self) -> Self {

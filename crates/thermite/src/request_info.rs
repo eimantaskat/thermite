@@ -4,7 +4,10 @@ use std::future::{Future, ready};
 use std::net::SocketAddr;
 
 use http::{HeaderMap, Method, Uri};
-use thermite_core::{Arguments, Request, RouteUrls, UrlForError, base_url, client_address};
+use thermite_core::{
+    Arguments, Request, RouteUrls, UrlForError, base_url, client_address, request_url, root_path,
+    scheme,
+};
 
 use crate::extract::FromRequest;
 
@@ -71,10 +74,31 @@ impl RequestInfo {
         self.0.headers()
     }
 
+    /// The whole URL of the request, like Starlette's `request.url`: the [`base_url`](Self::base_url), then the path and query.
+    #[must_use]
+    pub fn url(&self) -> String {
+        request_url(&self.0)
+    }
+
+    /// The scheme the client used: `http` or `https`, or `ws` or `wss` for a WebSocket handshake, like Starlette's `request.url.scheme`.
+    ///
+    /// It is `https` only when a [trusted proxy](crate::TrustedProxies) says so.
+    #[must_use]
+    pub fn scheme(&self) -> &'static str {
+        scheme(&self.0)
+    }
+
+    /// The prefix the proxy in front strips, like Starlette's `request.scope["root_path"]`: empty, or the path [`Server::with_root_path`](crate::Server::with_root_path) sets.
+    #[must_use]
+    pub fn root_path(&self) -> &str {
+        root_path(&self.0)
+    }
+
     /// The address of the client, like Starlette's `request.client`.
     ///
-    /// A [`TestClient`](crate::TestClient) reports `127.0.0.1:50000`. `None` when no server
-    /// received the request.
+    /// A [`TestClient`](crate::TestClient) reports `127.0.0.1:50000`, and behind a
+    /// [trusted proxy](crate::TrustedProxies) it is the address the proxy names. `None` when no
+    /// server received the request.
     #[must_use]
     pub fn client(&self) -> Option<SocketAddr> {
         client_address(&self.0)
@@ -88,7 +112,7 @@ impl RequestInfo {
         self.0.extensions().get::<T>()
     }
 
-    /// The URL the app is served at, like Starlette's `request.base_url`: `http://` and the `Host` header, ending with `/`.
+    /// The URL the app is served at, like Starlette's `request.base_url`: the scheme, the `Host` header and the root path, ending with `/`.
     #[must_use]
     pub fn base_url(&self) -> String {
         base_url(&self.0)
@@ -159,5 +183,7 @@ mod tests {
         );
         assert_eq!(request.client(), None);
         assert_eq!(request.base_url(), "http://localhost/");
+        assert_eq!(request.url(), "http://localhost/");
+        assert_eq!((request.scheme(), request.root_path()), ("http", ""));
     }
 }

@@ -14,6 +14,7 @@ use http::header::ALLOW;
 use http::{HeaderValue, Method, StatusCode};
 
 use crate::arguments::Arguments;
+use crate::connection::Protocol;
 use crate::description::{
     BodyEncoding, OperationDocs, Parameter, ResponseDescription, RouteDescription,
 };
@@ -215,14 +216,12 @@ impl Router {
     /// The HTTP routes come first, in the order added, then the WebSocket routes.
     #[must_use]
     pub fn urls(&self) -> RouteUrls {
-        let routes = self
-            .routes
-            .iter()
-            .filter_map(|(_, pattern, route)| Some((route.name.as_deref()?, pattern)));
-        let websockets = self
-            .websockets
-            .iter()
-            .filter_map(|(_, pattern, route)| Some((route.name.as_deref()?, pattern)));
+        let routes = self.routes.iter().filter_map(|(_, pattern, route)| {
+            Some((route.name.as_deref()?, pattern, Protocol::Http))
+        });
+        let websockets = self.websockets.iter().filter_map(|(_, pattern, route)| {
+            Some((route.name.as_deref()?, pattern, Protocol::WebSocket))
+        });
         RouteUrls::new(routes.chain(websockets))
     }
 

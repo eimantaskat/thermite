@@ -73,6 +73,9 @@ What changes on the way:
 | `app.include_router(router)` | `App::include_router(router)?` |
 | `uvicorn main:app` | `Server::bind(address).await?.serve(app).await?`, [Server settings](../advanced/server-settings.md) |
 | `uvicorn --workers 4` | Nothing to set: one process runs a thread per core, [Concurrency and async](concurrency.md) |
+| `uvicorn --root-path /api/v1`, `TestClient(app, root_path=...)` | `Server::with_root_path("/api/v1")`, `TestClient::with_root_path(...)`, [Behind a proxy](../advanced/behind-a-proxy.md) |
+| `uvicorn --forwarded-allow-ips` | `Server::with_trusted_proxies(TrustedProxies::new([...])?)`, off by default |
+| `servers=[{"url": ..., "description": ...}]`, `root_path_in_servers=False` | `.server(ApiServer::new(url).description(...))`, `.without_root_path_in_servers()` |
 
 ## Requests
 
@@ -90,6 +93,7 @@ What changes on the way:
 | `UploadFile` | `UploadFile` as a field of a `Form<T>` model, [Request files](../tutorial/request-files.md) |
 | `request: Request` | `request: RequestInfo`, or a `FromRequest` of your own, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.client`, `request.url_for(...)` | `request.client()`, `request.url_for(name, [(parameter, value)])`, [Using the request directly](../advanced/using-request-directly.md) |
+| `request.url`, `request.url.scheme`, `request.scope["root_path"]` | `request.url()`, `request.scheme()`, `request.root_path()` |
 | `request.state.user` | `Extension<User>`, [Using the request directly](../advanced/using-request-directly.md) |
 
 ## Responses and errors
@@ -137,6 +141,7 @@ What changes on the way:
 | `@app.middleware("http")` | `App::middleware(\|request: Request, next: Next\| ...)`, [Middleware](../tutorial/middleware.md) |
 | A Starlette `BaseHTTPMiddleware` class | A type implementing `Middleware`, [Advanced middleware](../advanced/middleware.md) |
 | `CORSMiddleware`, `GZipMiddleware` | `CorsMiddleware`, [CORS](../tutorial/cors.md); `GZipMiddleware`, [Middleware](../tutorial/middleware.md#gzip) |
+| `TrustedHostMiddleware`, `HTTPSRedirectMiddleware` | `TrustedHostMiddleware::new([...])?`, `HttpsRedirectMiddleware::new()`, [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) |
 | `BackgroundTasks` | `BackgroundTasks`, [Background tasks](../tutorial/background-tasks.md) |
 | `app.state`, a module-level global | `App::state(value)` and `State<T>` |
 | `lifespan=` | A `Resource` added with `App::resource::<T>()`, [Lifespan events](../advanced/events.md) |

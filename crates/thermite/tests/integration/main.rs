@@ -1,5 +1,6 @@
 mod app;
 mod background_tasks;
+mod behind_a_proxy;
 mod body_decoding;
 mod cors;
 #[cfg(all(feature = "chrono", feature = "uuid"))]

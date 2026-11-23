@@ -1,18 +1,22 @@
 mod document;
 mod info;
 mod redoc;
+mod servers;
 mod swagger;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, Method, StatusCode};
+use serde_json::Value;
 
+use crate::connection::root_path;
 use crate::description::ResponseDescription;
 use crate::handler::{Request, Response};
 use crate::route_error::SchemaProblem;
 use crate::router::Router;
 use crate::websocket::is_handshake;
 pub use info::{Contact, ExternalDocs, License, Tag};
+pub use servers::ApiServer;
 
 /// Why the OpenAPI document or docs page could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -88,6 +92,8 @@ pub struct OpenApi {
     contact: Option<Contact>,
     license: Option<License>,
     tags: Vec<Tag>,
+    servers: Vec<ApiServer>,
+    root_path_in_servers: bool,
     openapi_path: Option<String>,
     docs_path: Option<String>,
     redoc_path: Option<String>,
@@ -105,6 +111,8 @@ impl Default for OpenApi {
             contact: None,
             license: None,
             tags: Vec::new(),
+            servers: Vec::new(),
+            root_path_in_servers: true,
             openapi_path: Some("/openapi.json".to_owned()),
             docs_path: Some("/docs".to_owned()),
             redoc_path: Some("/redoc".to_owned()),
@@ -185,6 +193,23 @@ impl OpenApi {
         self
     }
 
+    /// Lists `server` in the docs after those added before it, like an entry of FastAPI's `servers`.
+    #[must_use]
+    pub fn server(mut self, server: ApiServer) -> Self {
+        self.servers.push(server);
+        self
+    }
+
+    /// Leaves the [root path](crate::Server::with_root_path) out of the servers the docs list, like FastAPI's `root_path_in_servers=False`.
+    ///
+    /// By default a request with a root path gets a document listing it first among the servers,
+    /// so Swagger UI sends its requests through the proxy.
+    #[must_use]
+    pub fn without_root_path_in_servers(mut self) -> Self {
+        self.root_path_in_servers = false;
+        self
+    }
+
     /// Serves the document at `path` in place of `/openapi.json`.
     #[must_use]
     pub fn openapi_path(mut self, path: impl Into<String>) -> Self {
@@ -239,9 +264,15 @@ impl OpenApi {
 }
 
 /// The document and docs pages of one router, built once, since its routes no longer change.
+///
+/// A request with a [root path](crate::root_path) gets them with the prefix put in, as FastAPI
+/// writes them for each request.
 #[derive(Debug, Default)]
 pub struct Docs {
     pages: Vec<Page>,
+    title: String,
+    openapi_path: String,
+    root_path_in_servers: bool,
 }
 
 // a docs page made from the app's title and the path of the document it reads
@@ -250,8 +281,24 @@ type ViewerPage = fn(&str, &str) -> String;
 #[derive(Debug)]
 struct Page {
     path: String,
-    content_type: &'static str,
+    // what a request without a root path gets
     body: Bytes,
+    content: Content,
+}
+
+#[derive(Debug)]
+enum Content {
+    Viewer(ViewerPage),
+    Document(Value),
+}
+
+impl Content {
+    fn content_type(&self) -> &'static str {
+        match self {
+            Self::Viewer(_) => "text/html; charset=utf-8",
+            Self::Document(_) => "application/json",
+        }
+    }
 }
 
 impl Docs {
@@ -279,17 +326,23 @@ impl Docs {
                 }
                 pages.push(Page {
                     path,
-                    content_type: "text/html; charset=utf-8",
                     body: page(&openapi.title, &openapi_path).into(),
+                    content: Content::Viewer(page),
                 });
             }
         }
+        let document = document::build(openapi, router)?;
         pages.push(Page {
-            body: document::build(openapi, router)?.to_string().into(),
-            path: openapi_path,
-            content_type: "application/json",
+            body: document.to_string().into(),
+            path: openapi_path.clone(),
+            content: Content::Document(document),
         });
-        let docs = Self { pages };
+        let docs = Self {
+            pages,
+            title: openapi.title.clone(),
+            openapi_path,
+            root_path_in_servers: openapi.root_path_in_servers,
+        };
         docs.reject_shadowed_routes(router)?;
         Ok(docs)
     }
@@ -321,11 +374,28 @@ impl Docs {
             .pages
             .iter()
             .find(|page| page.path == request.uri().path())?;
-        let mut response = Response::new(page.body.clone().into());
-        response
-            .headers_mut()
-            .insert(CONTENT_TYPE, HeaderValue::from_static(page.content_type));
+        let mut response = Response::new(self.body(page, root_path(request)).into());
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static(page.content.content_type()),
+        );
         Some(response)
+    }
+
+    // FastAPI's docs routes read the root path of each request, so the links go through the proxy
+    fn body(&self, page: &Page, root_path: &str) -> Bytes {
+        match &page.content {
+            _ if root_path.is_empty() => page.body.clone(),
+            Content::Viewer(viewer) => {
+                viewer(&self.title, &format!("{root_path}{}", self.openapi_path)).into()
+            }
+            Content::Document(document) if self.root_path_in_servers => {
+                servers::with_root_path_server(document, root_path)
+                    .to_string()
+                    .into()
+            }
+            Content::Document(_) => page.body.clone(),
+        }
     }
 }
 
@@ -510,6 +580,81 @@ mod tests {
                 })
             );
         }
+    }
+
+    fn body(response: &Response) -> String {
+        String::from_utf8(response.body().as_bytes().unwrap().to_vec()).unwrap()
+    }
+
+    fn under_root_path(method: Method, path: &str) -> Request {
+        let mut request = request(method, path);
+        crate::connection::RootPath::new("/api/v1")
+            .unwrap()
+            .add_to(&mut request);
+        request
+    }
+
+    #[test]
+    fn puts_the_root_path_in_the_pages_and_first_among_the_servers() {
+        let docs = docs(&OpenApi::new().server(ApiServer::new("https://stag.example.com")));
+
+        let swagger = body(
+            &docs
+                .respond(&under_root_path(Method::GET, "/docs"))
+                .unwrap(),
+        );
+        let redoc = body(
+            &docs
+                .respond(&under_root_path(Method::GET, "/redoc"))
+                .unwrap(),
+        );
+        let document: Value = serde_json::from_str(&body(
+            &docs
+                .respond(&under_root_path(Method::GET, "/openapi.json"))
+                .unwrap(),
+        ))
+        .unwrap();
+        let plain: Value = serde_json::from_str(&body(
+            &docs
+                .respond(&request(Method::GET, "/openapi.json"))
+                .unwrap(),
+        ))
+        .unwrap();
+
+        assert!(
+            swagger.contains(r#"url: "/api/v1/openapi.json","#),
+            "{swagger}"
+        );
+        assert!(
+            redoc.contains(r#"spec-url="/api/v1/openapi.json""#),
+            "{redoc}"
+        );
+        assert_eq!(
+            document["servers"],
+            serde_json::json!([{ "url": "/api/v1" }, { "url": "https://stag.example.com" }])
+        );
+        assert_eq!(
+            plain["servers"],
+            serde_json::json!([{ "url": "https://stag.example.com" }])
+        );
+        assert!(
+            body(&docs.respond(&request(Method::GET, "/docs")).unwrap())
+                .contains(r#"url: "/openapi.json","#)
+        );
+    }
+
+    #[test]
+    fn can_leave_the_root_path_out_of_the_servers() {
+        let docs = docs(&OpenApi::new().without_root_path_in_servers());
+
+        let document: Value = serde_json::from_str(&body(
+            &docs
+                .respond(&under_root_path(Method::GET, "/openapi.json"))
+                .unwrap(),
+        ))
+        .unwrap();
+
+        assert_eq!(document.get("servers"), None);
     }
 
     #[test]

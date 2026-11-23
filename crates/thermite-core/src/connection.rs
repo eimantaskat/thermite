@@ -1,7 +1,16 @@
+mod root_path;
+mod trusted_proxies;
+
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use http::header::HOST;
 use http::uri::Authority;
+
+use crate::websocket::is_handshake;
+
+pub(crate) use root_path::RootPath;
+pub use trusted_proxies::{InvalidProxy, TrustedProxies};
 
 // what the in-process server reports, standing in for a socket: Starlette's test client port, on the loopback address
 pub(crate) const IN_PROCESS_CLIENT: SocketAddr =
@@ -9,14 +18,58 @@ pub(crate) const IN_PROCESS_CLIENT: SocketAddr =
 pub(crate) const IN_PROCESS_SERVER: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80);
 
+// whether the client reached the app over TLS, which only a trusted proxy can say, since the server speaks plain HTTP
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Scheme {
+    #[default]
+    Http,
+    Https,
+}
+
+impl Scheme {
+    // the port Starlette leaves out of a URL with this scheme
+    fn default_port(self) -> u16 {
+        match self {
+            Self::Http => 80,
+            Self::Https => 443,
+        }
+    }
+}
+
+// what a URL is for, which Starlette writes with http:// or ws://
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Http,
+    WebSocket,
+}
+
+impl Protocol {
+    fn of<Body>(request: &http::Request<Body>) -> Self {
+        if is_handshake(request) {
+            Self::WebSocket
+        } else {
+            Self::Http
+        }
+    }
+}
+
 // the two ends of the connection a request came on, put in its extensions by the server
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Connection {
     pub(crate) client: SocketAddr,
     pub(crate) server: SocketAddr,
+    pub(crate) scheme: Scheme,
 }
 
 impl Connection {
+    pub(crate) fn new(client: SocketAddr, server: SocketAddr) -> Self {
+        Self {
+            client,
+            server,
+            scheme: Scheme::Http,
+        }
+    }
+
     pub(crate) fn add_to<Body>(self, request: &mut http::Request<Body>) {
         request.extensions_mut().insert(self);
     }
@@ -25,7 +78,8 @@ impl Connection {
 /// The address of the client that sent `request`, like Starlette's `request.client`.
 ///
 /// It is the peer of the connection, or `127.0.0.1:50000` for a request sent in process, as
-/// by a test client. `None` for a request no server received, such as one built in a test.
+/// by a test client. Behind a [trusted proxy](TrustedProxies), it is the address the proxy
+/// names in `X-Forwarded-For`. `None` for a request no server received, such as one built in a test.
 ///
 /// ```
 /// use thermite_core::client_address;
@@ -41,10 +95,57 @@ pub fn client_address<Body>(request: &http::Request<Body>) -> Option<SocketAddr>
         .map(|connection| connection.client)
 }
 
-/// The URL the app is served at for `request`, like Starlette's `request.base_url`: `http://` and the `Host` header, ending with `/`.
+/// The scheme the client used, like Starlette's `request.url.scheme`: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
+///
+/// It is `https` only when a [trusted proxy](TrustedProxies) says so in `X-Forwarded-Proto`,
+/// since the server itself speaks plain HTTP.
+///
+/// ```
+/// use thermite_core::scheme;
+///
+/// assert_eq!(scheme(&http::Request::new(())), "http");
+/// ```
+#[must_use]
+pub fn scheme<Body>(request: &http::Request<Body>) -> &'static str {
+    scheme_for(request, Protocol::of(request))
+}
+
+// Starlette picks the scheme of a URL by its protocol and whether the request was secure
+fn scheme_for<Body>(request: &http::Request<Body>, protocol: Protocol) -> &'static str {
+    let secure = request
+        .extensions()
+        .get::<Connection>()
+        .is_some_and(|connection| connection.scheme == Scheme::Https);
+    match (protocol, secure) {
+        (Protocol::Http, false) => "http",
+        (Protocol::Http, true) => "https",
+        (Protocol::WebSocket, false) => "ws",
+        (Protocol::WebSocket, true) => "wss",
+    }
+}
+
+/// The prefix a proxy strips before passing the request on, like Starlette's `request.scope["root_path"]`, set by [`Server::with_root_path`](crate::Server::with_root_path).
+///
+/// Empty when there is none; otherwise it starts with `/` and doesn't end with one.
+///
+/// ```
+/// use thermite_core::root_path;
+///
+/// assert_eq!(root_path(&http::Request::new(())), "");
+/// ```
+#[must_use]
+pub fn root_path<Body>(request: &http::Request<Body>) -> &str {
+    request
+        .extensions()
+        .get::<RootPath>()
+        .map_or("", RootPath::as_str)
+}
+
+/// The URL the app is served at for `request`, like Starlette's `request.base_url`: the [`scheme`], the `Host` header and the [`root_path`], ending with `/`.
 ///
 /// Without a `Host` header, or with one that is not a host and port, the server's own address
-/// stands in for it, without the port when it is 80, as Starlette does; with neither, `localhost`.
+/// stands in for it, without the port when it is the scheme's default, 80 or 443, as Starlette
+/// does; with neither, `localhost`.
 ///
 /// ```
 /// use thermite_core::base_url;
@@ -57,26 +158,82 @@ pub fn client_address<Body>(request: &http::Request<Body>) -> Option<SocketAddr>
 /// ```
 #[must_use]
 pub fn base_url<Body>(request: &http::Request<Body>) -> String {
-    let host = request
-        .headers()
-        .get(HOST)
-        .and_then(|host| host.to_str().ok())
-        .filter(|host| !host.contains('@') && host.parse::<Authority>().is_ok());
-    match (host, request.extensions().get::<Connection>()) {
-        (Some(host), _) => format!("http://{host}/"),
-        (None, Some(connection)) => {
-            // to_string brackets an IPv6 address, which the URL needs with or without the port
-            let server = connection.server.to_string();
-            let server = server.strip_suffix(":80").unwrap_or(&server);
-            format!("http://{server}/")
-        }
-        (None, None) => "http://localhost/".to_owned(),
+    base_url_for(request, Protocol::of(request))
+}
+
+// the base URL with the scheme of an HTTP or a WebSocket URL, as Starlette's url_for writes each
+pub(crate) fn base_url_for<Body>(request: &http::Request<Body>, protocol: Protocol) -> String {
+    let host = host(request).unwrap_or(Cow::Borrowed("localhost"));
+    format!(
+        "{}://{host}{}/",
+        scheme_for(request, protocol),
+        root_path(request)
+    )
+}
+
+/// The whole URL of `request`, like Starlette's `request.url`: the [`base_url`] without its last `/`, then the path and query.
+///
+/// ```
+/// use thermite_core::request_url;
+///
+/// let request = http::Request::builder()
+///     .uri("/items?q=1")
+///     .header("host", "example.com")
+///     .body(())?;
+/// assert_eq!(request_url(&request), "http://example.com/items?q=1");
+/// # Ok::<(), http::Error>(())
+/// ```
+#[must_use]
+pub fn request_url<Body>(request: &http::Request<Body>) -> String {
+    let host = host(request).unwrap_or(Cow::Borrowed("localhost"));
+    url_with(request, scheme(request), &host)
+}
+
+// the URL of the request with `scheme` and `host` in place of its own, as Starlette's URL.replace writes it
+pub(crate) fn url_with<Body>(request: &http::Request<Body>, scheme: &str, host: &str) -> String {
+    let path_and_query = request
+        .uri()
+        .path_and_query()
+        .map_or("/", |path_and_query| path_and_query.as_str());
+    format!("{scheme}://{host}{}{path_and_query}", root_path(request))
+}
+
+// the Host header and its parsed form, when it is a host and an optional numeric port, as Starlette's parse_host_header asks
+pub(crate) fn host_header<Body>(request: &http::Request<Body>) -> Option<(&str, Authority)> {
+    let header = request.headers().get(HOST)?.to_str().ok()?;
+    if header.contains('@') {
+        return None;
     }
+    let authority: Authority = header.parse().ok()?;
+    // http keeps a port it can't read as none, so what follows the host is checked here
+    let port = header.get(authority.host().len()..).unwrap_or_default();
+    let numeric_port = port.is_empty()
+        || port.strip_prefix(':').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    numeric_port.then_some((header, authority))
+}
+
+// the Host header when it is a host and port, else the server's address, as Starlette's URL reads the scope
+pub(crate) fn host<Body>(request: &http::Request<Body>) -> Option<Cow<'_, str>> {
+    if let Some((header, _)) = host_header(request) {
+        return Some(Cow::Borrowed(header));
+    }
+    let connection = request.extensions().get::<Connection>()?;
+    // to_string brackets an IPv6 address, which the URL needs with or without the port
+    let server = connection.server.to_string();
+    let default_port = format!(":{}", connection.scheme.default_port());
+    Some(Cow::Owned(match server.strip_suffix(&default_port) {
+        Some(without_port) => without_port.to_owned(),
+        None => server,
+    }))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use http::header::{CONNECTION, UPGRADE};
+
     use super::*;
 
     fn received(host: Option<&str>, server: SocketAddr) -> http::Request<()> {
@@ -85,11 +242,7 @@ mod tests {
             builder = builder.header(HOST, host);
         }
         let mut request = builder.body(()).unwrap();
-        Connection {
-            client: IN_PROCESS_CLIENT,
-            server,
-        }
-        .add_to(&mut request);
+        Connection::new(IN_PROCESS_CLIENT, server).add_to(&mut request);
         request
     }
 
@@ -124,7 +277,7 @@ mod tests {
     fn ignores_a_host_header_that_is_not_a_host_and_port() {
         let server = "10.0.0.1:8000".parse().unwrap();
 
-        for host in ["evil.com/phish?", "user@evil.com", "a b"] {
+        for host in ["evil.com/phish?", "user@evil.com", "a b", "evil.com:x"] {
             assert_eq!(
                 base_url(&received(Some(host), server)),
                 "http://10.0.0.1:8000/",
@@ -135,5 +288,57 @@ mod tests {
             base_url(&received(Some("[::1]:8080"), server)),
             "http://[::1]:8080/"
         );
+    }
+
+    #[test]
+    fn puts_the_scheme_and_root_path_in_the_urls() {
+        let mut request = received(Some("example.com"), IN_PROCESS_SERVER);
+        *request.uri_mut() = "/items/5?q=1".parse().unwrap();
+        request
+            .extensions_mut()
+            .get_mut::<Connection>()
+            .unwrap()
+            .scheme = Scheme::Https;
+        RootPath::new("/api/v1").unwrap().add_to(&mut request);
+
+        assert_eq!(scheme(&request), "https");
+        assert_eq!(root_path(&request), "/api/v1");
+        assert_eq!(base_url(&request), "https://example.com/api/v1/");
+        assert_eq!(
+            request_url(&request),
+            "https://example.com/api/v1/items/5?q=1"
+        );
+    }
+
+    #[test]
+    fn drops_the_default_port_of_the_scheme_from_the_server_address() {
+        let secure = |server: &str| {
+            let mut request = received(None, server.parse().unwrap());
+            request
+                .extensions_mut()
+                .get_mut::<Connection>()
+                .unwrap()
+                .scheme = Scheme::Https;
+            base_url(&request)
+        };
+
+        assert_eq!(secure("10.0.0.1:443"), "https://10.0.0.1/");
+        assert_eq!(secure("10.0.0.1:80"), "https://10.0.0.1:80/");
+    }
+
+    #[test]
+    fn a_handshake_has_a_websocket_scheme() {
+        let mut request = http::Request::builder()
+            .header(CONNECTION, "upgrade")
+            .header(UPGRADE, "websocket")
+            .body(())
+            .unwrap();
+
+        assert_eq!(scheme(&request), "ws");
+        let mut connection = Connection::new(IN_PROCESS_CLIENT, IN_PROCESS_SERVER);
+        connection.scheme = Scheme::Https;
+        connection.add_to(&mut request);
+        assert_eq!(scheme(&request), "wss");
+        assert_eq!(request_url(&request), "wss://127.0.0.1:80/");
     }
 }

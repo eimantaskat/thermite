@@ -2,7 +2,7 @@
 
 The [tutorial's middleware](../tutorial/middleware.md) is an `async fn`.
 A middleware with settings of its own is a type instead, the way Starlette's middleware are classes that `app.add_middleware` builds with keyword arguments.
-This page writes Starlette's `TrustedHostMiddleware`, which Thermite doesn't provide, as an example.
+This page writes one, a switch that answers 503 while the app is down for maintenance, and then shows the middleware Thermite provides.
 
 ```rust
 {{#include ../../../docs_src/src/bin/custom_middleware.rs:imports}}
@@ -14,23 +14,18 @@ This page writes Starlette's `TrustedHostMiddleware`, which Thermite doesn't pro
 {{#include ../../../docs_src/src/bin/custom_middleware.rs:middleware}}
 ```
 
-A middleware is any type that implements the `Middleware` trait, whose one method, `call`, takes the request and `next`, as the `async fn` did.
-The difference is `&self`: `call` can read the middleware's own settings, here the hosts it trusts.
+A middleware is any type that implements the `Middleware` trait, whose one required method, `call`, takes the request and `next`, as the `async fn` did.
+The difference is `&self`: `call` can read the middleware's own settings, here the paths that stay open and the `Retry-After` it sends.
 An `async fn(Request, Next) -> Response` is a middleware because Thermite implements the trait for every function of that shape.
 
 A trait is like a Python protocol or abstract base class: it names methods a type must have.
-`impl Middleware for TrustedHostMiddleware` is where this type provides them, apart from the struct, and any type can implement any number of traits that way.
+`impl Middleware for MaintenanceMiddleware` is where this type provides them, apart from the struct, and any type can implement any number of traits that way.
 The compiler checks the implementation when the program is built, so passing `App::middleware` a type that doesn't implement the trait doesn't compile, rather than failing on the first request.
 
-The middleware reads the `Host` header, drops a port such as `:8000`, and passes the request on only for a host it trusts.
-Any other request is answered at once, with Starlette's 400 `Invalid host header` in plain text, and no route sees it.
-A host of `*.example.com` allows every subdomain of `example.com`, and `*` allows any host.
-
-Middleware never sees a [WebSocket handshake](websockets.md#how-it-differs-from-http-routes), so unlike Starlette's, this check leaves an app's WebSocket routes open to any host.
+The middleware passes a request for an open path on, and answers any other at once, without calling `next`, so no route sees it.
+`self.retry_after_seconds.into()` turns the number into a header value, since `HeaderValue` implements `From<u32>`.
 
 `impl IntoIterator<Item = impl Into<String>>` lets `new` take an array of `&str`, a `Vec<String>` or anything else that gives strings one by one.
-`split_once(':')` gives the parts before and after the first `:`, or `None` when there is none, and `map_or(host, ...)` keeps the whole host then.
-`Some(host) if self.allows(host)` is a match arm with a guard: it matches a `Some` only when the condition after `if` holds as well.
 
 ## Adding it
 
@@ -39,11 +34,33 @@ Middleware never sees a [WebSocket handshake](websockets.md#how-it-differs-from-
 ```
 
 `App::middleware` takes the middleware by value and keeps it for every request, as it does an `async fn`.
-A middleware is shared by all requests at once, from several threads, so the trait asks it to be `Send + Sync`, which a struct of `String`s is.
-State it has to change, such as a counter, goes behind a lock or an atomic, as the [state on Background tasks](../tutorial/background-tasks.md#state-shared-by-every-request) does.
+A middleware is shared by all requests at once, from several threads, so the trait asks it to be `Send + Sync`, which a struct of `String`s and a number is.
+State it has to change, such as a switch turned on and off while the app runs, goes behind a lock or an atomic, as the [state on Background tasks](../tutorial/background-tasks.md#state-shared-by-every-request) does.
 
 `cargo run -p docs_src --bin custom_middleware` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
-`curl -H "Host: api.example.com" http://127.0.0.1:8000/` answers `Hello World`, and `curl http://127.0.0.1:8000/` answers `Invalid host header`, since its host is `127.0.0.1`.
+`curl -i http://127.0.0.1:8000/` answers `503 Service Unavailable` with `Retry-After: 120`, and `curl http://127.0.0.1:8000/health` answers `ok`.
+
+## WebSocket handshakes
+
+A [WebSocket handshake](websockets.md#how-it-differs-from-http-routes) skips a middleware, as it skips FastAPI's `http` middleware.
+A middleware that has to check handshakes too, as a Starlette ASGI middleware does, overrides the trait's second method, `fn runs_on_handshakes(&self) -> bool`, to return `true`; it returns `false` unless overridden, as a Python method on a base class would.
+It then gets the handshake as a `GET` request; passing it on to `next` lets the WebSocket route accept it, and answering it by itself, with anything but the route's `101`, denies it.
+
+## The middleware Thermite provides
+
+```rust
+{{#include ../../../docs_src/src/bin/provided_middleware.rs:provided}}
+```
+
+These are Starlette's, as FastAPI's page on advanced middleware lists them, beside [`CorsMiddleware`](../tutorial/cors.md) and [`GZipMiddleware`](../tutorial/middleware.md#gzip):
+
+- `TrustedHostMiddleware` answers a 400 `Invalid host header` in plain text to a request whose `Host` header is none of the allowed hosts, guarding against Host header attacks. `*.example.com` allows every subdomain, `*` any host, and a `*` anywhere else is refused when the middleware is built. A request for `example.com` is redirected to `www.example.com` when only that is allowed, unless `.www_redirect(false)`.
+- `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443.
+
+Both run on WebSocket handshakes too.
+The middleware added last runs first, so here the host is checked before the redirect: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
+`cargo run -p docs_src --bin provided_middleware` runs this app.
+Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddleware` needs the gateway among the [trusted proxies](behind-a-proxy.md#the-clients-address-and-scheme) to know a request was `https`; often the gateway does the redirect itself.
 
 ## What a middleware can do
 
@@ -57,9 +74,7 @@ A response's body may be a [stream](stream-data.md), so a middleware that change
 
 ## What is missing
 
-Starlette's `HTTPSRedirectMiddleware`, and `TrustedHostMiddleware` with its `www_redirect`, are not in Thermite.
-Behind a gateway both are usually done there, as [Behind a proxy](behind-a-proxy.md) explains.
-Nor is there a counterpart of a pure ASGI middleware, which sees the raw messages below the request, such as the body as it arrives.
+There is no counterpart of a pure ASGI middleware, which sees the raw messages below the request, such as the body as it arrives, or the messages of a WebSocket after the handshake.
 
 ## Testing it
 
@@ -67,4 +82,4 @@ Nor is there a counterpart of a pure ASGI middleware, which sees the raw message
 {{#include ../../../docs_src/src/bin/custom_middleware.rs:test}}
 ```
 
-`TestClient` sends `Host: testserver` unless a request sets its own, as Starlette's does, so a test of an app with this middleware sets the header, or trusts `testserver` too.
+`TestClient` sends `Host: testserver` unless a request sets its own, as Starlette's does, so a test of an app with `TrustedHostMiddleware` sets the header, or allows `testserver` too.

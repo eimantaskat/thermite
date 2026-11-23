@@ -1,53 +1,62 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use serde::{Deserialize, Serialize};
-use thermite::{App, Header, Json, Model, RouteError, Router, Server, get, routes};
+use serde::Serialize;
+use thermite::{
+    ApiServer, App, Json, Model, RequestInfo, RouteError, Server, TrustedProxies, get, routes,
+};
 // ANCHOR_END: imports
 
 // ANCHOR: app
-#[derive(Deserialize, Model)]
-struct ForwardedHeaders {
-    x_forwarded_for: Option<String>,
-    x_forwarded_proto: Option<String>,
+#[derive(Serialize, Model)]
+struct Message {
+    message: String,
+    root_path: String,
 }
 
+#[get("/app")]
+async fn read_main(request: RequestInfo) -> Json<Message> {
+    Json(Message {
+        message: "Hello World".to_owned(),
+        root_path: request.root_path().to_owned(),
+    })
+}
+// ANCHOR_END: app
+
+// ANCHOR: client
 #[derive(Serialize, Model)]
-struct Client {
+struct ForwardedClient {
     client: Option<String>,
     scheme: String,
+    url: String,
 }
 
 #[get("/client")]
-async fn read_client(Header(forwarded): Header<ForwardedHeaders>) -> Json<Client> {
-    // the gateway appends the address it saw, so the last one is the only one it vouches for
-    let client = forwarded
-        .x_forwarded_for
-        .as_deref()
-        .and_then(|addresses| addresses.rsplit(',').next())
-        .map(|address| address.trim().to_owned());
-    Json(Client {
-        client,
-        scheme: forwarded
-            .x_forwarded_proto
-            .unwrap_or_else(|| "http".to_owned()),
+async fn read_client(request: RequestInfo) -> Json<ForwardedClient> {
+    Json(ForwardedClient {
+        client: request.client().map(|client| client.ip().to_string()),
+        scheme: request.scheme().to_owned(),
+        url: request.url(),
     })
 }
+// ANCHOR_END: client
 
+// ANCHOR: servers
 fn app() -> Result<App, RouteError> {
-    let api = Router::new().prefix("/api/v1").routes(routes![read_client]);
     App::new()
-        .openapi_path("/api/v1/openapi.json")
-        .docs_path("/api/v1/docs")
-        .include_router(api)
+        .server(ApiServer::new("https://stag.example.com").description("Staging environment"))
+        .server(ApiServer::new("https://prod.example.com").description("Production environment"))
+        .routes(routes![read_main, read_client])
 }
-// ANCHOR_END: app
+// ANCHOR_END: servers
 
 // ANCHOR: main
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let server = Server::bind("0.0.0.0:8000")
         .await?
+        .with_root_path("/api/v1")
+        .with_trusted_proxies(TrustedProxies::new(["127.0.0.1", "10.0.0.0/8"])?)
         .with_header_read_timeout(None);
     server.serve(app()?).await?;
     Ok(())
@@ -57,57 +66,52 @@ async fn main() -> Result<(), Box<dyn Error>> {
 // ANCHOR: test
 #[cfg(test)]
 mod tests {
-    use thermite::{StatusCode, TestClient};
+    use thermite::{TestClient, Value};
 
     use super::*;
 
     #[tokio::test]
-    async fn reads_the_client_the_gateway_forwarded() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+    async fn the_docs_and_urls_carry_the_root_path() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?.with_root_path("/api/v1");
 
-        let forwarded = client
-            .get("/api/v1/client")
-            .header("x-forwarded-for", "203.0.113.7, 198.51.100.2")
+        let main = client.get("/app").send().await?;
+        let docs = client.get("/docs").send().await?;
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+        assert_eq!(
+            main.text()?,
+            r#"{"message":"Hello World","root_path":"/api/v1"}"#
+        );
+        assert!(docs.text()?.contains("/api/v1/openapi.json"));
+        assert_eq!(openapi["servers"][0]["url"], "/api/v1");
+        assert_eq!(openapi["servers"][1]["url"], "https://stag.example.com");
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_trusted_proxy_names_the_client() -> Result<(), Box<dyn Error>> {
+        let server = Server::bind("127.0.0.1:0")
+            .await?
+            .with_root_path("/api/v1")
+            .with_trusted_proxies(TrustedProxies::new(["127.0.0.1"])?);
+        let url = format!("http://{}/client", server.local_address()?);
+        let serving = tokio::spawn(server.serve(app()?));
+
+        let response = reqwest::Client::new()
+            .get(url)
+            .header("host", "example.com")
+            .header("x-forwarded-for", "203.0.113.7")
             .header("x-forwarded-proto", "https")
             .send()
             .await?;
-        let direct = client.get("/api/v1/client").send().await?;
-        let docs = client.get("/api/v1/docs").send().await?;
 
         assert_eq!(
-            forwarded.text()?,
-            r#"{"client":"198.51.100.2","scheme":"https"}"#
+            response.text().await?,
+            r#"{"client":"203.0.113.7","scheme":"https","url":"https://example.com/api/v1/client"}"#
         );
-        assert_eq!(direct.text()?, r#"{"client":null,"scheme":"http"}"#);
-        assert_eq!(docs.status(), StatusCode::OK);
-        assert!(docs.text()?.contains("/api/v1/openapi.json"));
-        client.stop().await;
+        serving.abort();
         Ok(())
     }
 }
 // ANCHOR_END: test
-
-// the page shows these paths as they are
-#[cfg(test)]
-mod shown_tests {
-    use thermite::{StatusCode, TestClient, Value};
-
-    use super::*;
-
-    #[tokio::test]
-    async fn serves_everything_under_the_prefix() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
-
-        let openapi: Value = client.get("/api/v1/openapi.json").send().await?.json()?;
-        let stripped = client.get("/client").send().await?;
-
-        let paths: Vec<_> = openapi["paths"]
-            .as_object()
-            .map(|paths| paths.keys().cloned().collect())
-            .unwrap_or_default();
-        assert_eq!(paths, ["/api/v1/client"]);
-        assert_eq!(stripped.status(), StatusCode::NOT_FOUND);
-        client.stop().await;
-        Ok(())
-    }
-}

@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use http::Method;
 use thermite_core::{
-    Contact, Docs, License, Middleware, MiddlewareStack, Next, OpenApi, Pipeline, Request,
-    RequestHandler, RequestValidationError, Response, RouteError, RouteUrls, StaticFiles, Tag,
+    ApiServer, Contact, Docs, License, Middleware, MiddlewareStack, Next, OpenApi, Pipeline,
+    Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls, StaticFiles,
+    Tag,
 };
 use tokio::sync::OnceCell;
 
@@ -143,6 +144,20 @@ impl App {
     #[must_use]
     pub fn tag(mut self, tag: Tag) -> Self {
         self.openapi = self.openapi.tag(tag);
+        self
+    }
+
+    /// Lists `server` in the docs after those added before it, like an entry of FastAPI's `servers`, so Swagger UI can send its requests there.
+    #[must_use]
+    pub fn server(mut self, server: ApiServer) -> Self {
+        self.openapi = self.openapi.server(server);
+        self
+    }
+
+    /// Leaves the [root path](crate::Server::with_root_path) out of the servers in the docs, like FastAPI's `root_path_in_servers=False`.
+    #[must_use]
+    pub fn without_root_path_in_servers(mut self) -> Self {
+        self.openapi = self.openapi.without_root_path_in_servers();
         self
     }
 

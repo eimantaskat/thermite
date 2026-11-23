@@ -13,7 +13,7 @@ use super::panic::{call_catching_panics, run_catching_panics, run_session_catchi
 use super::{DEFAULT_BODY_LIMIT, ServerError, content_too_large};
 use crate::background::{run_in_order, take_background_tasks};
 use crate::body::{Body, BodyError};
-use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER};
+use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath};
 use crate::handler::{Request, RequestHandler, Response};
 use crate::response::allows_body;
 use crate::websocket::{
@@ -35,6 +35,7 @@ pub struct InProcessServer<Handler> {
     handler: Arc<Handler>,
     body_limit: usize,
     panics: Panics,
+    root_path: Option<RootPath>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
             handler: Arc::new(handler),
             body_limit: DEFAULT_BODY_LIMIT,
             panics: Panics::Reach,
+            root_path: None,
         })
     }
 
@@ -72,6 +74,13 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
+        self
+    }
+
+    /// Tells the app it is served under `path`, as [`Server::with_root_path`](crate::Server::with_root_path) does.
+    #[must_use]
+    pub fn with_root_path(mut self, path: impl AsRef<str>) -> Self {
+        self.root_path = RootPath::new(path.as_ref());
         self
     }
 
@@ -137,11 +146,10 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     }
 
     async fn call(&self, mut request: Request) -> Response {
-        Connection {
-            client: IN_PROCESS_CLIENT,
-            server: IN_PROCESS_SERVER,
+        Connection::new(IN_PROCESS_CLIENT, IN_PROCESS_SERVER).add_to(&mut request);
+        if let Some(root_path) = &self.root_path {
+            root_path.add_to(&mut request);
         }
-        .add_to(&mut request);
         if request.body().len() > self.body_limit {
             return content_too_large();
         }

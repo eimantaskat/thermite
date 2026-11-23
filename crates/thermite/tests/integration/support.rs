@@ -20,7 +20,14 @@ pub struct RunningServer {
 
 impl RunningServer {
     pub async fn start(app: App) -> Result<Self, ServerError> {
-        let server = Server::bind("127.0.0.1:0").await?;
+        Self::start_with(app, |server| server).await
+    }
+
+    pub async fn start_with(
+        app: App,
+        configure: impl FnOnce(Server) -> Server,
+    ) -> Result<Self, ServerError> {
+        let server = configure(Server::bind("127.0.0.1:0").await?);
         let address = server.local_address()?;
         let shutdown = Arc::new(Notify::new());
         let task = tokio::spawn(server.serve_with_shutdown(app, {

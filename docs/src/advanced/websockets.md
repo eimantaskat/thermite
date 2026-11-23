@@ -77,7 +77,7 @@ The chat route takes `State<ChatLog>`, so the app adds one with `.state`, and th
 
 ## How it differs from HTTP routes
 
-- Middleware never sees a handshake, as in FastAPI, where HTTP middleware skips WebSockets.
+- Middleware skips a handshake, as in FastAPI, where HTTP middleware skips WebSockets, unless it [runs on handshakes](middleware.md#websocket-handshakes), as `TrustedHostMiddleware` and `HttpsRedirectMiddleware` do.
 - [Exception handlers](exception-handlers.md) see a handshake refused by a dependency or by `deny`, so the 403 above could be reshaped by one, but not the empty 403 of a failed validation.
 - WebSocket routes are left out of the docs, as FastAPI leaves them.
 - When the server shuts down, it closes every WebSocket with 1012, "service restart", as uvicorn does.

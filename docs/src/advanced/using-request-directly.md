@@ -18,7 +18,8 @@ For the rest of the request, it takes `RequestInfo`, the counterpart of `request
 
 - `method()`, `uri()` with `path()` and `query()`, and `headers()`;
 - `client()`, the client's address, FastAPI's `request.client`;
-- `base_url()`, `http://` and the `Host` header, FastAPI's `request.base_url`;
+- `base_url()`, the scheme, the `Host` header and the [root path](behind-a-proxy.md#a-path-prefix), FastAPI's `request.base_url`, and `url()`, the whole URL, FastAPI's `request.url`;
+- `scheme()` and `root_path()`, which a [proxy](behind-a-proxy.md) in front sets;
 - `extension::<T>()`, a value a middleware put there, as the next section does;
 - `url_for(...)` and `url_path_for(...)`, the URL of another route, as the section after that does.
 
@@ -31,7 +32,7 @@ The body is read by `Json`, `Form` and the others, which validate it, so a handl
 ```
 
 `client()` is a `SocketAddr`, an IP address and a port, with `ip()` the host FastAPI calls `client.host`.
-It is the address the connection came from, so behind a proxy it is the proxy's.
+It is the address the connection came from, so behind a proxy it is the proxy's, unless the server [trusts the proxy](behind-a-proxy.md#the-clients-address-and-scheme) to name the client.
 It is `Option`, as FastAPI's is, though a request the server or the test client sends always has one.
 The test client reports `127.0.0.1:50000`, where FastAPI's reports the host `testclient`: a `SocketAddr` holds an IP address, which `testclient` isn't.
 

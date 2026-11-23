@@ -31,13 +31,18 @@ mod websocket;
 pub use arguments::Arguments;
 pub use background::{BackgroundTasks, attach_background_tasks};
 pub use body::{Body, BodyError, BoxError};
-pub use connection::{base_url, client_address};
+pub use connection::{
+    InvalidProxy, TrustedProxies, base_url, client_address, request_url, root_path, scheme,
+};
 pub use decoder::BodyDecoder;
 pub use description::{Parameter, ParameterLocation, ResponseDescription, RouteDescription};
 pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;
-pub use middleware::{CorsMiddleware, GZipMiddleware, Middleware, MiddlewareStack, Next, Pipeline};
-pub use openapi::{Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
+pub use middleware::{
+    CorsMiddleware, GZipMiddleware, HttpsRedirectMiddleware, InvalidHostPattern, Middleware,
+    MiddlewareStack, Next, Pipeline, TrustedHostMiddleware,
+};
+pub use openapi::{ApiServer, Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
 pub use response::{InvalidCookie, Redirect, SameSite, SetCookie, attach_error, response_error};
 pub use route_error::{RouteError, SchemaLocation, SchemaProblem};
 pub use router::{RouteUrls, Router, UrlForError};

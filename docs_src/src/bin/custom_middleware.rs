@@ -1,7 +1,7 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use thermite::http::header::HOST;
+use thermite::http::header::RETRY_AFTER;
 use thermite::{
     App, IntoResponse, Middleware, Next, Request, Response, RouteError, Server, StatusCode, get,
     routes,
@@ -9,39 +9,35 @@ use thermite::{
 // ANCHOR_END: imports
 
 // ANCHOR: middleware
-struct TrustedHostMiddleware {
-    allowed_hosts: Vec<String>,
+struct MaintenanceMiddleware {
+    open_paths: Vec<String>,
+    retry_after_seconds: u32,
 }
 
-impl TrustedHostMiddleware {
-    fn new(allowed_hosts: impl IntoIterator<Item = impl Into<String>>) -> Self {
+impl MaintenanceMiddleware {
+    fn new(open_paths: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
-            allowed_hosts: allowed_hosts.into_iter().map(Into::into).collect(),
+            open_paths: open_paths.into_iter().map(Into::into).collect(),
+            retry_after_seconds: 120,
         }
     }
 
-    fn allows(&self, host: &str) -> bool {
-        self.allowed_hosts.iter().any(|allowed| {
-            allowed == "*"
-                || allowed == host
-                || allowed
-                    .strip_prefix('*')
-                    .is_some_and(|suffix| suffix.starts_with('.') && host.ends_with(suffix))
-        })
+    fn is_open(&self, path: &str) -> bool {
+        self.open_paths.iter().any(|open| open == path)
     }
 }
 
-impl Middleware for TrustedHostMiddleware {
+impl Middleware for MaintenanceMiddleware {
     async fn call(&self, request: Request, next: Next) -> Response {
-        let host = request
-            .headers()
-            .get(HOST)
-            .and_then(|value| value.to_str().ok())
-            .map(|host| host.split_once(':').map_or(host, |(name, _port)| name));
-        match host {
-            Some(host) if self.allows(host) => next.run(request).await,
-            _ => (StatusCode::BAD_REQUEST, "Invalid host header").into_response(),
+        if self.is_open(request.uri().path()) {
+            return next.run(request).await;
         }
+        let mut response =
+            (StatusCode::SERVICE_UNAVAILABLE, "Down for maintenance").into_response();
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, self.retry_after_seconds.into());
+        response
     }
 }
 // ANCHOR_END: middleware
@@ -52,10 +48,15 @@ async fn main_page() -> &'static str {
     "Hello World"
 }
 
+#[get("/health")]
+async fn health() -> &'static str {
+    "ok"
+}
+
 fn app() -> Result<App, RouteError> {
     App::new()
-        .middleware(TrustedHostMiddleware::new(["example.com", "*.example.com"]))
-        .routes(routes![main_page])
+        .middleware(MaintenanceMiddleware::new(["/health"]))
+        .routes(routes![main_page, health])
 }
 // ANCHOR_END: app
 
@@ -74,26 +75,15 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn answers_only_the_hosts_it_trusts() -> Result<(), Box<dyn Error>> {
+    async fn answers_only_the_open_paths() -> Result<(), Box<dyn Error>> {
         let client = TestClient::start(app()?).await?;
 
-        let mut answers = Vec::new();
-        for host in [
-            "example.com",
-            "api.example.com:8000",
-            "evilexample.com",
-            "testserver",
-        ] {
-            let response = client.get("/").header(HOST, host).send().await?;
-            answers.push((response.status(), response.text()?.to_owned()));
-        }
+        let closed = client.get("/").send().await?;
+        let open = client.get("/health").send().await?;
 
-        let invalid = (StatusCode::BAD_REQUEST, "Invalid host header".to_owned());
-        let answered = (StatusCode::OK, "Hello World".to_owned());
-        assert_eq!(
-            answers,
-            [answered.clone(), answered, invalid.clone(), invalid]
-        );
+        assert_eq!(closed.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(closed.headers()[RETRY_AFTER], "120");
+        assert_eq!(open.text()?, "ok");
         client.stop().await;
         Ok(())
     }
