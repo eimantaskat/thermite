@@ -35,9 +35,23 @@ async fn login(Form(login): Form<Login>) -> Result<Json<Welcome>, HttpError> {
 }
 // ANCHOR_END: login
 
+// ANCHOR: forbid
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Signup {
+    username: String,
+    email: String,
+}
+
+#[post("/signup")]
+async fn signup(Form(signup): Form<Signup>) -> String {
+    format!("Welcome, {} <{}>", signup.username, signup.email)
+}
+// ANCHOR_END: forbid
+
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![login])
+    App::new().routes(routes![login, signup])
 }
 // ANCHOR_END: app
 
@@ -138,6 +152,37 @@ mod shown_tests {
             .map(|error| error.to_string());
 
         assert_eq!(both.as_deref(), Some("`/both` declares more than one body"));
+    }
+
+    #[tokio::test]
+    async fn a_field_the_model_does_not_have_answers_422() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let response = client
+            .post("/signup")
+            .form([
+                ("username", "ada"),
+                ("email", "ada@example.com"),
+                ("admin", "yes"),
+            ])
+            .send()
+            .await?;
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            response.text()?,
+            concat!(
+                r#"{"detail":[{"type":"extra_forbidden","loc":["body","admin"],"#,
+                r#""msg":"Extra inputs are not permitted","input":"yes"}]}"#
+            )
+        );
+        assert_eq!(
+            openapi["components"]["schemas"]["Signup"]["additionalProperties"],
+            false
+        );
+        client.stop().await;
+        Ok(())
     }
 
     #[tokio::test]

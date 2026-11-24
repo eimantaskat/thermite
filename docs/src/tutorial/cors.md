@@ -11,11 +11,13 @@ The CORS middleware adds the headers that allow it, as FastAPI's `CORSMiddleware
 ```
 
 The settings have Starlette's names and defaults, and the [Middleware](middleware.md) page covers `App::middleware`.
+`CorsMiddleware::builder()` takes them, and `build()` checks them and makes the middleware.
 
 - `allow_origins` lists the origins allowed; `"*"` among them allows any.
 - `allow_any_method` and `allow_any_header` are `allow_methods=["*"]` and `allow_headers=["*"]`.
   `allow_methods([Method::GET, ...])` and `allow_headers([...])` list them one by one.
 - `allow_credentials(true)` lets a page read the answer to a request sent with the browser's cookies, `credentials: "include"` in `fetch`.
+  With `"*"` among the origins, `build()` refuses it with `InvalidCors::AnyOriginWithCredentials`: any site could then read what a logged-in user's browser is sent. Starlette sends back whatever origin asks instead.
 - `expose_headers` lists response headers the page may read, and `max_age` says how long a browser keeps a preflight answer, 600 seconds unless set.
 
 `cargo run -p docs_src --bin cors` runs this page's app, and `main` is the same as in [First steps](first-steps.md).
@@ -62,6 +64,7 @@ Starlette's `allow_origin_regex` is `allow_origin_fn` here, a closure that gets 
 
 `|origin| ...` is a closure, Rust's `lambda`, and its body may be any expression.
 Unlike a regex, the closure must check the whole origin itself: `ends_with("example.com")` without the dot would also allow `https://evilexample.com`.
+With `allow_credentials(true)`, a closure that allows every origin opens the hole `build()` refuses for `"*"`, so it should only allow origins you trust.
 
 ## Testing it
 

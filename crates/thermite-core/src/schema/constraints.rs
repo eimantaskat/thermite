@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::coerce::Refusal;
 use super::json_schema::JsonSchema;
-use super::{IntegerRange, Kind, json_integer};
+use super::{IntegerRange, Kind, UnknownFields, json_integer};
 use crate::validation::ErrorKind;
 
 // pydantic's tolerance for a float being a multiple of the divisor
@@ -137,6 +137,7 @@ pub(super) struct Constraints {
     pub(super) min_length: Option<usize>,
     pub(super) max_length: Option<usize>,
     pub(super) pattern: Option<Pattern>,
+    pub(super) unknown_fields: Option<UnknownFields>,
 }
 
 // one of the four comparisons: its limit, its error, its key in the context, and what passes
@@ -240,6 +241,12 @@ impl Constraints {
                     "applies only to strings, lists, sets and maps",
                 ));
             }
+        }
+        if self.unknown_fields.is_some() && !matches!(kind, Kind::Object { .. }) {
+            return Some(ConstraintProblem::new(
+                "unknown_fields",
+                "applies only to objects and models",
+            ));
         }
         match &self.pattern {
             Some(_) if !matches!(kind, Kind::String(_)) => {

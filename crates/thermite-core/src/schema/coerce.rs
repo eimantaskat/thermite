@@ -5,7 +5,9 @@ use serde_json::{Map, Number, Value, json};
 
 use super::constraints::{Constraints, too_long, too_short};
 use super::date_time::{Date, DateTime, Time};
-use super::{Field, IntegerRange, Kind, Models, Offset, Presence, Schema, json_integer, uuid};
+use super::{
+    Field, IntegerRange, Kind, Models, Offset, Presence, Schema, UnknownFields, json_integer, uuid,
+};
 use crate::upload::is_marker;
 use crate::validation::{ErrorKind, Location, ValidationError, collect_all};
 
@@ -75,12 +77,12 @@ impl Schema {
             Kind::Set(items) => return set(items, value, location, models, constraints),
             Kind::Map(values) => return map(values, value, location, models, constraints),
             Kind::Object { name, fields } => {
-                let models = models.within(name.as_deref(), fields);
-                return object(fields, value, location, &models);
+                let models = models.within(name.as_deref(), self);
+                return object(fields, self.on_unknown_fields(), value, location, &models);
             }
             // registering the route rejects a reference without a model, so the value passes through unchecked
             Kind::Reference(name) => match models.find(name) {
-                Some(fields) => return object(fields, value, location, models),
+                Some(model) => return model.validate_within(value, location, models),
                 None => Ok(Coerced::Unchanged),
             },
             Kind::Enumeration { values, .. } => enumeration(&value, values),
@@ -456,6 +458,7 @@ fn map(
 
 fn object(
     fields: &[Field],
+    unknown_fields: UnknownFields,
     value: Value,
     location: &Location<'_>,
     models: &Models<'_>,
@@ -479,12 +482,27 @@ fn object(
         )?;
         return Ok(Value::Object(members));
     }
+    // like pydantic, each unknown key is reported after the fields' errors, in the order sent
+    let unknown: Vec<ValidationError> = match unknown_fields {
+        UnknownFields::Ignore => Vec::new(),
+        UnknownFields::Forbid => members
+            .iter()
+            .filter(|(name, _)| !fields.iter().any(|field| field.name() == name.as_str()))
+            .map(|(name, member)| {
+                ValidationError::new(
+                    ErrorKind::ExtraForbidden,
+                    &location.member(name),
+                    member.clone(),
+                )
+            })
+            .collect(),
+    };
     // fields are moved out below, so keep a copy for the error input only when one is missing
     let original = fields
         .iter()
         .any(|field| field.is_required() && !members.contains_key(field.name()))
         .then(|| Value::Object(members.clone()));
-    collect_all(fields.iter().map(|field| {
+    let validated = collect_all(fields.iter().map(|field| {
         let (name, member) = match members.remove_entry(field.name()) {
             Some((name, member)) => (name, Some(member)),
             None => (field.name().to_owned(), None),
@@ -498,7 +516,13 @@ fn object(
             )
             .map(|validated| (name, validated))
     }))
-    .map(|entries| Value::Object(entries.into_iter().collect::<Map<_, _>>()))
+    .map(|entries| Value::Object(entries.into_iter().collect::<Map<_, _>>()));
+    if unknown.is_empty() {
+        return validated;
+    }
+    let mut errors = validated.err().unwrap_or_default();
+    errors.extend(unknown);
+    Err(errors)
 }
 
 // collect_all for values validated where they are, each written back over its input and handed to `passed`
@@ -678,6 +702,122 @@ mod tests {
         assert_eq!(
             validated.map(|value| value.to_string()),
             Ok(r#"{"name":"anvil","price":3.0}"#.to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_unknown_fields_after_the_fields_errors_in_the_order_sent() {
+        let item = Schema::model(
+            "Item",
+            [
+                Field::new("name", Schema::string()),
+                Field::new("price", Schema::number()),
+            ],
+        )
+        .unknown_fields(UnknownFields::Forbid);
+
+        assert_eq!(
+            check(
+                &item,
+                json!({"zeta": 1, "name": "a", "price": "x", "alpha": [2]})
+            ),
+            Err(vec![
+                ValidationError::at(
+                    ErrorKind::FloatParsing,
+                    json!(["body", "price"]),
+                    json!("x")
+                ),
+                ValidationError::at(ErrorKind::ExtraForbidden, json!(["body", "zeta"]), json!(1)),
+                ValidationError::at(
+                    ErrorKind::ExtraForbidden,
+                    json!(["body", "alpha"]),
+                    json!([2])
+                ),
+            ])
+        );
+        assert_eq!(
+            check(&item, json!({"extra": 1})),
+            Err(vec![
+                ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["body", "name"]),
+                    json!({"extra": 1})
+                ),
+                ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["body", "price"]),
+                    json!({"extra": 1})
+                ),
+                ValidationError::at(
+                    ErrorKind::ExtraForbidden,
+                    json!(["body", "extra"]),
+                    json!(1)
+                ),
+            ])
+        );
+        assert_eq!(
+            check(&item, json!({"price": 1, "name": "a"})),
+            Ok(json!({"name": "a", "price": 1.0}))
+        );
+        assert_eq!(
+            check(&item, json!({"name": "a", "price": 1})),
+            Ok(json!({"name": "a", "price": 1.0}))
+        );
+    }
+
+    #[test]
+    fn ignoring_unknown_fields_leaves_the_schema_as_it_was() {
+        let plain = Schema::object([Field::new("name", Schema::string())]);
+        let limited = Schema::string().max_length(3);
+
+        assert_eq!(plain.clone().unknown_fields(UnknownFields::Ignore), plain);
+        assert_eq!(
+            plain
+                .clone()
+                .unknown_fields(UnknownFields::Forbid)
+                .unknown_fields(UnknownFields::Ignore),
+            plain
+        );
+        assert!(
+            !plain
+                .unknown_fields(UnknownFields::Ignore)
+                .has_constraints()
+        );
+        assert_eq!(
+            limited.clone().unknown_fields(UnknownFields::Ignore),
+            limited
+        );
+    }
+
+    #[test]
+    fn refuses_unknown_fields_in_a_model_met_again_inside_itself() {
+        let tree = Schema::model(
+            "Tree",
+            [
+                Field::new("name", Schema::string()),
+                Field::new("child", Schema::reference("Tree")).optional(),
+            ],
+        )
+        .unknown_fields(UnknownFields::Forbid);
+        let lenient = Schema::object([Field::new("item", tree.clone())]);
+
+        assert_eq!(
+            check(
+                &tree,
+                json!({"name": "a", "child": {"name": "b", "child": null, "extra": true}})
+            ),
+            failed(
+                ErrorKind::ExtraForbidden,
+                json!(["body", "child", "extra"]),
+                json!(true)
+            )
+        );
+        assert_eq!(
+            check(
+                &lenient,
+                json!({"item": {"name": "a", "child": null}, "other": 1})
+            ),
+            Ok(json!({"item": {"name": "a", "child": null}}))
         );
     }
 

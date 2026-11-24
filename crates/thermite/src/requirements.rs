@@ -1,7 +1,10 @@
 use std::any::{TypeId, type_name};
 use std::mem;
 
+use thermite_core::{ParameterLocation, UnknownFields};
+
 use crate::dependency::{Closes, RouteDependency};
+use crate::model::Model;
 
 /// What a route or resource needs, gathered once when it is added, so the app can check it before starting.
 ///
@@ -17,6 +20,14 @@ pub struct Requirements {
     scope_conflicts: Vec<Through<ScopeConflict>>,
     // those of the app, then of each router outermost first, then of the route, in the order added
     route_dependencies: Vec<RouteDependency>,
+    // models forbidding unknown fields read as parameters, where an unknown one is never seen
+    parameter_models_forbidding_unknown: Vec<ParameterModel>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ParameterModel {
+    pub(crate) model: &'static str,
+    pub(crate) location: ParameterLocation,
 }
 
 // a need is gone when any dependency it comes through is overridden, since an override skips its Needs
@@ -111,6 +122,20 @@ impl Requirements {
             .iter()
             .find(|conflict| conflict.needed(&overridden))
             .map(|conflict| conflict.need)
+    }
+
+    pub(crate) fn read_parameter_model<T: Model>(&mut self, location: ParameterLocation) {
+        if T::unknown_fields() != UnknownFields::Ignore {
+            self.parameter_models_forbidding_unknown
+                .push(ParameterModel {
+                    model: type_name::<T>(),
+                    location,
+                });
+        }
+    }
+
+    pub(crate) fn parameter_model_forbidding_unknown(&self) -> Option<ParameterModel> {
+        self.parameter_models_forbidding_unknown.first().copied()
     }
 
     pub(crate) fn collect_background_tasks(&mut self) {

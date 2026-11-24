@@ -68,7 +68,7 @@ pub enum SameSite {
     /// Requests from the cookie's own site, and links followed to it from other sites.
     #[default]
     Lax,
-    /// Every request, which browsers allow only for a `Secure` cookie.
+    /// Every request, which browsers allow only for a `Secure` cookie, so one without it is an [`InvalidCookie::SameSiteNoneWithoutSecure`].
     None,
 }
 
@@ -101,6 +101,14 @@ pub enum InvalidCookie {
         "the cookie `{name}` cannot be written in a Set-Cookie header: its value may only hold Latin-1, and its path and domain no `;` or control character"
     )]
     NotAHeader {
+        /// The cookie's name.
+        name: String,
+    },
+    /// The cookie is sent with every request, `SameSite=None`, but not only over HTTPS, which browsers refuse; Starlette writes it anyway.
+    #[error(
+        "the cookie `{name}` has SameSite=None without Secure, which browsers refuse; add .secure()"
+    )]
+    SameSiteNoneWithoutSecure {
         /// The cookie's name.
         name: String,
     },
@@ -204,12 +212,18 @@ impl SetCookie {
     ///
     /// # Errors
     ///
-    /// [`InvalidCookie::Name`] when Python's cookies would refuse the name, and
-    /// [`InvalidCookie::NotAHeader`] when the value holds a character beyond Latin-1, or the
-    /// path or domain a `;` or a control character.
+    /// [`InvalidCookie::Name`] when Python's cookies would refuse the name,
+    /// [`InvalidCookie::SameSiteNoneWithoutSecure`] for [`SameSite::None`] without
+    /// [`secure`](Self::secure), and [`InvalidCookie::NotAHeader`] when the value holds a
+    /// character beyond Latin-1, or the path or domain a `;` or a control character.
     pub fn to_header_value(&self) -> Result<HeaderValue, InvalidCookie> {
         if !is_legal(&self.name) || RESERVED.contains(&self.name.to_ascii_lowercase().as_str()) {
             return Err(InvalidCookie::Name {
+                name: self.name.clone(),
+            });
+        }
+        if self.same_site == SameSite::None && !self.secure {
+            return Err(InvalidCookie::SameSiteNoneWithoutSecure {
                 name: self.name.clone(),
             });
         }
@@ -362,13 +376,34 @@ mod tests {
     fn an_expired_cookie_is_empty_with_no_time_left() {
         let cookie = SetCookie::expired("old")
             .path("/p")
-            .same_site(SameSite::None);
+            .same_site(SameSite::None)
+            .secure();
         let header = written(&cookie);
 
         assert!(header.starts_with("old=\"\"; expires="), "{header}");
         assert!(
-            header.ends_with(" GMT; Max-Age=0; Path=/p; SameSite=none"),
+            header.ends_with(" GMT; Max-Age=0; Path=/p; SameSite=none; Secure"),
             "{header}"
+        );
+    }
+
+    #[test]
+    fn refuses_same_site_none_without_secure() {
+        let insecure = SetCookie::new("k", "v").same_site(SameSite::None);
+        let expired = SetCookie::expired("k").same_site(SameSite::None);
+
+        for cookie in [insecure, expired] {
+            assert_eq!(
+                cookie.to_header_value(),
+                Err(InvalidCookie::SameSiteNoneWithoutSecure {
+                    name: "k".to_owned()
+                }),
+                "{cookie:?}"
+            );
+        }
+        assert_eq!(
+            written(&SetCookie::new("k", "v").same_site(SameSite::None).secure()),
+            "k=v; Path=/; SameSite=none; Secure"
         );
     }
 

@@ -29,6 +29,7 @@ Uploads are kept in memory, so this limit is also the largest file a client can 
 
 The header read timeout also closes keep-alive connections that have been idle that long.
 `with_header_read_timeout(None)` turns it off, which suits a server behind a gateway that keeps idle connections open for longer, as [Behind a proxy](behind-a-proxy.md) explains.
+It takes at most 365 days; a longer timeout makes `serve` return `ServerError::TimeoutTooLong` before the app starts, rather than be read as no timeout.
 
 ## Stopping gracefully
 

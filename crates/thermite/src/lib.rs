@@ -107,15 +107,16 @@ pub use test_client::{
 };
 pub use thermite_core::{
     ApiKeyLocation, ApiServer, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
-    Contact, CorsMiddleware, ExternalDocs, Field, FileError, FileResponse, GZipMiddleware,
-    HttpAuthorizationCredentials, HttpBasicCredentials, HttpError, HttpsRedirectMiddleware,
-    InvalidCookie, InvalidCredentials, InvalidHostPattern, InvalidProxy, License, Limit, Message,
-    Middleware, Next, OAuth2Flow, OpenApiError, Parameter, ParameterLocation, Redirect, Request,
-    RequestValidationError, Response, ResponseDescription, RouteDescription, RouteError, SameSite,
-    Schema, SchemaLocation, SchemaProblem, SecuritySchemeDescription, Server, ServerError,
-    SetCookie, StaticFiles, Tag, TrustedHostMiddleware, TrustedProxies, UrlForError, Value,
-    WebSocketDisconnect, read_api_key, read_authorization, read_basic_credentials,
-    read_bearer_credentials, read_bearer_token,
+    Contact, CorsMiddleware, CorsMiddlewareBuilder, ExternalDocs, Field, FileError, FileResponse,
+    GZipMiddleware, HttpAuthorizationCredentials, HttpBasicCredentials, HttpError,
+    HttpsRedirectMiddleware, InvalidCookie, InvalidCors, InvalidCredentials, InvalidHostPattern,
+    InvalidProxy, License, Limit, Message, Middleware, Next, OAuth2Flow, OpenApiError, Parameter,
+    ParameterLocation, Redirect, Request, RequestValidationError, Response, ResponseDescription,
+    RouteDescription, RouteError, SameSite, Schema, SchemaLocation, SchemaProblem,
+    SecuritySchemeDescription, Server, ServerError, SetCookie, StaticFiles, Tag,
+    TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value, WebSocketDisconnect,
+    read_api_key, read_authorization, read_basic_credentials, read_bearer_credentials,
+    read_bearer_token,
 };
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,

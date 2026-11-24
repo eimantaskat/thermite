@@ -8,7 +8,10 @@ use thermite::http::header::{
     ACCESS_CONTROL_REQUEST_HEADERS, ACCESS_CONTROL_REQUEST_METHOD, ALLOW, CONTENT_TYPE, ORIGIN,
     VARY,
 };
-use thermite::{App, CorsMiddleware, GZipMiddleware, Method, StatusCode, TestClient, TestRequest};
+use thermite::{
+    App, CorsMiddleware, CorsMiddlewareBuilder, GZipMiddleware, InvalidCors, Method, StatusCode,
+    TestClient, TestRequest,
+};
 
 use crate::support::TestResult;
 
@@ -17,9 +20,9 @@ const PREFLIGHT_VARY: &str = "Origin, Access-Control-Request-Method, Access-Cont
 const REQUEST_PRIVATE_NETWORK: &str = "access-control-request-private-network";
 const ALLOW_PRIVATE_NETWORK: &str = "access-control-allow-private-network";
 
-async fn client(cors: CorsMiddleware) -> Result<TestClient, Box<dyn Error>> {
+async fn client(cors: CorsMiddlewareBuilder) -> Result<TestClient, Box<dyn Error>> {
     let app = App::new()
-        .middleware(cors)
+        .middleware(cors.build()?)
         .get("/items", || async { "items" })?;
     Ok(TestClient::start(app).await?)
 }
@@ -32,10 +35,10 @@ fn preflight<'client>(client: &'client TestClient, origin: &str) -> TestRequest<
 }
 
 #[tokio::test]
-async fn allowing_everything_with_credentials_mirrors_the_origin() -> TestResult {
+async fn allowing_every_method_and_header_with_credentials_names_the_origin() -> TestResult {
     let client = client(
-        CorsMiddleware::new()
-            .allow_origins(["*"])
+        CorsMiddleware::builder()
+            .allow_origins([EXAMPLE])
             .allow_any_method()
             .allow_any_header()
             .allow_credentials(true)
@@ -85,9 +88,22 @@ async fn allowing_everything_with_credentials_mirrors_the_origin() -> TestResult
     Ok(())
 }
 
+#[test]
+fn refuses_any_origin_with_credentials_which_starlette_answers_by_mirroring_the_origin() {
+    let refused = CorsMiddleware::builder()
+        .allow_origins(["*"])
+        .allow_credentials(true)
+        .build();
+
+    assert!(matches!(
+        refused,
+        Err(InvalidCors::AnyOriginWithCredentials)
+    ));
+}
+
 #[tokio::test]
 async fn allowing_any_origin_without_credentials_answers_a_star() -> TestResult {
-    let client = client(CorsMiddleware::new().allow_origins(["*"])).await?;
+    let client = client(CorsMiddleware::builder().allow_origins(["*"])).await?;
 
     let answered = preflight(&client, EXAMPLE).send().await?;
     let simple = client.get("/items").header(ORIGIN, EXAMPLE).send().await?;
@@ -112,7 +128,7 @@ async fn allowing_any_origin_without_credentials_answers_a_star() -> TestResult 
 #[tokio::test]
 async fn allows_a_listed_origin_with_the_listed_methods_and_headers() -> TestResult {
     let client = client(
-        CorsMiddleware::new()
+        CorsMiddleware::builder()
             .allow_origins([EXAMPLE])
             .allow_methods([Method::GET, Method::POST])
             .allow_headers([HeaderName::from_static("x-example")])
@@ -154,7 +170,7 @@ async fn allows_a_listed_origin_with_the_listed_methods_and_headers() -> TestRes
 #[tokio::test]
 async fn sends_the_credentials_header_but_no_origin_to_an_origin_not_listed() -> TestResult {
     let client = client(
-        CorsMiddleware::new()
+        CorsMiddleware::builder()
             .allow_origins([EXAMPLE])
             .allow_credentials(true)
             .expose_headers([HeaderName::from_static("x-status")]),
@@ -179,7 +195,7 @@ async fn sends_the_credentials_header_but_no_origin_to_an_origin_not_listed() ->
 
 #[tokio::test]
 async fn refuses_a_preflight_naming_each_part_that_is_not_allowed() -> TestResult {
-    let client = client(CorsMiddleware::new().allow_origins([EXAMPLE])).await?;
+    let client = client(CorsMiddleware::builder().allow_origins([EXAMPLE])).await?;
 
     let refused = client
         .options("/items")
@@ -209,7 +225,7 @@ async fn refuses_a_preflight_naming_each_part_that_is_not_allowed() -> TestResul
 #[tokio::test]
 async fn a_predicate_allows_a_family_of_origins_beside_the_listed_ones() -> TestResult {
     let client = client(
-        CorsMiddleware::new()
+        CorsMiddleware::builder()
             .allow_origins(["https://partner.org"])
             .allow_origin_fn(|origin| {
                 origin
@@ -242,7 +258,7 @@ async fn a_predicate_allows_a_family_of_origins_beside_the_listed_ones() -> Test
 #[tokio::test]
 async fn allows_a_private_network_only_when_told_to() -> TestResult {
     let client = client(
-        CorsMiddleware::new()
+        CorsMiddleware::builder()
             .allow_origins([EXAMPLE])
             .allow_private_network(true),
     )
@@ -262,7 +278,7 @@ async fn allows_a_private_network_only_when_told_to() -> TestResult {
 #[tokio::test]
 async fn answers_a_preflight_before_routing_and_lets_other_options_requests_through() -> TestResult
 {
-    let client = client(CorsMiddleware::new().allow_origins([EXAMPLE])).await?;
+    let client = client(CorsMiddleware::builder().allow_origins([EXAMPLE])).await?;
 
     let options = client
         .options("/items")
@@ -288,7 +304,7 @@ async fn answers_a_preflight_before_routing_and_lets_other_options_requests_thro
 async fn adds_origin_to_the_vary_of_a_compressed_response() -> TestResult {
     let app = App::new()
         .middleware(GZipMiddleware::new())
-        .middleware(CorsMiddleware::new().allow_origins([EXAMPLE]))
+        .middleware(CorsMiddleware::builder().allow_origins([EXAMPLE]).build()?)
         .get("/items", || async { "x".repeat(1000) })?;
     let client = TestClient::start(app).await?;
 

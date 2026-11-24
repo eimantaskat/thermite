@@ -39,14 +39,14 @@ pub use description::{Parameter, ParameterLocation, ResponseDescription, RouteDe
 pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;
 pub use middleware::{
-    CorsMiddleware, GZipMiddleware, HttpsRedirectMiddleware, InvalidHostPattern, Middleware,
-    MiddlewareStack, Next, Pipeline, TrustedHostMiddleware,
+    CorsMiddleware, CorsMiddlewareBuilder, GZipMiddleware, HttpsRedirectMiddleware, InvalidCors,
+    InvalidHostPattern, Middleware, MiddlewareStack, Next, Pipeline, TrustedHostMiddleware,
 };
 pub use openapi::{ApiServer, Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
 pub use response::{InvalidCookie, Redirect, SameSite, SetCookie, attach_error, response_error};
 pub use route_error::{RouteError, SchemaLocation, SchemaProblem};
 pub use router::{RouteUrls, Router, UrlForError};
-pub use schema::{Field, Limit, Schema};
+pub use schema::{Field, Limit, Schema, UnknownFields};
 pub use security::{
     ApiKeyLocation, HttpAuthorizationCredentials, HttpBasicCredentials, InvalidCredentials,
     OAuth2Flow, SecuritySchemeDescription, read_api_key, read_authorization,

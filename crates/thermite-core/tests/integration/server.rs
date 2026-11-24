@@ -266,10 +266,12 @@ async fn waits_for_headers_without_limit_when_the_timeout_is_off() -> TestResult
     server.stop().await
 }
 
+const LONGEST_HEADER_READ_TIMEOUT: Duration = Duration::from_hours(365 * 24);
+
 #[tokio::test]
-async fn answers_when_the_header_read_timeout_is_too_long_to_reach() -> TestResult {
+async fn answers_with_the_longest_header_read_timeout() -> TestResult {
     let server = RunningServer::start_configured(
-        |server| server.with_header_read_timeout(Duration::MAX),
+        |server| server.with_header_read_timeout(LONGEST_HEADER_READ_TIMEOUT),
         |_request: Request| async { text_response(StatusCode::OK, "answered") },
     )
     .await?;
@@ -278,6 +280,40 @@ async fn answers_when_the_header_read_timeout_is_too_long_to_reach() -> TestResu
 
     assert_eq!(response.text().await?, "answered");
     server.stop().await
+}
+
+#[tokio::test]
+async fn refuses_to_serve_with_a_header_read_timeout_past_the_longest() -> TestResult {
+    let events = Events::default();
+    for too_long in [
+        LONGEST_HEADER_READ_TIMEOUT + Duration::from_nanos(1),
+        Duration::MAX,
+    ] {
+        let server = Server::bind("127.0.0.1:0")
+            .await?
+            .with_header_read_timeout(too_long);
+
+        let handler = Lifecycle {
+            events: events.clone(),
+            starts: Ok(()),
+        };
+
+        let outcome = timeout(TEST_TIMEOUT, server.serve(handler)).await?;
+
+        assert!(
+            matches!(
+                outcome,
+                Err(ServerError::TimeoutTooLong {
+                    setting: "header_read_timeout",
+                    timeout,
+                    longest: LONGEST_HEADER_READ_TIMEOUT,
+                }) if timeout == too_long
+            ),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(events.recorded(), Vec::<&str>::new());
+    Ok(())
 }
 
 #[tokio::test]

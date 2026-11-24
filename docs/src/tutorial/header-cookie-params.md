@@ -47,6 +47,7 @@ answers:
 ```
 
 The `theme` cookie isn't a field, so it's ignored, as an unknown query parameter is.
+A model with `#[serde(deny_unknown_fields)]` can't be read as headers, cookies or query parameters yet: the app refuses to start rather than ignore it.
 A request with none of them answers:
 
 ```json

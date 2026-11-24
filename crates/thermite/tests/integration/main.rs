@@ -36,5 +36,6 @@ mod test_client;
 mod test_client_cookies;
 mod test_client_redirects;
 mod test_client_settings;
+mod unknown_fields;
 mod uploads;
 mod websockets;

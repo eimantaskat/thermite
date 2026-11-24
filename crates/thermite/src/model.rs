@@ -7,7 +7,7 @@ mod uuid;
 use std::any::type_name;
 use std::cell::RefCell;
 
-use thermite_core::{Field, Schema, Value};
+use thermite_core::{Field, Schema, UnknownFields, Value};
 
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no schema, so it cannot be validated or documented",
@@ -36,12 +36,26 @@ pub trait Model {
     fn name() -> String {
         schema_name(type_name::<Self>())
     }
+
+    /// What a body read into the model does with a key none of its fields has; ignored by default.
+    ///
+    /// `#[derive(Model)]` forbids them when the struct has `#[serde(deny_unknown_fields)]`. A
+    /// model that forbids them can only be a body: read with [`Query`](crate::Query),
+    /// [`Header`](crate::Header), [`Cookie`](crate::Cookie) or [`Path`](crate::Path), the app
+    /// refuses to start with
+    /// [`StartupError::UnknownFieldsInParameters`](crate::StartupError::UnknownFieldsInParameters).
+    #[must_use]
+    fn unknown_fields() -> UnknownFields {
+        UnknownFields::Ignore
+    }
 }
 
 impl<T: Model> ToSchema for T {
     fn schema() -> Schema {
         match Describing::start::<T>() {
-            Some(_describing) => Schema::model(T::name(), T::fields()),
+            Some(_describing) => {
+                Schema::model(T::name(), T::fields()).unknown_fields(T::unknown_fields())
+            }
             None => Schema::reference(T::name()),
         }
     }

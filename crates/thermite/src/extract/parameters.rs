@@ -8,6 +8,7 @@ use thermite_core::{Arguments, Parameter, ParameterLocation, Request, RouteDescr
 use crate::extract::FromRequest;
 use crate::model::Model;
 use crate::rejection::ModelMismatch;
+use crate::requirements::Requirements;
 
 macro_rules! parameter_extractors {
     ($($(#[$attribute:meta])* $extractor:ident),*) => {
@@ -21,6 +22,10 @@ macro_rules! parameter_extractors {
 
                 fn describe(description: RouteDescription) -> RouteDescription {
                     describe_fields::<T>(description, ParameterLocation::$extractor)
+                }
+
+                fn require(requirements: &mut Requirements) {
+                    requirements.read_parameter_model::<T>(ParameterLocation::$extractor);
                 }
 
                 fn from_request(

@@ -239,7 +239,7 @@ mod tests {
     use http::{Method, StatusCode};
 
     use super::*;
-    use crate::schema::{Field, Schema};
+    use crate::schema::{Field, Schema, UnknownFields};
 
     fn flattened(description: &RouteDescription) -> Result<Inputs, RouteError> {
         check_description(
@@ -746,6 +746,32 @@ mod tests {
             check(&response),
             Err(RouteError::InvalidConstraint { location: SchemaLocation::Response(StatusCode::OK), reason, .. })
                 if reason == "`multiple_of` must be greater than 0"
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown_fields_on_a_schema_that_is_not_an_object() {
+        let parameter = items("/items").parameter(Parameter::query(
+            "tags",
+            Schema::array(Schema::string()).unknown_fields(UnknownFields::Forbid),
+        ));
+        let field = items("/items").body(Schema::object([Field::new(
+            "owner",
+            Schema::string().unknown_fields(UnknownFields::Forbid),
+        )]));
+
+        assert_eq!(
+            check(&parameter),
+            Err(RouteError::InvalidConstraint {
+                path: "/items".to_owned(),
+                location: SchemaLocation::Parameter(ParameterLocation::Query),
+                reason: "`unknown_fields` of `tags` applies only to objects and models".to_owned()
+            })
+        );
+        assert!(matches!(
+            check(&field),
+            Err(RouteError::InvalidConstraint { location: SchemaLocation::Body, reason, .. })
+                if reason == "`unknown_fields` of `owner` applies only to objects and models"
         ));
     }
 

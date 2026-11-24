@@ -1,12 +1,13 @@
 use std::borrow::Cow;
+use std::mem;
 
 use bytes::Bytes;
 use serde_json::{Map, Value};
 
 use super::{Content, named_values};
 use crate::parse::{MultipartError, PartValue, decode_latin1, parse_multipart, parse_query};
-use crate::schema::{Field, Schema};
-use crate::upload::UploadedFile;
+use crate::schema::{Field, Schema, UnknownFields};
+use crate::upload::{UploadedFile, without_index};
 
 // a value of a multipart field: text, or a file standing in the form as its marker
 enum FormValue {
@@ -46,6 +47,7 @@ pub(super) fn form_input(
     content: &Content,
 ) -> Result<(Value, Vec<UploadedFile>), MultipartError> {
     let fields = schema.fields().unwrap_or_default();
+    let unknown_fields = schema.on_unknown_fields();
     match content {
         Content::Form => {
             let text = decode_latin1(body);
@@ -56,7 +58,10 @@ pub(super) fn form_input(
                 is_sent: |value: &Cow<'_, str>, _| !value.is_empty(),
                 is_kept: |_: &Cow<'_, str>, _| true,
             };
-            Ok((object(fields, &pairs, &text_reading), Vec::new()))
+            Ok((
+                object(fields, unknown_fields, &pairs, &text_reading),
+                Vec::new(),
+            ))
         }
         Content::Multipart { boundary } => {
             let boundary = boundary.as_deref().ok_or(MultipartError::MissingBoundary)?;
@@ -83,7 +88,7 @@ pub(super) fn form_input(
                 is_sent: FormValue::is_sent,
                 is_kept: FormValue::is_kept_in_list,
             };
-            Ok((object(fields, &pairs, &part_reading), files))
+            Ok((object(fields, unknown_fields, &pairs, &part_reading), files))
         }
         Content::Json | Content::Other => Ok((Value::Object(Map::new()), Vec::new())),
     }
@@ -98,6 +103,7 @@ struct Reading<ToValue, IsSent, IsKept> {
 
 fn object<V>(
     fields: &[Field],
+    unknown_fields: UnknownFields,
     pairs: &[(Cow<'_, str>, V)],
     reading: &Reading<impl Fn(&V) -> Value, impl Fn(&V, bool) -> bool, impl Fn(&V, bool) -> bool>,
 ) -> Value {
@@ -112,5 +118,22 @@ fn object<V>(
         )
         .map(|value| (field.name().to_owned(), value))
     });
-    Value::Object(members.collect())
+    let mut object: Map<String, Value> = members.collect();
+    if unknown_fields == UnknownFields::Forbid {
+        // kept for validation to refuse, as FastAPI reports them: one value as sent, even empty, a repeated one as a list
+        let undeclared = pairs
+            .iter()
+            .filter(|(name, _)| !fields.iter().any(|field| field.name() == name.as_ref()));
+        for (name, value) in undeclared {
+            let value = without_index((reading.to_value)(value));
+            match object.get_mut(name.as_ref()) {
+                Some(Value::Array(values)) => values.push(value),
+                Some(first) => *first = Value::Array(vec![mem::take(first), value]),
+                None => {
+                    object.insert(name.clone().into_owned(), value);
+                }
+            }
+        }
+    }
+    Value::Object(object)
 }

@@ -42,12 +42,20 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
+    let unknown_fields = container.deny_unknown_fields.then(|| {
+        quote! {
+            fn unknown_fields() -> ::thermite::UnknownFields {
+                ::thermite::UnknownFields::Forbid
+            }
+        }
+    });
     Ok(quote! {
         #[automatically_derived]
         impl #impl_generics ::thermite::Model for #name #type_generics #where_clause {
             fn fields() -> ::std::vec::Vec<::thermite::Field> {
                 ::std::vec![#(#declarations),*]
             }
+            #unknown_fields
         }
     })
 }
@@ -173,6 +181,25 @@ mod tests {
 
         assert!(expanded.contains(r#"Field :: new ("itemId""#), "{expanded}");
         assert!(expanded.contains(r#"Field :: new ("Label""#), "{expanded}");
+    }
+
+    #[test]
+    fn forbids_unknown_fields_when_serde_denies_them() {
+        let denied = parse_quote! {
+            #[serde(deny_unknown_fields)]
+            struct Login {
+                username: String,
+            }
+        };
+        let plain = parse_quote! {
+            struct Login {
+                username: String,
+            }
+        };
+        let forbid = "fn unknown_fields () -> :: thermite :: UnknownFields { :: thermite :: UnknownFields :: Forbid }";
+
+        assert!(expanded(&denied).contains(forbid), "{}", expanded(&denied));
+        assert!(!expanded(&plain).contains("unknown_fields"));
     }
 
     #[test]

@@ -307,7 +307,7 @@ mod tests {
     use crate::description::RouteDescription;
     use crate::router::check::check_description;
     use crate::router::path::PathPattern;
-    use crate::schema::{Field, Schema};
+    use crate::schema::{Field, Schema, UnknownFields};
 
     fn with_headers(uri: &str, headers: &[(&'static str, &'static [u8])]) -> Request {
         let mut request = request(uri, None, "");
@@ -591,6 +591,50 @@ mod tests {
                 "{content_type:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_form_forbidding_unknown_fields_refuses_each_as_fastapi_does() {
+        let description = RouteDescription::new(Method::POST, "/login").form_body(
+            Schema::object([Field::new("name", Schema::string())])
+                .unknown_fields(UnknownFields::Forbid),
+        );
+        let extra = |location: &str, input: Value| {
+            ValidationError::at(ErrorKind::ExtraForbidden, json!(["body", location]), input)
+        };
+
+        let urlencoded = extract(
+            &description,
+            &request("/login", FORM, "other=b&name=a&other=c&empty=&other=d"),
+        );
+        let parts = extract(
+            &description,
+            &multipart(&[
+                (r#"name="name""#, b"a"),
+                (r#"name="note""#, b"x"),
+                (r#"name="upload"; filename="a.txt""#, b"hi"),
+            ]),
+        );
+        let declared_only = extract(&description, &request("/login", FORM, "name=a&name=b"));
+
+        assert_eq!(
+            urlencoded.err(),
+            Some(vec![
+                extra("other", json!(["b", "c", "d"])),
+                extra("empty", json!("")),
+            ])
+        );
+        assert_eq!(
+            parts.err(),
+            Some(vec![
+                extra("note", json!("x")),
+                extra(
+                    "upload",
+                    json!({"filename": "a.txt", "content_type": null, "size": 2})
+                ),
+            ])
+        );
+        assert_eq!(declared_only.unwrap().body(), Some(&json!({"name": "b"})));
     }
 
     #[test]

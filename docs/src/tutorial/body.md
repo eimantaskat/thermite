@@ -71,6 +71,7 @@ A body that doesn't fit is answered with every problem at once:
 ```
 
 Like Pydantic in its default mode, a number sent as a string, such as `"45.2"`, is accepted.
+A field the model doesn't have is dropped, unless the model has serde's `#[serde(deny_unknown_fields)]`, Pydantic's `extra="forbid"`: then each one answers 422 with `"type": "extra_forbidden"`, as [Form data](request-forms.md#forbid-extra-form-fields) shows for a form.
 
 A body that isn't valid JSON is reported with the position where it breaks:
 

@@ -31,7 +31,7 @@ A wrong password answers 400:
 
 Each field of the model is a field of the form.
 The values arrive as text and are read as query parameters are, so `remember=on` is `true`, and a `Vec` field takes every value of a repeated field.
-A field left out, or sent empty, is missing, and a field the model doesn't have is ignored.
+A field left out, or sent empty, is missing, and a field the model doesn't have is ignored, unless the model [refuses it](#forbid-extra-form-fields).
 
 A missing field is a 422 at `["body", "password"]`, whose `input` is what the form did send:
 
@@ -53,6 +53,24 @@ The docs list the body under its content type:
 ```
 
 `Form` also reads a `multipart/form-data` body, which a form with a file input sends, and [Request files](request-files.md) covers that.
+
+## Forbid extra form fields
+
+serde's `#[serde(deny_unknown_fields)]` on the model refuses the fields it doesn't have, as `model_config = {"extra": "forbid"}` does in FastAPI:
+
+```rust
+{{#include ../../../docs_src/src/bin/request_forms.rs:forbid}}
+```
+
+Sending `username=ada&email=ada@example.com&admin=yes` answers 422, one error for each field the model doesn't have, after the errors of its own fields:
+
+```json
+{"detail":[{"type":"extra_forbidden","loc":["body","admin"],"msg":"Extra inputs are not permitted","input":"yes"}]}
+```
+
+The docs list the model with `"additionalProperties": false`.
+A JSON body read with `Json` is refused the same way.
+Such a model can't be read as parameters yet: as a `Query`, `Header`, `Cookie` or `Path`, the app refuses to start.
 
 ## Differences from FastAPI
 

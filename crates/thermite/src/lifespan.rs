@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use thermite_core::Request;
+use thermite_core::{ParameterLocation, Request};
 use tokio::sync::OnceCell;
 
 use crate::dependency::{Dependency, DependencyOverrides};
@@ -39,6 +39,21 @@ pub enum StartupError {
         /// The dependency with [`Closes::BeforeResponse`](crate::Closes::BeforeResponse) it needs.
         needs: &'static str,
         /// The route that takes it.
+        needed_by: String,
+    },
+    /// A model that forbids unknown fields, read as parameters, where unknown ones are not refused yet.
+    ///
+    /// Refusing them is only done for a body; rather than ignore the model's setting, the app
+    /// does not start.
+    #[error(
+        "{needed_by} reads {model} from the {location} parameters, but a model that forbids unknown fields can only be read from a body"
+    )]
+    UnknownFieldsInParameters {
+        /// The model's type.
+        model: &'static str,
+        /// Where it is read from.
+        location: ParameterLocation,
+        /// The route that reads it.
         needed_by: String,
     },
     /// A dependency added to the app with [`App::dependency`](crate::App::dependency) after a route, which doesn't run it.
@@ -253,6 +268,13 @@ impl Lifespan {
                 return Err(StartupError::DependencyScope {
                     dependency: conflict.dependency,
                     needs: conflict.needs,
+                    needed_by: needed_by.clone(),
+                });
+            }
+            if let Some(parameters) = requirements.parameter_model_forbidding_unknown() {
+                return Err(StartupError::UnknownFieldsInParameters {
+                    model: parameters.model,
+                    location: parameters.location,
                     needed_by: needed_by.clone(),
                 });
             }

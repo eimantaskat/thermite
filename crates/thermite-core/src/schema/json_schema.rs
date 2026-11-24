@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Field, IntegerRange, Kind, Presence, Schema, Text, json_integer};
+use super::{Field, IntegerRange, Kind, Presence, Schema, Text, UnknownFields, json_integer};
 
 pub(crate) type JsonSchema = Map<String, Value>;
 
@@ -81,12 +81,12 @@ impl Schema {
                 ),
                 ("type", "object".into()),
             ]),
-            Kind::Object { name: None, fields } => object(fields, None, components)?,
+            Kind::Object { name: None, fields } => object(self, fields, None, components)?,
             Kind::Object {
                 name: Some(name),
                 fields,
             } => components.named(name, self, |components| {
-                object(fields, Some(name), components)
+                object(self, fields, Some(name), components)
             })?,
             Kind::Enumeration { name, values } => components.named(name, self, |_| {
                 Ok(entries([
@@ -154,7 +154,9 @@ pub(crate) fn title(name: &str) -> String {
     title.replace('_', " ")
 }
 
+// `schema` is the object's own, whose fields are `fields`
 fn object<'schema>(
+    schema: &Schema,
     fields: &'schema [Field],
     title: Option<&str>,
     components: &mut Components<'schema>,
@@ -171,15 +173,19 @@ fn object<'schema>(
         .filter(|field| field.is_required())
         .map(|field| field.name().into())
         .collect();
-    let mut schema = entries([("properties", Value::Object(properties))]);
+    let mut object = JsonSchema::new();
+    if schema.on_unknown_fields() == UnknownFields::Forbid {
+        object.insert("additionalProperties".to_owned(), false.into());
+    }
+    object.insert("properties".to_owned(), Value::Object(properties));
     if !required.is_empty() {
-        schema.insert("required".to_owned(), Value::Array(required));
+        object.insert("required".to_owned(), Value::Array(required));
     }
     if let Some(title) = title {
-        schema.insert("title".to_owned(), title.into());
+        object.insert("title".to_owned(), title.into());
     }
-    schema.insert("type".to_owned(), "object".into());
-    Ok(schema)
+    object.insert("type".to_owned(), "object".into());
+    Ok(object)
 }
 
 fn reference(name: &str) -> JsonSchema {
@@ -277,6 +283,23 @@ mod tests {
         for (schema, expected) in cases {
             assert_eq!(document(&schema).0, expected);
         }
+    }
+
+    #[test]
+    fn describes_an_object_forbidding_unknown_fields_as_pydantic_does() {
+        let fields = [Field::new("name", Schema::string())];
+        let inline = Schema::object(fields.clone()).unknown_fields(UnknownFields::Forbid);
+        let model = Schema::model("Login", fields).unknown_fields(UnknownFields::Forbid);
+
+        let (schema, _) = document(&inline);
+        let (reference, components) = document(&model);
+
+        assert_eq!(
+            schema.to_string(),
+            r#"{"additionalProperties":false,"properties":{"name":{"title":"Name","type":"string"}},"required":["name"],"type":"object"}"#
+        );
+        assert_eq!(reference, json!({"$ref": "#/components/schemas/Login"}));
+        assert_eq!(components["Login"]["additionalProperties"], false);
     }
 
     #[test]

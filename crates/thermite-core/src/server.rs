@@ -37,7 +37,7 @@ pub use in_process::{InProcessServer, InProcessWebSocket, WebSocketHandshake};
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
-// hyper adds the timeout to the current time, which panics on overflow; a longer wait is no limit anyway
+// hyper adds the timeout to the current time, which panics on overflow
 const LONGEST_HEADER_READ_TIMEOUT: Duration = Duration::from_hours(365 * 24);
 const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -62,6 +62,18 @@ pub enum ServerError {
     /// The handler's [`startup`](crate::RequestHandler::startup) failed, so nothing was served.
     #[error("the app failed to start")]
     Startup(#[source] Box<dyn Error + Send + Sync>),
+    /// A timeout is longer than the server can wait, so nothing was served.
+    #[error(
+        "the {setting} of {timeout:?} is longer than the longest the server takes, {longest:?}"
+    )]
+    TimeoutTooLong {
+        /// The setting, such as `header_read_timeout`.
+        setting: &'static str,
+        /// The timeout as given.
+        timeout: Duration,
+        /// The longest the setting takes.
+        longest: Duration,
+    },
 }
 
 /// An HTTP/1.1 server, in the place uvicorn takes for FastAPI.
@@ -150,13 +162,25 @@ impl Server {
     /// How long a connection may take to send a request's headers, 30 seconds by default.
     ///
     /// It also closes keep-alive connections left idle that long. `None` turns it off, as
-    /// behind a gateway that keeps idle connections open.
+    /// behind a gateway that keeps idle connections open. A timeout longer than 365 days makes
+    /// serving fail with [`ServerError::TimeoutTooLong`].
     #[must_use]
     pub fn with_header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
-        self.header_read_timeout = timeout
-            .into()
-            .filter(|timeout| *timeout <= LONGEST_HEADER_READ_TIMEOUT);
+        self.header_read_timeout = timeout.into();
         self
+    }
+
+    fn check_settings(&self) -> Result<(), ServerError> {
+        match self.header_read_timeout {
+            Some(timeout) if timeout > LONGEST_HEADER_READ_TIMEOUT => {
+                Err(ServerError::TimeoutTooLong {
+                    setting: "header_read_timeout",
+                    timeout,
+                    longest: LONGEST_HEADER_READ_TIMEOUT,
+                })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The largest request body in bytes, 2 MiB by default; a longer one is answered with 413.
@@ -206,7 +230,8 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns [`ServerError::Startup`] when the handler fails to start.
+    /// Returns [`ServerError::TimeoutTooLong`] for a setting out of range, before the handler
+    /// starts, and [`ServerError::Startup`] when the handler fails to start.
     pub async fn serve(self, handler: impl RequestHandler) -> Result<(), ServerError> {
         self.serve_with_shutdown(handler, pending::<()>).await
     }
@@ -219,12 +244,14 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns [`ServerError::Startup`] when the handler fails to start.
+    /// Returns [`ServerError::TimeoutTooLong`] for a setting out of range, before the handler
+    /// starts, and [`ServerError::Startup`] when the handler fails to start.
     pub async fn serve_with_shutdown<Requested: Future<Output = ()>>(
         self,
         handler: impl RequestHandler,
         mut shutdown_requested: impl FnMut() -> Requested,
     ) -> Result<(), ServerError> {
+        self.check_settings()?;
         handler.startup().await.map_err(ServerError::Startup)?;
         let handler = Arc::new(handler);
         let requests = Arc::new(self.requests.clone());

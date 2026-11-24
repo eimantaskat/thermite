@@ -1,7 +1,7 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use thermite::{App, CorsMiddleware, RouteError, Server, get, routes};
+use thermite::{App, CorsMiddleware, Server, get, routes};
 // ANCHOR_END: imports
 
 // ANCHOR: app
@@ -10,21 +10,24 @@ async fn root() -> &'static str {
     "Hello World"
 }
 
-fn app() -> Result<App, RouteError> {
-    let cors = CorsMiddleware::new()
+fn app() -> Result<App, Box<dyn Error>> {
+    let cors = CorsMiddleware::builder()
         .allow_origins(["http://localhost:8080", "https://example.com"])
         .allow_credentials(true)
         .allow_any_method()
-        .allow_any_header();
-    App::new().middleware(cors).routes(routes![root])
+        .allow_any_header()
+        .build()?;
+    Ok(App::new().middleware(cors).routes(routes![root])?)
 }
 // ANCHOR_END: app
 
 // shown on the page and used only by its test
 #[cfg(test)]
 // ANCHOR: origin_fn
-fn subdomains() -> CorsMiddleware {
-    CorsMiddleware::new().allow_origin_fn(|origin| origin.ends_with(".example.com"))
+fn subdomains() -> Result<CorsMiddleware, thermite::InvalidCors> {
+    CorsMiddleware::builder()
+        .allow_origin_fn(|origin| origin.ends_with(".example.com"))
+        .build()
 }
 // ANCHOR_END: origin_fn
 
@@ -142,7 +145,7 @@ mod shown_tests {
 
     #[tokio::test]
     async fn a_closure_can_decide_which_origins_are_allowed() -> Result<(), Box<dyn Error>> {
-        let app = App::new().middleware(subdomains()).routes(routes![root])?;
+        let app = App::new().middleware(subdomains()?).routes(routes![root])?;
         let client = TestClient::start(app).await?;
 
         let mut allowed = Vec::new();

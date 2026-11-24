@@ -22,7 +22,8 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// may be missing or null; `#[model(default = ...)]` gives a field a default, and
 /// `#[model(default)]` the type's plain default, such as `0` or an empty string. Serde's
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
-/// with type parameters that implement `ToSchema`.
+/// with type parameters that implement `ToSchema`. With serde's `deny_unknown_fields`, a body
+/// with a key no field has fails with `extra_forbidden`, like pydantic's `extra="forbid"`.
 ///
 /// `#[model(...)]` also takes pydantic's `Field` constraints: `gt`, `ge`, `lt`, `le` and
 /// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,

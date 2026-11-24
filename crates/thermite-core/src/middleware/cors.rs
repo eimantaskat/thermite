@@ -1,3 +1,5 @@
+mod builder;
+
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +15,8 @@ use super::vary::append_vary;
 use super::{Middleware, Next};
 use crate::handler::{Request, Response};
 use crate::response::plain_text;
+
+pub use builder::{CorsMiddlewareBuilder, InvalidCors};
 
 const ANY_METHOD: [&str; 8] = [
     "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY",
@@ -38,18 +42,23 @@ type OriginPredicate = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Starlette's `CORSMiddleware`: answers preflight requests and tells browsers which origins may read a response.
 ///
+/// It is made with [`CorsMiddleware::builder`], whose [`build`](CorsMiddlewareBuilder::build)
+/// refuses a policy that would let any site read responses sent with the user's cookies.
+///
 /// ```
 /// use std::time::Duration;
 ///
 /// use http::{HeaderName, Method};
 /// use thermite_core::CorsMiddleware;
 ///
-/// let cors = CorsMiddleware::new()
+/// let cors = CorsMiddleware::builder()
 ///     .allow_origins(["https://example.com"])
 ///     .allow_methods([Method::GET, Method::POST])
 ///     .allow_headers([HeaderName::from_static("authorization")])
 ///     .allow_credentials(true)
-///     .max_age(Duration::from_secs(3600));
+///     .max_age(Duration::from_secs(3600))
+///     .build()?;
+/// # Ok::<(), thermite_core::InvalidCors>(())
 /// ```
 #[derive(Clone)]
 pub struct CorsMiddleware {
@@ -70,102 +79,10 @@ enum Allowed<T> {
 }
 
 impl CorsMiddleware {
-    /// Starlette's defaults: no origin allowed, only GET, preflights cached for 10 minutes.
+    /// The builder of a CORS policy, starting from Starlette's defaults.
     #[must_use]
-    pub fn new() -> Self {
-        Self {
-            origins: Allowed::Listed(Vec::new()),
-            origin_predicate: None,
-            methods: Allowed::Listed(vec![Method::GET]),
-            headers: Allowed::Listed(Vec::new()),
-            credentials: false,
-            private_network: false,
-            expose_headers: Vec::new(),
-            max_age: Duration::from_secs(600),
-        }
-    }
-
-    /// Allows these origins, such as `https://example.com`; as in Starlette, `"*"` among them allows any.
-    #[must_use]
-    pub fn allow_origins<Origin: Into<String>>(
-        mut self,
-        origins: impl IntoIterator<Item = Origin>,
-    ) -> Self {
-        let origins: Vec<String> = origins.into_iter().map(Into::into).collect();
-        self.origins = if origins.iter().any(|origin| origin == "*") {
-            Allowed::Any
-        } else {
-            Allowed::Listed(origins)
-        };
-        self
-    }
-
-    /// Also allows any origin for which `predicate` is true, in place of Starlette's `allow_origin_regex`.
-    #[must_use]
-    pub fn allow_origin_fn(
-        mut self,
-        predicate: impl Fn(&str) -> bool + Send + Sync + 'static,
-    ) -> Self {
-        self.origin_predicate = Some(Arc::new(predicate));
-        self
-    }
-
-    /// Allows these methods, in place of only GET.
-    #[must_use]
-    pub fn allow_methods(mut self, methods: impl IntoIterator<Item = Method>) -> Self {
-        self.methods = Allowed::Listed(methods.into_iter().collect());
-        self
-    }
-
-    /// Allows any method, Starlette's `allow_methods=["*"]`.
-    #[must_use]
-    pub fn allow_any_method(mut self) -> Self {
-        self.methods = Allowed::Any;
-        self
-    }
-
-    /// Allows these request headers, besides those a browser always may send.
-    #[must_use]
-    pub fn allow_headers(mut self, headers: impl IntoIterator<Item = HeaderName>) -> Self {
-        self.headers = Allowed::Listed(headers.into_iter().collect());
-        self
-    }
-
-    /// Allows whatever headers a preflight asks for, Starlette's `allow_headers=["*"]`.
-    #[must_use]
-    pub fn allow_any_header(mut self) -> Self {
-        self.headers = Allowed::Any;
-        self
-    }
-
-    /// Lets the browser send cookies and `Authorization` headers.
-    ///
-    /// With any origin allowed, the request's own origin is sent back, since browsers refuse `*` with credentials.
-    #[must_use]
-    pub fn allow_credentials(mut self, allow: bool) -> Self {
-        self.credentials = allow;
-        self
-    }
-
-    /// Answers preflights for a request from a public site to a private network.
-    #[must_use]
-    pub fn allow_private_network(mut self, allow: bool) -> Self {
-        self.private_network = allow;
-        self
-    }
-
-    /// Lets the browser's scripts read these response headers.
-    #[must_use]
-    pub fn expose_headers(mut self, headers: impl IntoIterator<Item = HeaderName>) -> Self {
-        self.expose_headers = headers.into_iter().collect();
-        self
-    }
-
-    /// How long a browser may cache a preflight's answer, sent in whole seconds.
-    #[must_use]
-    pub fn max_age(mut self, max_age: Duration) -> Self {
-        self.max_age = max_age;
-        self
+    pub fn builder() -> CorsMiddlewareBuilder {
+        CorsMiddlewareBuilder::default()
     }
 
     fn allows_any_origin(&self) -> bool {
@@ -216,8 +133,7 @@ impl CorsMiddleware {
     fn preflight(&self, origin: &HeaderValue, request: &HeaderMap) -> Response {
         let mut headers = HeaderMap::new();
         headers.insert(VARY, PREFLIGHT_VARY);
-        // a credentialed request may not be answered with "*"
-        let explicit_origin = !self.allows_any_origin() || self.credentials;
+        let explicit_origin = !self.allows_any_origin();
         if !explicit_origin {
             headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, ANY);
         }
@@ -309,13 +225,7 @@ impl CorsMiddleware {
                     headers.insert(ACCESS_CONTROL_EXPOSE_HEADERS, exposed);
                 }
             }
-            // Starlette mirrors any origin when credentials are allowed with "*"
-            let mirrored = if self.allows_any_origin() {
-                self.credentials
-            } else {
-                self.allows_origin(origin)
-            };
-            if mirrored {
+            if !self.allows_any_origin() && self.allows_origin(origin) {
                 headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
             }
         }
@@ -336,12 +246,6 @@ fn allowed_headers_value(listed: &[HeaderName]) -> String {
     }
     names.sort_unstable();
     names.join(", ")
-}
-
-impl Default for CorsMiddleware {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl Middleware for CorsMiddleware {
@@ -378,6 +282,7 @@ impl fmt::Debug for CorsMiddleware {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -398,20 +303,26 @@ mod tests {
     #[test]
     fn an_origin_that_is_not_text_is_allowed_only_by_any_origin() {
         let origin = HeaderValue::from_bytes(b"https://\xe9.example").unwrap_or(ANY);
-        let listed = CorsMiddleware::new().allow_origin_fn(|_| true);
+        let listed = CorsMiddleware::builder()
+            .allow_origin_fn(|_| true)
+            .build()
+            .unwrap();
+        let any = CorsMiddleware::builder()
+            .allow_origins(["*"])
+            .build()
+            .unwrap();
 
         assert!(!listed.allows_origin(&origin));
-        assert!(
-            CorsMiddleware::new()
-                .allow_origins(["*"])
-                .allows_origin(&origin)
-        );
+        assert!(any.allows_origin(&origin));
         assert!(!CorsMiddleware::allows_headers(&[], &origin));
     }
 
     #[test]
     fn debug_output_shows_the_settings() {
-        let cors = CorsMiddleware::default().allow_origin_fn(|_| true);
+        let cors = CorsMiddleware::builder()
+            .allow_origin_fn(|_| true)
+            .build()
+            .unwrap();
 
         assert_eq!(
             format!("{cors:?}"),

@@ -6,13 +6,7 @@ use crate::attributes_named;
 use crate::rename_rule::RenameRule;
 
 // attributes that leave the names and shapes serde reads unchanged
-const IGNORED_ON_CONTAINER: &[&str] = &[
-    "bound",
-    "crate",
-    "deny_unknown_fields",
-    "expecting",
-    "rename",
-];
+const IGNORED_ON_CONTAINER: &[&str] = &["bound", "crate", "expecting", "rename"];
 const IGNORED_ON_FIELD: &[&str] = &[
     "bound",
     "serialize_with",
@@ -23,6 +17,7 @@ const IGNORED_ON_FIELD: &[&str] = &[
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SerdeContainer {
     pub(crate) rename_all: Option<RenameRule>,
+    pub(crate) deny_unknown_fields: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -38,6 +33,9 @@ pub(crate) fn container(attributes: &[Attribute]) -> syn::Result<SerdeContainer>
                 if let Some(rule) = deserialize_value(&meta)? {
                     container.rename_all = Some(RenameRule::parse(&rule)?);
                 }
+                Ok(())
+            } else if meta.path.is_ident("deny_unknown_fields") {
+                container.deny_unknown_fields = true;
                 Ok(())
             } else {
                 skip_ignored(&meta, IGNORED_ON_CONTAINER)
@@ -131,6 +129,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_deny_unknown_fields_beside_other_attributes() {
+        let denied: [Attribute; 2] = [
+            parse_quote!(#[serde(rename_all = "camelCase")]),
+            parse_quote!(#[serde(crate = "serde", deny_unknown_fields)]),
+        ];
+
+        assert_eq!(
+            container(&denied).unwrap(),
+            SerdeContainer {
+                rename_all: Some(RenameRule::Camel),
+                deny_unknown_fields: true,
+            }
+        );
+    }
+
+    #[test]
     fn a_rename_for_serializing_only_keeps_the_name() {
         let renamed: [Attribute; 1] = [parse_quote!(#[serde(rename(serialize = "out"))])];
         let renamed_all: [Attribute; 1] =
@@ -144,7 +158,7 @@ mod tests {
     fn ignores_attributes_that_keep_what_serde_reads() {
         let on_container: [Attribute; 3] = [
             parse_quote!(#[derive(Debug)]),
-            parse_quote!(#[serde(deny_unknown_fields, expecting = "a page", crate = "serde")]),
+            parse_quote!(#[serde(expecting = "a page", crate = "serde")]),
             parse_quote!(#[serde(bound = "T: Clone", rename(deserialize = "Other"))]),
         ];
         let on_field: [Attribute; 1] = [parse_quote!(

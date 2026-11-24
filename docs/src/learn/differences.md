@@ -16,6 +16,7 @@ Each item links to the page that explains it.
 - A map's keys are always text; Pydantic's `dict[int, float]` has no counterpart. [Extra data types](../tutorial/extra-data-types.md#sets-and-maps)
 - An enum is a string enum of plain variants; Pydantic's `IntEnum` and enums holding data have no counterpart. [Path parameters](../tutorial/path-params.md#predefined-values)
 - Each form field is part of a `Form<T>` model; FastAPI also takes them one by one, `username: str = Form()`. [Form data](../tutorial/request-forms.md)
+- `extra="forbid"` is serde's `#[serde(deny_unknown_fields)]`, and applies to a body only: a model with it read as `Query`, `Header`, `Cookie` or `Path` stops the app starting, where FastAPI refuses the unknown parameters. [Request body](../tutorial/body.md#what-thermite-does-with-it), [Form data](../tutorial/request-forms.md#forbid-extra-form-fields)
 
 ## Responses
 
@@ -24,7 +25,7 @@ Each item links to the page that explains it.
 - Two responses `responses(...)` lists at one status, or one beside the handler's own, are merged into one entry whose descriptions are joined with "or" and whose bodies are `anyOf`, where FastAPI's `responses=` entry replaces the description of the route's own. [Response models and status codes](../tutorial/response-model.md#other-responses-in-the-docs)
 - Headers and cookies set on `ResponseParts` are added to a `Response` the handler built or a `Redirect` too, where FastAPI drops those of its `response` parameter when the handler returns a `Response`. [Response headers, cookies and status](../advanced/response-parts.md)
 - There is no `response_class=`: the return type gives the docs its media type, as `Html<T>` lists `text/html`. A `FileResponse` returned by an exception handler answers a 500, since only a handler gets the request it reads the file for. [Custom responses](../advanced/custom-response.md)
-- A cookie whose path or domain holds a `;` is refused, where Starlette writes it into the header as it is. A `FileResponse`'s `ETag` is the one `StaticFiles` sends, not Starlette's MD5 of the time and size. [Custom responses](../advanced/custom-response.md)
+- A cookie whose path or domain holds a `;` is refused, where Starlette writes it into the header as it is, and so is one with `SameSite=None` but not `Secure`, which browsers drop. A `FileResponse`'s `ETag` is the one `StaticFiles` sends, not Starlette's MD5 of the time and size. [Custom responses](../advanced/custom-response.md)
 - A handler can't stream by yielding; it returns a `StreamingResponse` or an `EventSourceResponse` built from a stream. Both are listed in the docs as a 200 without content, where FastAPI lists a streamed response as JSON and events as `text/event-stream` with a schema for them. [Stream data](../advanced/stream-data.md), [Server-sent events](../advanced/server-sent-events.md)
 
 ## Errors
@@ -55,6 +56,7 @@ Each item links to the page that explains it.
 ## Middleware
 
 - `CorsMiddleware` takes `allow_origin_fn(|origin| ...)` in place of `allow_origin_regex`, and the function must check the whole origin itself. An origin that isn't UTF-8 matches only `"*"`. [CORS](../tutorial/cors.md)
+- `CorsMiddleware` refuses `"*"` with `allow_credentials(true)` when it is built, where Starlette answers each request with the origin it came from, so any site could read responses sent with a logged-in user's cookies. [CORS](../tutorial/cors.md)
 - `GZipMiddleware` compresses an empty stream, into 20 bytes, where Starlette sends it as it is. [Middleware](../tutorial/middleware.md#gzip)
 - There is no pure ASGI middleware that sees the body as it arrives. A middleware sees a WebSocket handshake only when its `runs_on_handshakes` says so, as `TrustedHostMiddleware` and `HttpsRedirectMiddleware` do, so one written to check hosts or credentials leaves the WebSocket routes open unless it opts in. [Advanced middleware](../advanced/middleware.md)
 - `TrustedHostMiddleware` reads the `Host` header with the `http` crate's parser, which may accept a few hosts Starlette's pattern refuses, such as one with `_`.

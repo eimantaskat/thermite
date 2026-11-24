@@ -59,6 +59,17 @@ enum Kind {
     File,
 }
 
+/// What an object does with a key none of its fields has, set with [`Schema::unknown_fields`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum UnknownFields {
+    /// The key is dropped, like pydantic's `extra="ignore"`.
+    #[default]
+    Ignore,
+    /// The key fails with `extra_forbidden`, like pydantic's `extra="forbid"`.
+    Forbid,
+}
+
 // what the docs say a string holds; validation treats them alike
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Text {
@@ -315,6 +326,44 @@ impl Schema {
         self
     }
 
+    /// What an object does with a key none of its fields has, like pydantic's `extra`: ignored unless set.
+    ///
+    /// With [`UnknownFields::Forbid`] each such key fails with `extra_forbidden`, after the
+    /// fields' own errors, and the docs show the object with `"additionalProperties": false`.
+    /// [`UnknownFields::Ignore`] is the default, so setting it leaves the schema as it was. `Forbid`
+    /// applies to objects and models only; on another schema adding the route fails with
+    /// [`RouteError::InvalidConstraint`](crate::RouteError::InvalidConstraint).
+    ///
+    /// ```
+    /// use thermite_core::{Field, Schema, UnknownFields};
+    ///
+    /// let login = Schema::model("Login", [Field::new("username", Schema::string())])
+    ///     .unknown_fields(UnknownFields::Forbid);
+    /// ```
+    #[must_use]
+    pub fn unknown_fields(mut self, unknown_fields: UnknownFields) -> Self {
+        match unknown_fields {
+            // stored as unset, so the schema equals one never set and keeps the serde fast path
+            UnknownFields::Ignore => {
+                if let Some(constraints) = self.constraints.as_deref_mut() {
+                    constraints.unknown_fields = None;
+                    if *constraints == Constraints::default() {
+                        self.constraints = None;
+                    }
+                }
+            }
+            UnknownFields::Forbid => self.constraints_mut().unknown_fields = Some(unknown_fields),
+        }
+        self
+    }
+
+    pub(crate) fn on_unknown_fields(&self) -> UnknownFields {
+        self.constraints
+            .as_deref()
+            .and_then(|constraints| constraints.unknown_fields)
+            .unwrap_or_default()
+    }
+
     fn constraints_mut(&mut self) -> &mut Constraints {
         self.constraints.get_or_insert_default()
     }
@@ -482,7 +531,7 @@ impl Schema {
                 items.unresolved_reference_within(models)
             }
             Kind::Object { name, fields } => {
-                let models = models.within(name.as_deref(), fields);
+                let models = models.within(name.as_deref(), self);
                 fields
                     .iter()
                     .find_map(|field| field.schema.unresolved_reference_within(&models))
@@ -502,7 +551,7 @@ impl Schema {
                 items.invalid_default_within(models)
             }
             Kind::Object { name, fields } => {
-                let models = models.within(name.as_deref(), fields);
+                let models = models.within(name.as_deref(), self);
                 fields
                     .iter()
                     .find_map(|field| field.invalid_default_within(&models))
@@ -628,25 +677,26 @@ fn json_integer(integer: i128) -> Value {
 #[derive(Debug, Clone, Copy, Default)]
 struct Models<'schema> {
     // None for an object without a name, which no reference can stand for
-    innermost: Option<(&'schema str, &'schema [Field])>,
+    innermost: Option<(&'schema str, &'schema Schema)>,
     outer: Option<&'schema Models<'schema>>,
 }
 
 impl<'schema> Models<'schema> {
-    fn within(&'schema self, name: Option<&'schema str>, fields: &'schema [Field]) -> Self {
+    // `object` is the schema of an object, named `name` when it is a model
+    fn within(&'schema self, name: Option<&'schema str>, object: &'schema Schema) -> Self {
         Self {
-            innermost: name.map(|name| (name, fields)),
+            innermost: name.map(|name| (name, object)),
             outer: Some(self),
         }
     }
 
-    fn find(&self, name: &str) -> Option<&'schema [Field]> {
+    fn find(&self, name: &str) -> Option<&'schema Schema> {
         let mut models = Some(self);
         while let Some(current) = models {
-            if let Some((model, fields)) = current.innermost
+            if let Some((model, object)) = current.innermost
                 && model == name
             {
-                return Some(fields);
+                return Some(object);
             }
             models = current.outer;
         }

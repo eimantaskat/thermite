@@ -11,7 +11,7 @@ mod https_redirect;
 mod trusted_host;
 mod vary;
 
-pub use cors::CorsMiddleware;
+pub use cors::{CorsMiddleware, CorsMiddlewareBuilder, InvalidCors};
 pub use gzip::GZipMiddleware;
 pub use https_redirect::HttpsRedirectMiddleware;
 pub use trusted_host::{InvalidHostPattern, TrustedHostMiddleware};

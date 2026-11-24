@@ -25,6 +25,7 @@ pub(crate) enum ErrorKind {
     SetType,
     DictType,
     ModelAttributesType,
+    ExtraForbidden,
     JsonInvalid,
     UploadFileType,
     GreaterThanEqual,
@@ -88,6 +89,7 @@ impl ErrorKind {
                 "model_attributes_type",
                 "Input should be a valid dictionary or object to extract fields from",
             ),
+            Self::ExtraForbidden => ("extra_forbidden", "Extra inputs are not permitted"),
             Self::JsonInvalid => ("json_invalid", "JSON decode error"),
             Self::UploadFileType => (
                 "value_error",

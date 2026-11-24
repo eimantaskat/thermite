@@ -112,6 +112,14 @@ pub(crate) fn is_marker(value: &Value) -> bool {
     marker_index(value).is_some()
 }
 
+// a file no field takes, as a 422 echoes it: the marker without the index only this request can read
+pub(crate) fn without_index(mut value: Value) -> Value {
+    if let Some(marker) = value.as_object_mut() {
+        marker.remove(INDEX);
+    }
+    value
+}
+
 fn marker_index(value: &Value) -> Option<u64> {
     value.as_object()?.get(INDEX)?.as_u64()
 }

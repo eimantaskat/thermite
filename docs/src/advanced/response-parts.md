@@ -39,6 +39,7 @@ A value with characters other than letters, digits and ``!#$%&'*+-.^_`|~:`` is q
 A cookie set with a path or domain is only deleted by one with the same path and domain: `set_cookie(&SetCookie::expired("name").path("/admin"))`.
 
 `set_cookie` returns a `Result`, since some cookies can't be written: a name with a space, or one named after an attribute such as `expires`, as Python's cookies refuse them.
+A cookie with `SameSite::None` but without `.secure()` is refused too, since browsers drop it, where Starlette writes it anyway.
 `?` passes the error on, and `thermite::Error` takes any error, answering a 500 as an exception FastAPI doesn't handle would.
 
 ## Headers
