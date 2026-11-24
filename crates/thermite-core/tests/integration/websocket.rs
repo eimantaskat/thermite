@@ -570,6 +570,33 @@ async fn echoes_over_a_real_connection_and_closes_when_the_client_does() -> Test
     server.stop().await
 }
 
+#[tokio::test]
+async fn a_quiet_websocket_outlasts_the_keep_alive_and_header_read_timeouts() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| {
+            server
+                .with_keep_alive_timeout(Duration::from_millis(50))
+                .with_header_read_timeout(Duration::from_millis(50))
+        },
+        router(echo)?,
+    )
+    .await?;
+    let mut socket = open_over_tcp(&server).await?;
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    socket
+        .send(tungstenite::Message::text("still here"))
+        .await?;
+    let echoed = timeout(TEST_TIMEOUT, socket.next())
+        .await?
+        .ok_or("closed")??;
+    socket.close(None).await?;
+    close_code(&mut socket).await?;
+
+    assert_eq!(echoed, tungstenite::Message::text("still here"));
+    server.stop().await
+}
+
 // with Nagle's algorithm on, each second reply waits about 40 ms for Linux's delayed ack
 #[tokio::test]
 async fn a_second_write_before_a_read_is_not_held_back() -> TestResult {

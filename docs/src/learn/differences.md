@@ -91,8 +91,10 @@ Each item links to the page that explains it.
 
 - There is no TLS, uvicorn's `--ssl-keyfile`, and no Unix sockets, `--uds`; HTTPS is done by a gateway in front. Like uvicorn, the server speaks only HTTP/1.1. [Server settings](../advanced/server-settings.md), [HTTPS](../deployment/https.md)
 - A request body is limited to 2 MiB by default, answered with 413, where uvicorn sets no limit; `Server::with_body_limit` changes it.
-- A connection that takes more than 30 seconds to send its headers is closed, and so is a keep-alive connection idle that long, where uvicorn closes an idle one after 5 seconds.
-- There is no `--workers`, since one process uses every core, nor `--limit-concurrency` or `--reload`. [Threads and workers](../deployment/server-workers.md)
+- The server serves at most 10,000 connections at once by default, where uvicorn's `--limit-concurrency` is off unless given, and at the limit it stops accepting until one closes, rather than answering 503: a client past the limit waits instead of being refused, and an extra connection costs the server nothing. `Server::with_connection_limit` changes it. [Server settings](../advanced/server-settings.md#connections)
+- A connection that takes more than 30 seconds to send its headers is closed, which uvicorn leaves to its keep-alive timeout of 5 seconds, also Thermite's between requests. A body slower than 30 seconds is answered with 408, and an app slower than 60 seconds is stopped and answered with 503, where uvicorn waits for both without limit. [Server settings](../advanced/server-settings.md#requests)
+- A request's head is limited to 64 KiB, answered with 431, a setting of the server rather than a property of the HTTP parser chosen, as uvicorn's is (16 KiB with h11); hyper alone would allow about 400 KiB. Headers larger than that, such as many large cookies, need `Server::with_head_size_limit`.
+- There is no `--workers`, since one process uses every core, nor `--reload`. [Threads and workers](../deployment/server-workers.md)
 - The access log goes through `tracing` and stays silent until the program installs a subscriber, where uvicorn's prints by default. Each line also says how long the response took, which uvicorn's doesn't; for a streamed response, up to its head.
 
 ## The docs

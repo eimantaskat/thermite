@@ -53,7 +53,9 @@ pub use security::{
     read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use serde_json::Value;
-pub use server::{InProcessServer, InProcessWebSocket, Server, ServerError, WebSocketHandshake};
+pub use server::{
+    InProcessServer, InProcessWebSocket, Server, ServerError, ServerSetting, WebSocketHandshake,
+};
 pub use static_files::{FileError, FileResponse, StaticFiles};
 pub use upload::{UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;

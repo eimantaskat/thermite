@@ -7,7 +7,7 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub address: String,
-    pub header_read_timeout: Option<Duration>,
+    pub keep_alive_timeout: Option<Duration>,
     pub database_url: String,
     pub database_max_connections: u32,
     pub token_lifetime: Duration,
@@ -29,17 +29,13 @@ impl Settings {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
         let minutes: u64 =
             parse(&lookup, "TOKEN_LIFETIME_MINUTES", "a number of minutes")?.unwrap_or(60 * 24 * 8);
-        let header_read_seconds: u64 = parse(
-            &lookup,
-            "HEADER_READ_TIMEOUT_SECONDS",
-            "a number of seconds",
-        )?
-        .unwrap_or(30);
+        let keep_alive_seconds: u64 =
+            parse(&lookup, "KEEP_ALIVE_TIMEOUT_SECONDS", "a number of seconds")?.unwrap_or(30);
         Ok(Self {
             address: lookup("ADDRESS").unwrap_or_else(|| "127.0.0.1:8000".to_owned()),
-            // 0 is for a gateway whose idle connections to the app outlast any timeout
-            header_read_timeout: (header_read_seconds > 0)
-                .then(|| Duration::from_secs(header_read_seconds)),
+            // 0 is for a gateway whose idle connections to the app outlast any timeout; 30 outlasts the Caddyfile's 25
+            keep_alive_timeout: (keep_alive_seconds > 0)
+                .then(|| Duration::from_secs(keep_alive_seconds)),
             database_url: lookup("DATABASE_URL").unwrap_or_else(|| "sqlite:app.db".to_owned()),
             database_max_connections: parse(
                 &lookup,
@@ -85,7 +81,7 @@ mod tests {
         let settings = settings(&[])?;
 
         assert_eq!(settings.address, "127.0.0.1:8000");
-        assert_eq!(settings.header_read_timeout, Some(Duration::from_secs(30)));
+        assert_eq!(settings.keep_alive_timeout, Some(Duration::from_secs(30)));
         assert_eq!(settings.database_url, "sqlite:app.db");
         assert_eq!(settings.database_max_connections, 5);
         assert_eq!(settings.token_lifetime, Duration::from_hours(8 * 24));
@@ -96,14 +92,14 @@ mod tests {
     fn reads_each_setting_from_its_variable() -> Result<(), SettingsError> {
         let settings = settings(&[
             ("ADDRESS", "0.0.0.0:80"),
-            ("HEADER_READ_TIMEOUT_SECONDS", "5"),
+            ("KEEP_ALIVE_TIMEOUT_SECONDS", "5"),
             ("DATABASE_URL", "sqlite::memory:"),
             ("DATABASE_MAX_CONNECTIONS", "1"),
             ("TOKEN_LIFETIME_MINUTES", "30"),
         ])?;
 
         assert_eq!(settings.address, "0.0.0.0:80");
-        assert_eq!(settings.header_read_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(settings.keep_alive_timeout, Some(Duration::from_secs(5)));
         assert_eq!(settings.database_url, "sqlite::memory:");
         assert_eq!(settings.database_max_connections, 1);
         assert_eq!(settings.token_lifetime, Duration::from_mins(30));
@@ -111,10 +107,10 @@ mod tests {
     }
 
     #[test]
-    fn turns_the_header_read_timeout_off_at_0() -> Result<(), SettingsError> {
-        let settings = settings(&[("HEADER_READ_TIMEOUT_SECONDS", "0")])?;
+    fn turns_the_keep_alive_timeout_off_at_0() -> Result<(), SettingsError> {
+        let settings = settings(&[("KEEP_ALIVE_TIMEOUT_SECONDS", "0")])?;
 
-        assert_eq!(settings.header_read_timeout, None);
+        assert_eq!(settings.keep_alive_timeout, None);
         Ok(())
     }
 

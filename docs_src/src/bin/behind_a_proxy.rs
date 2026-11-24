@@ -57,7 +57,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await?
         .with_root_path("/api/v1")
         .with_trusted_proxies(TrustedProxies::new(["127.0.0.1", "10.0.0.0/8"])?)
-        .with_header_read_timeout(None);
+        .with_keep_alive_timeout(None);
     server.serve(app()?).await?;
     Ok(())
 }

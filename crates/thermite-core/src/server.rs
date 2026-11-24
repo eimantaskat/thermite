@@ -1,24 +1,28 @@
 mod access;
+mod connection_limit;
+mod error;
+mod idle;
 mod in_process;
 mod panic;
 mod response_body;
+mod settings;
 
 use std::convert::Infallible;
-use std::error::Error;
 use std::fmt::Display;
 use std::future::{Future, pending};
-use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use http::StatusCode;
+use bytes::Bytes;
+use http::header::CONNECTION;
+use http::{HeaderValue, StatusCode};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Body, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinSet};
@@ -29,52 +33,16 @@ use crate::handler::{RequestHandler, Response};
 use crate::http_error::HttpError;
 use crate::websocket::{Session, Shutdown, take_session};
 use access::AccessLog;
+use connection_limit::{ConnectionLimit, ConnectionSlot};
+use idle::{ConnectionPhase, TimedStream};
 use panic::{call_catching_panics, run_session_catching_panics};
 use response_body::ResponseBody;
+use settings::{DEFAULT_BODY_LIMIT, RequestLimits, Settings};
 
+pub use error::{ServerError, ServerSetting};
 pub use in_process::{InProcessServer, InProcessWebSocket, WebSocketHandshake};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
-const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
-const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
-// hyper adds the timeout to the current time, which panics on overflow
-const LONGEST_HEADER_READ_TIMEOUT: Duration = Duration::from_hours(365 * 24);
-const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
-
-/// Why the server could not start or serve.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum ServerError {
-    /// The address could not be bound, such as one already in use.
-    #[error("could not bind to {address}")]
-    Bind {
-        /// The address as given.
-        address: String,
-        /// Why binding failed.
-        source: io::Error,
-    },
-    /// A listener from [`Server::from_std`] could not be used.
-    #[error("could not serve on the given listener")]
-    Listener(#[source] io::Error),
-    /// The bound address could not be read.
-    #[error("could not read the bound address")]
-    LocalAddress(#[source] io::Error),
-    /// The handler's [`startup`](crate::RequestHandler::startup) failed, so nothing was served.
-    #[error("the app failed to start")]
-    Startup(#[source] Box<dyn Error + Send + Sync>),
-    /// A timeout is longer than the server can wait, so nothing was served.
-    #[error(
-        "the {setting} of {timeout:?} is longer than the longest the server takes, {longest:?}"
-    )]
-    TimeoutTooLong {
-        /// The setting, such as `header_read_timeout`.
-        setting: &'static str,
-        /// The timeout as given.
-        timeout: Duration,
-        /// The longest the setting takes.
-        longest: Duration,
-    },
-}
 
 /// An HTTP/1.1 server, in the place uvicorn takes for FastAPI.
 ///
@@ -98,9 +66,7 @@ pub enum ServerError {
 #[derive(Debug)]
 pub struct Server {
     listener: TcpListener,
-    shutdown_timeout: Duration,
-    header_read_timeout: Option<Duration>,
-    body_limit: usize,
+    settings: Settings,
     requests: RequestSettings,
 }
 
@@ -145,42 +111,68 @@ impl Server {
     fn on(listener: TcpListener) -> Self {
         Self {
             listener,
-            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
-            header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
-            body_limit: DEFAULT_BODY_LIMIT,
+            settings: Settings::default(),
             requests: RequestSettings::default(),
         }
     }
 
     /// How long a graceful shutdown waits for requests in progress, 30 seconds by default.
+    ///
+    /// Zero drops what is in progress at once. A timeout longer than 365 days makes serving
+    /// fail with [`ServerError::TimeoutOutOfRange`].
     #[must_use]
     pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Self {
-        self.shutdown_timeout = timeout;
+        self.settings.shutdown_timeout = timeout;
         self
     }
 
-    /// How long a connection may take to send a request's headers, 30 seconds by default.
+    /// How many connections the server serves at once, 10,000 by default, like uvicorn's `--limit-concurrency`.
     ///
-    /// It also closes keep-alive connections left idle that long. `None` turns it off, as
-    /// behind a gateway that keeps idle connections open. A timeout longer than 365 days makes
-    /// serving fail with [`ServerError::TimeoutTooLong`].
+    /// A connection counts until it closes and the background tasks of its responses have run,
+    /// and a WebSocket until it closes. At the limit the server stops accepting connections
+    /// until one closes, so a new client waits in the system's queue of pending connections
+    /// instead of being answered 503 as by uvicorn. `None` turns the limit off. A limit of 0,
+    /// or past what tokio can count, makes serving fail with [`ServerError::LimitOutOfRange`].
+    #[must_use]
+    pub fn with_connection_limit(mut self, connections: impl Into<Option<usize>>) -> Self {
+        self.settings.connection_limit = connections.into();
+        self
+    }
+
+    /// The largest request head in bytes, its request line and headers, 64 KiB by default; a larger one is answered with 431.
+    ///
+    /// A request target longer than 65,534 bytes is answered with 414, but a head size limit
+    /// under about 66 KiB, the default included, is reached first. A limit under 8 KiB, the
+    /// smallest buffer hyper reads with, makes serving fail with
+    /// [`ServerError::LimitOutOfRange`].
+    #[must_use]
+    pub fn with_head_size_limit(mut self, bytes: usize) -> Self {
+        self.settings.head_size_limit = bytes;
+        self
+    }
+
+    /// How long a client may take to send a request's head, 30 seconds by default; a slower one has its connection closed.
+    ///
+    /// A new connection's first request counts from when the connection opens, and a later
+    /// one from its first byte, the wait before that being the
+    /// [keep-alive timeout](Self::with_keep_alive_timeout). `None` turns it off. A timeout of
+    /// zero or longer than 365 days makes serving fail with [`ServerError::TimeoutOutOfRange`],
+    /// as do the server's other timeouts, of which only the shutdown's may be zero.
     #[must_use]
     pub fn with_header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
-        self.header_read_timeout = timeout.into();
+        self.settings.idle.header_read = timeout.into();
         self
     }
 
-    fn check_settings(&self) -> Result<(), ServerError> {
-        match self.header_read_timeout {
-            Some(timeout) if timeout > LONGEST_HEADER_READ_TIMEOUT => {
-                Err(ServerError::TimeoutTooLong {
-                    setting: "header_read_timeout",
-                    timeout,
-                    longest: LONGEST_HEADER_READ_TIMEOUT,
-                })
-            }
-            _ => Ok(()),
-        }
+    /// How long a keep-alive connection may wait for its next request, 5 seconds by default as in uvicorn; then it is closed.
+    ///
+    /// Behind a gateway that keeps a pool of connections to the app, this has to outlast the
+    /// gateway's own idle timeout, or the gateway may send a request on a connection as it
+    /// closes. `None` turns it off.
+    #[must_use]
+    pub fn with_keep_alive_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.settings.idle.keep_alive = timeout.into();
+        self
     }
 
     /// The largest request body in bytes, 2 MiB by default; a longer one is answered with 413.
@@ -188,7 +180,28 @@ impl Server {
     /// It also bounds the JSON parsing and validation that run on the async worker threads.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
-        self.body_limit = bytes;
+        self.settings.requests.body = bytes;
+        self
+    }
+
+    /// How long a client may take to send a request's body once its head is in, 30 seconds by default.
+    ///
+    /// A slower body is answered with 408 `{"detail":"Request Timeout"}` and the connection
+    /// closed, before the app sees the request. `None` turns it off.
+    #[must_use]
+    pub fn with_body_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.settings.requests.body_read_timeout = timeout.into();
+        self
+    }
+
+    /// How long the app may take to answer once a request's body is read, until its response's head is ready, 60 seconds by default.
+    ///
+    /// A slower answer is dropped and replaced by 503 `{"detail":"Service Unavailable"}`.
+    /// A streamed body, such as server-sent events, and a WebSocket are not cut once they have
+    /// started. `None` turns it off.
+    #[must_use]
+    pub fn with_request_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.settings.requests.request_timeout = timeout.into();
         self
     }
 
@@ -230,8 +243,9 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns [`ServerError::TimeoutTooLong`] for a setting out of range, before the handler
-    /// starts, and [`ServerError::Startup`] when the handler fails to start.
+    /// Returns [`ServerError::TimeoutOutOfRange`] or [`ServerError::LimitOutOfRange`] for a
+    /// setting out of range, before the handler starts, and [`ServerError::Startup`] when the
+    /// handler fails to start.
     pub async fn serve(self, handler: impl RequestHandler) -> Result<(), ServerError> {
         self.serve_with_shutdown(handler, pending::<()>).await
     }
@@ -244,41 +258,45 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns [`ServerError::TimeoutTooLong`] for a setting out of range, before the handler
-    /// starts, and [`ServerError::Startup`] when the handler fails to start.
+    /// Returns [`ServerError::TimeoutOutOfRange`] or [`ServerError::LimitOutOfRange`] for a
+    /// setting out of range, before the handler starts, and [`ServerError::Startup`] when the
+    /// handler fails to start.
     pub async fn serve_with_shutdown<Requested: Future<Output = ()>>(
         self,
         handler: impl RequestHandler,
         mut shutdown_requested: impl FnMut() -> Requested,
     ) -> Result<(), ServerError> {
-        self.check_settings()?;
+        self.settings.check()?;
         handler.startup().await.map_err(ServerError::Startup)?;
-        let handler = Arc::new(handler);
-        let requests = Arc::new(self.requests.clone());
-        let mut builder = http1::Builder::new();
-        builder
-            .timer(TokioTimer::new())
-            .header_read_timeout(self.header_read_timeout);
+        let serving = Serving {
+            builder: http1_builder(&self.settings),
+            handler: Arc::new(handler),
+            requests: Arc::new(self.requests),
+            settings: self.settings,
+        };
+        let connection_limit = ConnectionLimit::new(self.settings.connection_limit);
         let (stopping, stopped) = watch::channel(false);
         let mut connections = JoinSet::new();
         let mut shutdown = std::pin::pin!(shutdown_requested());
 
         loop {
+            // another branch finishing drops this future and the slot it took, which the next turn takes again
+            let accepting = async {
+                let slot = connection_limit.acquire().await;
+                (slot, self.listener.accept().await)
+            };
             tokio::select! {
-                accepted = self.listener.accept() => match accepted {
+                (slot, accepted) = accepting => match accepted {
                     Ok((stream, peer_address)) => {
                         // a second write before a read waits about 40 ms for the delayed ack on Linux
                         if let Err(error) = stream.set_nodelay(true) {
                             tracing::debug!(%error, "failed to turn off Nagle's algorithm");
                         }
-                        connections.spawn(serve_connection(
-                            &builder,
-                            Shutdown::new(stopped.clone()),
+                        connections.spawn(serving.connection(
                             stream,
                             peer_address,
-                            Arc::clone(&handler),
-                            self.body_limit,
-                            &requests,
+                            Shutdown::new(stopped.clone()),
+                            slot,
                         ));
                     }
                     Err(error) => {
@@ -305,7 +323,7 @@ impl Server {
                     log_if_failed(finished);
                 }
             };
-            if tokio::time::timeout(self.shutdown_timeout, finishing)
+            if tokio::time::timeout(self.settings.shutdown_timeout, finishing)
                 .await
                 .is_err()
             {
@@ -315,7 +333,7 @@ impl Server {
                 );
             }
             connections.shutdown().await;
-            handler.shutdown().await;
+            serving.handler.shutdown().await;
         };
         tokio::select! {
             () = stopping => {}
@@ -327,85 +345,114 @@ impl Server {
     }
 }
 
-fn serve_connection<Handler: RequestHandler>(
-    builder: &http1::Builder,
-    shutdown: Shutdown,
-    stream: TcpStream,
-    peer_address: SocketAddr,
+// hyper's own header read timeout also runs while a connection waits for its next request, so TimedStream times both
+fn http1_builder(settings: &Settings) -> http1::Builder {
+    let mut builder = http1::Builder::new();
+    builder
+        .header_read_timeout(None)
+        .max_buf_size(settings.head_size_limit);
+    builder
+}
+
+// what every connection is served with
+struct Serving<Handler> {
+    builder: http1::Builder,
     handler: Arc<Handler>,
-    body_limit: usize,
-    settings: &Arc<RequestSettings>,
-) -> impl Future<Output = ()> + Send + 'static {
-    let (sent, mut received) = mpsc::unbounded_channel::<Task>();
-    let session_shutdown = shutdown.clone();
-    // fails only for a socket already closed, which sends no request to read it
-    let server_address = stream
-        .local_addr()
-        .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
-    let settings = Arc::clone(settings);
-    let service = service_fn(move |mut request: http::Request<Incoming>| {
-        let handler = Arc::clone(&handler);
-        let sent = sent.clone();
-        let shutdown = session_shutdown.clone();
-        let mut connection = Connection::new(peer_address, server_address);
-        settings
-            .trusted_proxies
-            .apply(&mut connection, request.headers());
-        connection.add_to(&mut request);
-        if let Some(root_path) = &settings.root_path {
-            root_path.add_to(&mut request);
-        }
-        async move {
-            let access = AccessLog::start(connection.client, &request);
-            let upgrade = request.extensions_mut().remove::<OnUpgrade>();
-            let mut response = handle_request(&handler, request, body_limit).await;
-            if let Some(access) = access {
-                access.finish(response.status());
+    requests: Arc<RequestSettings>,
+    settings: Settings,
+}
+
+impl<Handler: RequestHandler> Serving<Handler> {
+    fn connection(
+        &self,
+        stream: TcpStream,
+        peer_address: SocketAddr,
+        shutdown: Shutdown,
+        slot: ConnectionSlot,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let (sent, mut received) = mpsc::unbounded_channel::<Task>();
+        let session_shutdown = shutdown.clone();
+        // fails only for a socket already closed, which sends no request to read it
+        let server_address = stream
+            .local_addr()
+            .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
+        let phase = ConnectionPhase::new();
+        let stream = TimedStream::new(stream, phase.clone(), self.settings.idle);
+        let handler = Arc::clone(&self.handler);
+        let settings = Arc::clone(&self.requests);
+        let limits = self.settings.requests;
+        let service = service_fn(move |mut request: http::Request<Incoming>| {
+            phase.request_started();
+            let handler = Arc::clone(&handler);
+            let sent = sent.clone();
+            let shutdown = session_shutdown.clone();
+            let phase = phase.clone();
+            let mut connection = Connection::new(peer_address, server_address);
+            settings
+                .trusted_proxies
+                .apply(&mut connection, request.headers());
+            connection.add_to(&mut request);
+            if let Some(root_path) = &settings.root_path {
+                root_path.add_to(&mut request);
             }
-            if let (Some(session), Some(upgrade)) = (take_session(&mut response), upgrade) {
-                let _ = sent.send(Box::pin(run_session(session, upgrade, shutdown)));
+            async move {
+                let access = AccessLog::start(connection.client, &request);
+                let upgrade = request.extensions_mut().remove::<OnUpgrade>();
+                let mut response = handle_request(&handler, request, limits).await;
+                if let Some(access) = access {
+                    access.finish(response.status());
+                }
+                if let (Some(session), Some(upgrade)) = (take_session(&mut response), upgrade) {
+                    phase.upgraded();
+                    let _ = sent.send(Box::pin(run_session(session, upgrade, shutdown)));
+                }
+                let tasks = take_background_tasks(&mut response);
+                Ok::<_, Infallible>(
+                    response.map(|body| ResponseBody::new(body, tasks, sent, phase)),
+                )
             }
-            let tasks = take_background_tasks(&mut response);
-            Ok::<_, Infallible>(response.map(|body| ResponseBody::new(body, tasks, sent)))
-        }
-    });
-    let connection = builder
-        .serve_connection(TokioIo::new(stream), service)
-        .with_upgrades();
-    let serving = async move {
-        let mut connection = std::pin::pin!(connection);
-        let mut shutdown = shutdown;
-        let finished = tokio::select! {
-            finished = connection.as_mut() => finished,
-            () = shutdown.requested() => {
-                connection.as_mut().graceful_shutdown();
-                connection.await
+        });
+        let connection = self
+            .builder
+            .serve_connection(TokioIo::new(stream), service)
+            .with_upgrades();
+        let serving = async move {
+            let mut connection = std::pin::pin!(connection);
+            let mut shutdown = shutdown;
+            let finished = tokio::select! {
+                finished = connection.as_mut() => finished,
+                () = shutdown.requested() => {
+                    connection.as_mut().graceful_shutdown();
+                    connection.await
+                }
+            };
+            if let Err(error) = finished {
+                tracing::debug!(%error, %peer_address, "connection ended with an error");
             }
         };
-        if let Err(error) = finished {
-            tracing::debug!(%error, %peer_address, "connection ended with an error");
-        }
-    };
-    // one response's tasks run in order, beside those of the others and the WebSockets; dropping the set aborts them
-    let running = async move {
-        let mut running = JoinSet::new();
-        loop {
-            tokio::select! {
-                // the channel closes once the connection and the last of its responses are dropped
-                received_task = received.recv() => match received_task {
-                    Some(task) => {
-                        running.spawn(task);
-                    }
-                    None => break,
-                },
-                Some(_) = running.join_next() => {}
+        // one response's tasks run in order, beside those of the others and the WebSockets; dropping the set aborts them
+        let running = async move {
+            let mut running = JoinSet::new();
+            loop {
+                tokio::select! {
+                    // the channel closes once the connection and the last of its responses are dropped
+                    received_task = received.recv() => match received_task {
+                        Some(task) => {
+                            running.spawn(task);
+                        }
+                        None => break,
+                    },
+                    Some(_) = running.join_next() => {}
+                }
             }
-        }
-        while running.join_next().await.is_some() {}
-    };
+            while running.join_next().await.is_some() {}
+        };
 
-    async move {
-        tokio::join!(serving, running);
+        async move {
+            tokio::join!(serving, running);
+            // the connection counts against the limit until its tasks and WebSockets are done
+            drop(slot);
+        }
     }
 }
 
@@ -436,22 +483,73 @@ fn log_if_failed(finished: Result<(), JoinError>) {
 async fn handle_request(
     handler: &Arc<impl RequestHandler>,
     request: http::Request<Incoming>,
-    body_limit: usize,
+    limits: RequestLimits,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    // a declared length is refused before any of the body is read
-    if body.size_hint().lower() > body_limit as u64 {
-        return content_too_large();
+    let body = match read_body(body, limits).await {
+        Ok(body) => body,
+        Err(refusal) => return refusal.into_response(),
+    };
+    let answering = call_catching_panics(handler, http::Request::from_parts(parts, body));
+    match limits.request_timeout {
+        None => answering.await,
+        Some(timeout) => tokio::time::timeout(timeout, answering)
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!(?timeout, "the app took longer than the request timeout");
+                HttpError::new(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")
+                    .into_response()
+            }),
     }
-    match Limited::new(body, body_limit).collect().await {
-        Ok(collected) => {
-            let request = http::Request::from_parts(parts, collected.to_bytes());
-            call_catching_panics(handler, request).await
+}
+
+// why a request's body was not read, answered before the app sees the request
+enum BodyRefusal {
+    TooLarge,
+    TimedOut,
+    Unreadable,
+}
+
+impl BodyRefusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::TooLarge => content_too_large(),
+            Self::TimedOut => {
+                let mut response =
+                    HttpError::new(StatusCode::REQUEST_TIMEOUT, "Request Timeout").into_response();
+                // the rest of the body may still be on its way, so the connection can't carry another request
+                response
+                    .headers_mut()
+                    .insert(CONNECTION, HeaderValue::from_static("close"));
+                response
+            }
+            Self::Unreadable => status_response(StatusCode::BAD_REQUEST),
         }
-        Err(error) if error.is::<LengthLimitError>() => content_too_large(),
+    }
+}
+
+async fn read_body(body: Incoming, limits: RequestLimits) -> Result<Bytes, BodyRefusal> {
+    // a declared length is refused before any of the body is read
+    if body.size_hint().lower() > limits.body as u64 {
+        return Err(BodyRefusal::TooLarge);
+    }
+    // so a request without a body sets no timer
+    if body.is_end_stream() {
+        return Ok(Bytes::new());
+    }
+    let reading = Limited::new(body, limits.body).collect();
+    let read = match limits.body_read_timeout {
+        None => reading.await,
+        Some(timeout) => tokio::time::timeout(timeout, reading)
+            .await
+            .map_err(|_| BodyRefusal::TimedOut)?,
+    };
+    match read {
+        Ok(collected) => Ok(collected.to_bytes()),
+        Err(error) if error.is::<LengthLimitError>() => Err(BodyRefusal::TooLarge),
         Err(error) => {
             tracing::debug!(%error, "failed to read the request body");
-            status_response(StatusCode::BAD_REQUEST)
+            Err(BodyRefusal::Unreadable)
         }
     }
 }

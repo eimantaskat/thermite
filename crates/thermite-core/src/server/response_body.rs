@@ -6,20 +6,32 @@ use bytes::Bytes;
 use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::idle::ConnectionPhase;
 use super::panic::{poll_catching_panics, run_catching_panics};
 use crate::background::Task;
 use crate::body::{Body, BoxError};
 
-// hyper drops the body once it has written the response, even one it sends without a body
+// hyper drops the body once it has written the response, even one it sends without a body, so the connection is idle from then
 pub(super) struct ResponseBody {
     body: Body,
     tasks: Vec<Task>,
     sent: UnboundedSender<Task>,
+    phase: ConnectionPhase,
 }
 
 impl ResponseBody {
-    pub(super) fn new(body: Body, tasks: Vec<Task>, sent: UnboundedSender<Task>) -> Self {
-        Self { body, tasks, sent }
+    pub(super) fn new(
+        body: Body,
+        tasks: Vec<Task>,
+        sent: UnboundedSender<Task>,
+        phase: ConnectionPhase,
+    ) -> Self {
+        Self {
+            body,
+            tasks,
+            sent,
+            phase,
+        }
     }
 }
 
@@ -63,6 +75,7 @@ pub(super) fn warn_skipped_tasks() {
 
 impl Drop for ResponseBody {
     fn drop(&mut self) {
+        self.phase.response_finished();
         if !self.tasks.is_empty() {
             // the receiver is gone only when the connection was closed at the shutdown timeout
             let tasks = mem::take(&mut self.tasks);

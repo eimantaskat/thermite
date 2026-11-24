@@ -2,24 +2,33 @@
 
 Every resource a request can make the server spend has a limit: the bytes it reads, the time it waits, the parts it keeps.
 This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
-A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a header read timeout of more than 365 days makes `serve` return `ServerError::TimeoutTooLong`.
+A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection limit of 0 `ServerError::LimitOutOfRange`.
+The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size limits always hold.
 
 Each exact limit that counts something, bytes or items, is tested at the limit and one past it.
+
+## Connections
+
+| Limit | Default | Setting | Past it |
+| --- | --- | --- | --- |
+| Connections served at once, with their background tasks and WebSockets | 10,000 | [`Server::with_connection_limit`](server-settings.md#connections) | No more are accepted until one closes |
+| Time from a connection opening, or a later request's first byte, to its headers being in | 30 s | [`Server::with_header_read_timeout`](server-settings.md#connections) | The connection is closed |
+| Time a keep-alive connection waits for its next request | 5 s | [`Server::with_keep_alive_timeout`](server-settings.md#connections) | The connection is closed |
+| Time a graceful shutdown waits | 30 s | [`Server::with_shutdown_timeout`](server-settings.md) | What hasn't finished is dropped |
 
 ## Requests
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
-| Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md), `TestClient::with_body_limit` | 413 `{"detail":"Content Too Large"}` |
-| Time to send a request's headers, and to keep an idle connection open | 30 s | [`Server::with_header_read_timeout`](server-settings.md), `None` to turn it off | The connection is closed |
-| Request target, the path with its query | 65,534 bytes | Fixed | 414 `URI Too Long` |
-| Headers in a request | 100 | Fixed | 431 `Request Header Fields Too Large` |
-| Size of a request's head | About 400 KiB | Fixed | 431, or the connection is closed |
-| Time a graceful shutdown waits | 30 s | [`Server::with_shutdown_timeout`](server-settings.md) | What hasn't finished is dropped |
+| Size of a request's head, its request line and headers | 64 KiB | [`Server::with_head_size_limit`](server-settings.md#requests), at least 8 KiB | 431 `Request Header Fields Too Large` |
+| Request target, the path with its query | 65,534 bytes | Fixed, hyper's | 414 `URI Too Long`, when the head size limit is above about 66 KiB; at the default the head is too large first |
+| Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
+| Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` | 413 `{"detail":"Content Too Large"}` |
+| Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests) | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
+| Time from the body being in to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
-The fixed limits and the header read timeout are hyper's, the HTTP library under the server, so they hold on a real server and not under the in-process `TestClient`.
-The head size is approximate, since hyper checks it as the bytes arrive.
+The connection and head limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
@@ -66,8 +75,8 @@ Pairs in an urlencoded form or a query string are bounded by the body limit and 
 
 These have no limit of their own yet:
 
-- connections open at once, uvicorn's `--limit-concurrency`;
-- the time a client takes to send a body once its headers are in, or a whole request;
+- the time a client takes to read a response, once the app has given it;
+- the head of a request sent in the same packet as the one before it, or while that one was answered, which waits on the keep-alive timeout rather than the header read timeout;
 - how long a WebSocket may stay quiet, since there are no pings;
 - background tasks waiting to run on a connection.
 
@@ -81,11 +90,13 @@ The same kind of refusal answers the same status wherever it happens:
 | 401 | A [security scheme](../tutorial/security.md) finds no credentials, or a static file can't be read for lack of permission, as in Starlette |
 | 403 | A WebSocket handshake is refused, its parameters failing validation included, as uvicorn answers |
 | 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD |
+| 408 | The body is slower to arrive than the body read timeout |
 | 413 | The body is larger than the limit |
 | 414 | The request target is longer than the limit |
 | 416 | A range starts past the end of a static file |
 | 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON included |
 | 431 | The headers are more or larger than the limit |
+| 503 | The app is slower to answer than the request timeout |
 
 A body sent under a media type the route doesn't read answers 422 rather than 415, as in FastAPI: a JSON route validates it as text, and a form route reads it as an empty form.
 

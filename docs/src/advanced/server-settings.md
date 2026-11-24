@@ -17,20 +17,46 @@ Thermite's server is part of the program, so its settings are written in `main`,
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it |
+| `with_connection_limit(connections)` | 10,000 | At the limit, the server accepts no more connections until one closes |
+| `with_head_size_limit(bytes)` | 64 KiB | A request whose request line and headers are larger is answered with a 431 |
 | `with_header_read_timeout(duration)` | 30 s | A connection that takes longer to send a request's headers is closed |
+| `with_keep_alive_timeout(duration)` | 5 s | A keep-alive connection that waits longer for its next request is closed |
+| `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it |
+| `with_body_read_timeout(duration)` | 30 s | A request whose body takes longer to arrive is answered with a 408 |
+| `with_request_timeout(duration)` | 60 s | An app that takes longer to answer is stopped, and the client gets a 503 |
 | `with_shutdown_timeout(duration)` | 30 s | How long a shutdown waits for requests and background tasks to finish |
 
 Each method takes the server and gives it back, so they chain, and a later call replaces an earlier one.
+The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size limits always hold.
 [Defaults and limits](defaults-and-limits.md) lists these with every other limit, and what a client gets past each.
+
+### Connections
+
+The connection limit counts a connection until it closes and the [background tasks](../tutorial/background-tasks.md) of its responses have run, and a WebSocket until it closes.
+At the limit the server stops accepting: a new client waits in the system's queue of pending connections and is served once another connection closes, rather than being answered 503 as uvicorn's `--limit-concurrency` does.
+A limit of 0 makes `serve` return `ServerError::LimitOutOfRange` before the app starts.
+
+The header read timeout runs from when a connection opens until its first request's headers are in, and for each later request from its first byte.
+The wait between requests on a keep-alive connection is the keep-alive timeout's, 5 seconds as in uvicorn.
+A gateway that keeps a pool of connections to the app needs a keep-alive timeout longer than its own idle timeout, or it may send a request on a connection as the app closes it, as [HTTPS](../deployment/https.md#idle-connections) explains.
+Neither runs once a connection has become a WebSocket.
+
+Each timeout takes at most 365 days, and all but the shutdown's take more than zero, which would refuse every request; a timeout outside that makes `serve` return `ServerError::TimeoutOutOfRange` before the app starts, rather than be read as no timeout.
+
+### Requests
+
+The head size limit counts the request line and the headers together.
+A request target over 65,534 bytes is answered with a 414, but at the default head size limit the head is too large first, and gets a 431; a limit above about 66 KiB lets the 414 through.
+The limit takes at least 8 KiB, the smallest buffer hyper reads with, and a smaller one makes `serve` return `ServerError::LimitOutOfRange`.
 
 The body limit counts the bytes as they arrive, so a client sending a larger body without a `Content-Length` is cut off as well.
 The answer is `{"detail":"Content Too Large"}`, which the docs list for every route that reads a body.
 Uploads are kept in memory, so this limit is also the largest file a client can [send](../tutorial/request-files.md).
 
-The header read timeout also closes keep-alive connections that have been idle that long.
-`with_header_read_timeout(None)` turns it off, which suits a server behind a gateway that keeps idle connections open for longer, as [Behind a proxy](behind-a-proxy.md) explains.
-It takes at most 365 days; a longer timeout makes `serve` return `ServerError::TimeoutTooLong` before the app starts, rather than be read as no timeout.
+The body read timeout runs from when the headers are in until the whole body is, and a client that is slower gets `{"detail":"Request Timeout"}` with `connection: close`, before the app sees the request.
+The request timeout starts after that, so a slow client gets a 408 and a slow app a 503, never one for the other.
+It ends once the app's response has its status and headers, so a [streamed body](stream-data.md), server-sent events and a WebSocket are not cut once they have started.
+Past it, what the app was doing is dropped, as when a client goes away, and the client gets `{"detail":"Service Unavailable"}`.
 
 ## Stopping gracefully
 
@@ -66,7 +92,7 @@ It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under t
 ## What is missing
 
 HTTP/2, TLS and Unix sockets are not supported; HTTPS is done by a gateway in front, as [Behind a proxy](behind-a-proxy.md) explains.
-Nor are uvicorn's `--limit-concurrency`, `--timeout-keep-alive` apart from the header read timeout, or `--reload`; [`bacon`](https://crates.io/crates/bacon) rebuilds and restarts on changes.
+Nor is uvicorn's `--reload`; [`bacon`](https://crates.io/crates/bacon) rebuilds and restarts on changes.
 
 ## Testing it
 

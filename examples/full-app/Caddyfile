@@ -2,7 +2,7 @@
 # localhost gets one from Caddy's own authority, which browsers warn about
 localhost {
 	reverse_proxy app:8000 {
-		# idle connections to the app close before its 30 second header read timeout would close them
+		# idle connections to the app close before its 30 second keep-alive timeout would close them
 		transport http {
 			keepalive 25s
 		}

@@ -1,13 +1,12 @@
 use std::error::Error;
 use std::future::{Future, pending, ready};
 use std::io;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderValue, StatusCode};
-use thermite_core::{Request, RequestHandler, Response, Server, ServerError};
+use thermite_core::{Request, RequestHandler, Response, Server, ServerError, ServerSetting};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Barrier, Notify};
@@ -220,25 +219,23 @@ async fn closes_connections_that_stop_sending_headers() -> TestResult {
 }
 
 #[tokio::test]
-async fn closes_idle_keep_alive_connections_after_the_header_read_timeout() -> TestResult {
+async fn closes_a_new_connection_that_sends_nothing_after_the_header_read_timeout() -> TestResult {
     let server = RunningServer::start_configured(
-        |server| server.with_header_read_timeout(Duration::from_millis(100)),
+        |server| {
+            server
+                .with_header_read_timeout(Duration::from_millis(100))
+                .with_keep_alive_timeout(None)
+        },
         |_request: Request| async { text_response(StatusCode::OK, "") },
     )
     .await?;
 
     let mut stream = TcpStream::connect(server.address).await?;
-    stream
-        .write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n")
-        .await?;
     let mut response = Vec::new();
     let read = timeout(TEST_TIMEOUT, stream.read_to_end(&mut response)).await;
 
-    assert!(
-        read.is_ok(),
-        "idle connection still open after the header read timeout"
-    );
-    assert!(response.starts_with(b"HTTP/1.1 200"), "{response:?}");
+    assert!(read.is_ok(), "silent connection still open");
+    assert_eq!(response, b"");
     server.stop().await
 }
 
@@ -267,12 +264,283 @@ async fn waits_for_headers_without_limit_when_the_timeout_is_off() -> TestResult
     server.stop().await
 }
 
-const LONGEST_HEADER_READ_TIMEOUT: Duration = Duration::from_hours(365 * 24);
+#[tokio::test]
+async fn closes_idle_keep_alive_connections_after_the_keep_alive_timeout() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| {
+            server
+                .with_keep_alive_timeout(Duration::from_millis(100))
+                .with_header_read_timeout(None)
+        },
+        |_request: Request| async { text_response(StatusCode::OK, "") },
+    )
+    .await?;
+
+    let mut stream = TcpStream::connect(server.address).await?;
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n")
+        .await?;
+    let mut response = Vec::new();
+    let read = timeout(TEST_TIMEOUT, stream.read_to_end(&mut response)).await;
+
+    assert!(
+        read.is_ok(),
+        "idle connection still open after the keep-alive timeout"
+    );
+    assert!(response.starts_with(b"HTTP/1.1 200"), "{response:?}");
+    server.stop().await
+}
+
+// the request and the wait after it, on one connection
+async fn second_request_after(
+    server: &RunningServer,
+    idle: Duration,
+    second: &[u8],
+) -> Result<String, Box<dyn Error>> {
+    let mut stream = TcpStream::connect(server.address).await?;
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await?;
+    let mut first = [0; 1024];
+    let read = timeout(TEST_TIMEOUT, stream.read(&mut first)).await??;
+    assert!(first[..read].starts_with(b"HTTP/1.1 200"), "{first:?}");
+    tokio::time::sleep(idle).await;
+    stream.write_all(second).await?;
+    let mut rest = Vec::new();
+    timeout(TEST_TIMEOUT, stream.read_to_end(&mut rest)).await??;
+    Ok(String::from_utf8(rest)?)
+}
 
 #[tokio::test]
-async fn answers_with_the_longest_header_read_timeout() -> TestResult {
+async fn the_header_read_timeout_does_not_run_while_a_connection_is_idle() -> TestResult {
     let server = RunningServer::start_configured(
-        |server| server.with_header_read_timeout(LONGEST_HEADER_READ_TIMEOUT),
+        |server| {
+            server
+                .with_header_read_timeout(Duration::from_millis(50))
+                .with_keep_alive_timeout(None)
+        },
+        |_request: Request| async { text_response(StatusCode::OK, "") },
+    )
+    .await?;
+
+    let second = second_request_after(
+        &server,
+        Duration::from_millis(300),
+        b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+
+    assert!(second.starts_with("HTTP/1.1 200"), "{second}");
+    server.stop().await
+}
+
+#[tokio::test]
+async fn the_header_read_timeout_runs_from_the_first_byte_of_a_later_request() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| {
+            server
+                .with_header_read_timeout(Duration::from_millis(100))
+                .with_keep_alive_timeout(None)
+        },
+        |_request: Request| async { text_response(StatusCode::OK, "") },
+    )
+    .await?;
+
+    let second = second_request_after(
+        &server,
+        Duration::from_millis(200),
+        b"GET / HTTP/1.1\r\nhost: x\r\n",
+    )
+    .await?;
+
+    assert_eq!(second, "", "a partial head was answered");
+    server.stop().await
+}
+
+#[tokio::test]
+async fn the_keep_alive_timeout_does_not_run_while_a_later_request_is_answered() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| server.with_keep_alive_timeout(Duration::from_millis(50)),
+        |request: Request| async move {
+            if request.uri().path() == "/slow" {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            text_response(StatusCode::OK, "")
+        },
+    )
+    .await?;
+
+    let second = second_request_after(
+        &server,
+        Duration::ZERO,
+        b"GET /slow HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+
+    assert!(second.starts_with("HTTP/1.1 200"), "{second}");
+    server.stop().await
+}
+
+#[tokio::test]
+async fn closes_a_connection_that_trickles_its_head_past_the_header_read_timeout() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| server.with_header_read_timeout(Duration::from_millis(200)),
+        |_request: Request| async { text_response(StatusCode::OK, "") },
+    )
+    .await?;
+
+    let mut stream = TcpStream::connect(server.address).await?;
+    let trickling = async {
+        for byte in b"GET / HTTP/1.1\r\nhost: x\r\nx-slow: ".iter().cycle() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if stream.write_all(&[*byte]).await.is_err() {
+                break;
+            }
+        }
+    };
+    let closed = timeout(TEST_TIMEOUT, trickling).await;
+
+    assert!(closed.is_ok(), "a trickled head kept its connection open");
+    server.stop().await
+}
+
+#[tokio::test]
+async fn the_keep_alive_timeout_does_not_run_before_the_first_request() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| server.with_keep_alive_timeout(Duration::from_millis(50)),
+        |_request: Request| async { text_response(StatusCode::OK, "") },
+    )
+    .await?;
+
+    let mut stream = TcpStream::connect(server.address).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await?;
+    let mut response = Vec::new();
+    timeout(TEST_TIMEOUT, stream.read_to_end(&mut response)).await??;
+
+    assert!(response.starts_with(b"HTTP/1.1 200"), "{response:?}");
+    server.stop().await
+}
+
+const LONGEST_TIMEOUT: Duration = Duration::from_hours(365 * 24);
+
+fn with_timeout(setting: ServerSetting, timeout: Duration) -> impl FnOnce(Server) -> Server {
+    move |server| match setting {
+        ServerSetting::HeaderReadTimeout => server.with_header_read_timeout(timeout),
+        ServerSetting::KeepAliveTimeout => server.with_keep_alive_timeout(timeout),
+        ServerSetting::BodyReadTimeout => server.with_body_read_timeout(timeout),
+        ServerSetting::RequestTimeout => server.with_request_timeout(timeout),
+        _ => server.with_shutdown_timeout(timeout),
+    }
+}
+
+// each refuses zero, which would refuse every request
+const REQUEST_TIMEOUTS: [ServerSetting; 4] = [
+    ServerSetting::HeaderReadTimeout,
+    ServerSetting::KeepAliveTimeout,
+    ServerSetting::BodyReadTimeout,
+    ServerSetting::RequestTimeout,
+];
+
+const TIMEOUTS: [ServerSetting; 5] = [
+    ServerSetting::HeaderReadTimeout,
+    ServerSetting::KeepAliveTimeout,
+    ServerSetting::BodyReadTimeout,
+    ServerSetting::RequestTimeout,
+    ServerSetting::ShutdownTimeout,
+];
+
+#[tokio::test]
+async fn answers_with_the_longest_of_each_timeout() -> TestResult {
+    for setting in TIMEOUTS {
+        let server = RunningServer::start_configured(
+            with_timeout(setting, LONGEST_TIMEOUT),
+            |_request: Request| async { text_response(StatusCode::OK, "answered") },
+        )
+        .await?;
+
+        let response = reqwest::Client::new()
+            .post(server.url("/"))
+            .body("a body")
+            .send()
+            .await?;
+
+        assert_eq!(response.text().await?, "answered", "{setting}");
+        server.stop().await?;
+    }
+    Ok(())
+}
+
+async fn refused_timeout(
+    setting: ServerSetting,
+    refused: Duration,
+    shortest: Duration,
+) -> TestResult {
+    let events = Events::default();
+    let server = with_timeout(setting, refused)(Server::bind("127.0.0.1:0").await?);
+    let handler = Lifecycle {
+        events: events.clone(),
+        starts: Ok(()),
+    };
+
+    let outcome = timeout(TEST_TIMEOUT, server.serve(handler)).await?;
+
+    assert!(
+        matches!(
+            outcome,
+            Err(ServerError::TimeoutOutOfRange {
+                setting: named,
+                timeout,
+                shortest: named_shortest,
+                longest: LONGEST_TIMEOUT,
+            }) if timeout == refused && named == setting && named_shortest == shortest
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(events.recorded(), Vec::<&str>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_to_serve_with_a_timeout_past_the_longest() -> TestResult {
+    for setting in TIMEOUTS {
+        let shortest = if setting == ServerSetting::ShutdownTimeout {
+            Duration::ZERO
+        } else {
+            Duration::from_nanos(1)
+        };
+        for too_long in [LONGEST_TIMEOUT + Duration::from_nanos(1), Duration::MAX] {
+            refused_timeout(setting, too_long, shortest).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_to_serve_with_a_zero_timeout_that_would_refuse_every_request() -> TestResult {
+    for setting in REQUEST_TIMEOUTS {
+        refused_timeout(setting, Duration::ZERO, Duration::from_nanos(1)).await?;
+    }
+    let error = Server::bind("127.0.0.1:0")
+        .await?
+        .with_request_timeout(Duration::ZERO)
+        .serve(|_request: Request| ready(text_response(StatusCode::OK, "")))
+        .await
+        .err()
+        .ok_or("served")?;
+    assert_eq!(
+        error.to_string(),
+        "the request_timeout of 0ns is outside the range it takes, 1ns to 31536000s"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn serves_with_a_zero_shutdown_timeout() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| server.with_shutdown_timeout(Duration::ZERO),
         |_request: Request| async { text_response(StatusCode::OK, "answered") },
     )
     .await?;
@@ -281,40 +549,6 @@ async fn answers_with_the_longest_header_read_timeout() -> TestResult {
 
     assert_eq!(response.text().await?, "answered");
     server.stop().await
-}
-
-#[tokio::test]
-async fn refuses_to_serve_with_a_header_read_timeout_past_the_longest() -> TestResult {
-    let events = Events::default();
-    for too_long in [
-        LONGEST_HEADER_READ_TIMEOUT + Duration::from_nanos(1),
-        Duration::MAX,
-    ] {
-        let server = Server::bind("127.0.0.1:0")
-            .await?
-            .with_header_read_timeout(too_long);
-
-        let handler = Lifecycle {
-            events: events.clone(),
-            starts: Ok(()),
-        };
-
-        let outcome = timeout(TEST_TIMEOUT, server.serve(handler)).await?;
-
-        assert!(
-            matches!(
-                outcome,
-                Err(ServerError::TimeoutTooLong {
-                    setting: "header_read_timeout",
-                    timeout,
-                    longest: LONGEST_HEADER_READ_TIMEOUT,
-                }) if timeout == too_long
-            ),
-            "{outcome:?}"
-        );
-    }
-    assert_eq!(events.recorded(), Vec::<&str>::new());
-    Ok(())
 }
 
 #[tokio::test]
@@ -580,56 +814,4 @@ async fn a_second_shutdown_request_skips_the_rest_of_the_shutdown() -> TestResul
     assert_eq!(events.recorded(), ["startup", "request"]);
     hanging.abort();
     Ok(())
-}
-
-// this test and the next pin hyper's fixed limits, until the server has settings for them
-#[tokio::test]
-async fn answers_414_to_a_request_target_over_65534_bytes() -> TestResult {
-    let server =
-        RunningServer::start(|_request: Request| async { text_response(StatusCode::OK, "ok") })
-            .await?;
-    let request = |length: usize| {
-        let target = format!("/{}", "a".repeat(length - 1));
-        format!("GET {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
-    };
-
-    let longest = send_whole(server.address, request(65_534).as_bytes()).await?;
-    let too_long = send_whole(server.address, request(65_535).as_bytes()).await?;
-
-    assert!(longest.starts_with("HTTP/1.1 200 OK\r\n"), "{longest}");
-    assert!(
-        too_long.starts_with("HTTP/1.1 414 URI Too Long\r\n"),
-        "{too_long}"
-    );
-    server.stop().await
-}
-
-#[tokio::test]
-async fn answers_431_to_a_request_with_over_100_headers() -> TestResult {
-    let server =
-        RunningServer::start(|_request: Request| async { text_response(StatusCode::OK, "ok") })
-            .await?;
-    let request = |count: usize| {
-        let others = (2..count).fold(String::new(), |others, i| others + &format!("x-{i}: v\r\n"));
-        format!("GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n{others}\r\n")
-    };
-
-    let most = send_whole(server.address, request(100).as_bytes()).await?;
-    let too_many = send_whole(server.address, request(101).as_bytes()).await?;
-
-    assert!(most.starts_with("HTTP/1.1 200 OK\r\n"), "{most}");
-    assert!(
-        too_many.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"),
-        "{too_many}"
-    );
-    server.stop().await
-}
-
-// unlike send_raw, keeps its half open, since hyper drops a half-closed request it has not answered yet
-async fn send_whole(address: SocketAddr, request: &[u8]) -> Result<String, Box<dyn Error>> {
-    let mut stream = TcpStream::connect(address).await?;
-    stream.write_all(request).await?;
-    let mut response = Vec::new();
-    timeout(TEST_TIMEOUT, stream.read_to_end(&mut response)).await??;
-    Ok(String::from_utf8(response)?)
 }

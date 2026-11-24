@@ -1,0 +1,131 @@
+use std::time::Duration;
+
+use tokio::sync::Semaphore;
+
+use super::error::{ServerError, ServerSetting};
+use super::idle::IdleTimeouts;
+
+pub(super) const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
+const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_CONNECTION_LIMIT: usize = 10_000;
+const DEFAULT_HEAD_SIZE_LIMIT: usize = 64 * 1024;
+const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
+const DEFAULT_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+// hyper asserts its read buffer holds at least this much
+pub(super) const SMALLEST_HEAD_SIZE_LIMIT: usize = 8 * 1024;
+// a deadline is the current time plus the timeout, which overflows the clock far enough out
+pub(super) const LONGEST_TIMEOUT: Duration = Duration::from_hours(365 * 24);
+// a zero timeout passes before any request can arrive, so it would refuse them all
+const SHORTEST_REQUEST_TIMEOUT: Duration = Duration::from_nanos(1);
+
+// what the server holds each request to
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RequestLimits {
+    pub(super) body: usize,
+    pub(super) body_read_timeout: Option<Duration>,
+    pub(super) request_timeout: Option<Duration>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Settings {
+    pub(super) shutdown_timeout: Duration,
+    pub(super) connection_limit: Option<usize>,
+    pub(super) head_size_limit: usize,
+    pub(super) idle: IdleTimeouts,
+    pub(super) requests: RequestLimits,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+            connection_limit: Some(DEFAULT_CONNECTION_LIMIT),
+            head_size_limit: DEFAULT_HEAD_SIZE_LIMIT,
+            idle: IdleTimeouts {
+                header_read: Some(DEFAULT_HEADER_READ_TIMEOUT),
+                keep_alive: Some(DEFAULT_KEEP_ALIVE_TIMEOUT),
+            },
+            requests: RequestLimits {
+                body: DEFAULT_BODY_LIMIT,
+                body_read_timeout: Some(DEFAULT_BODY_READ_TIMEOUT),
+                request_timeout: Some(DEFAULT_REQUEST_TIMEOUT),
+            },
+        }
+    }
+}
+
+impl Settings {
+    pub(super) fn check(&self) -> Result<(), ServerError> {
+        if let Some(limit) = self.connection_limit {
+            check_limit(
+                ServerSetting::ConnectionLimit,
+                limit,
+                1,
+                Semaphore::MAX_PERMITS,
+            )?;
+        }
+        check_limit(
+            ServerSetting::HeadSizeLimit,
+            self.head_size_limit,
+            SMALLEST_HEAD_SIZE_LIMIT,
+            usize::MAX,
+        )?;
+        let timeouts = [
+            (ServerSetting::HeaderReadTimeout, self.idle.header_read),
+            (ServerSetting::KeepAliveTimeout, self.idle.keep_alive),
+            (
+                ServerSetting::BodyReadTimeout,
+                self.requests.body_read_timeout,
+            ),
+            (ServerSetting::RequestTimeout, self.requests.request_timeout),
+        ];
+        for (setting, timeout) in timeouts {
+            if let Some(timeout) = timeout {
+                check_timeout(setting, timeout, SHORTEST_REQUEST_TIMEOUT)?;
+            }
+        }
+        // a shutdown that doesn't wait is one that drops what is left at once
+        check_timeout(
+            ServerSetting::ShutdownTimeout,
+            self.shutdown_timeout,
+            Duration::ZERO,
+        )
+    }
+}
+
+fn check_limit(
+    setting: ServerSetting,
+    limit: usize,
+    smallest: usize,
+    largest: usize,
+) -> Result<(), ServerError> {
+    if (smallest..=largest).contains(&limit) {
+        Ok(())
+    } else {
+        Err(ServerError::LimitOutOfRange {
+            setting,
+            limit,
+            smallest,
+            largest,
+        })
+    }
+}
+
+fn check_timeout(
+    setting: ServerSetting,
+    timeout: Duration,
+    shortest: Duration,
+) -> Result<(), ServerError> {
+    if (shortest..=LONGEST_TIMEOUT).contains(&timeout) {
+        Ok(())
+    } else {
+        Err(ServerError::TimeoutOutOfRange {
+            setting,
+            timeout,
+            shortest,
+            longest: LONGEST_TIMEOUT,
+        })
+    }
+}

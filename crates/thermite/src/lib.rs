@@ -113,7 +113,7 @@ pub use thermite_core::{
     InvalidProxy, License, Limit, Message, Middleware, Next, OAuth2Flow, OpenApiError, Parameter,
     ParameterLocation, Redirect, Request, RequestValidationError, Response, ResponseDescription,
     RouteDescription, RouteError, SameSite, Schema, SchemaLocation, SchemaProblem,
-    SecuritySchemeDescription, Server, ServerError, SetCookie, StaticFiles, Tag,
+    SecuritySchemeDescription, Server, ServerError, ServerSetting, SetCookie, StaticFiles, Tag,
     TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value, WebSocketDisconnect,
     read_api_key, read_authorization, read_basic_credentials, read_bearer_credentials,
     read_bearer_token,

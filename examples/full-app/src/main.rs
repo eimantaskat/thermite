@@ -23,7 +23,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let shutdown = listen_for_shutdown()?;
     let server = Server::bind(settings.address.as_str())
         .await?
-        .with_header_read_timeout(settings.header_read_timeout)
+        .with_keep_alive_timeout(settings.keep_alive_timeout)
         .with_shutdown_timeout(SHUTDOWN_TIMEOUT);
     tracing::info!(address = %server.local_address()?, "serving");
     server

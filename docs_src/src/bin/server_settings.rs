@@ -34,6 +34,8 @@ fn configure(server: Server) -> Server {
     server
         .with_body_limit(10 * 1024 * 1024)
         .with_header_read_timeout(Duration::from_secs(10))
+        .with_keep_alive_timeout(Duration::from_secs(75))
+        .with_request_timeout(Duration::from_secs(120))
         .with_shutdown_timeout(Duration::from_secs(20))
 }
 // ANCHOR_END: settings
