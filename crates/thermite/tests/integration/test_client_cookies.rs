@@ -1,0 +1,142 @@
+use std::time::Duration;
+
+use thermite::http::header::COOKIE;
+use thermite::{
+    App, RequestInfo, ResponseParts, SetCookie, TestClient, WebSocket, WebSocketDisconnect,
+};
+
+use crate::support::TestResult;
+
+fn sent_cookies(request: &RequestInfo) -> String {
+    request
+        .headers()
+        .get(COOKIE)
+        .and_then(|cookies| cookies.to_str().ok())
+        .unwrap_or("none")
+        .to_owned()
+}
+
+async fn login(response: ResponseParts) {
+    for cookie in [
+        SetCookie::new("session", "abc"),
+        SetCookie::new("scoped", "s1").path("/admin"),
+        SetCookie::new("sec", "x").secure(),
+        SetCookie::new("elsewhere", "y").domain("example.org"),
+        SetCookie::new("gone", "z").max_age(Duration::ZERO),
+    ] {
+        let _ = response.set_cookie(&cookie);
+    }
+}
+
+async fn logout(response: ResponseParts) {
+    let _ = response.delete_cookie("session");
+}
+
+async fn echo(request: RequestInfo) -> String {
+    sent_cookies(&request)
+}
+
+async fn report_cookies(
+    socket: WebSocket,
+    request: RequestInfo,
+) -> Result<(), WebSocketDisconnect> {
+    let mut connection = socket.accept().await?;
+    connection.send_text(sent_cookies(&request)).await
+}
+
+fn app() -> Result<App, Box<dyn std::error::Error>> {
+    Ok(App::new()
+        .get("/login", login)?
+        .get("/logout", logout)?
+        .get("/echo", echo)?
+        .get("/admin/echo", echo)?
+        .websocket("/socket", report_cookies)?)
+}
+
+#[tokio::test]
+async fn sends_back_the_cookies_a_response_set_until_one_deletes_them() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+
+    let before = client.get("/echo").send().await?;
+    client.get("/login").send().await?;
+    let after = client.get("/echo").send().await?;
+    let under_path = client.get("/admin/echo").send().await?;
+    let held = client.cookie("session");
+    client.get("/logout").send().await?;
+    let logged_out = client.get("/echo").send().await?;
+
+    assert_eq!(before.text()?, "none");
+    assert_eq!(after.text()?, "session=abc");
+    assert_eq!(under_path.text()?, "scoped=s1; session=abc");
+    assert_eq!(held.as_deref(), Some("abc"));
+    assert_eq!(logged_out.text()?, "none");
+    assert_eq!(client.cookie("session"), None);
+    assert_eq!(client.cookie("elsewhere"), None);
+    assert_eq!(client.cookie("gone"), None);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sends_a_secure_cookie_only_over_https() -> TestResult {
+    let client = TestClient::start(app()?)
+        .await?
+        .with_base_url("https://testserver");
+
+    client.get("/login").send().await?;
+    let secure = client.get("/echo").send().await?;
+    let plain = client.get("http://testserver/echo").send().await?;
+    let other_host = client.get("https://other.test/echo").send().await?;
+
+    assert_eq!(secure.text()?, "session=abc; sec=x");
+    assert_eq!(plain.text()?, "session=abc");
+    assert_eq!(other_host.text()?, "none");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cookie_header_the_test_sets_replaces_the_clients_cookies() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+    client.get("/login").send().await?;
+
+    let own = client.get("/echo").header(COOKIE, "mine=1").send().await?;
+    let held = client.get("/echo").send().await?;
+
+    assert_eq!(own.text()?, "mine=1");
+    assert_eq!(held.text()?, "session=abc");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cookie_the_test_sets_goes_to_every_host_until_cleared() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+
+    client.set_cookie("manual", "m");
+    client.set_cookie("manual", "n");
+    let here = client.get("/echo").send().await?;
+    let elsewhere = client.get("http://other.test/echo").send().await?;
+    let held = client.cookie("manual");
+    client.clear_cookies();
+    let cleared = client.get("/echo").send().await?;
+
+    assert_eq!(here.text()?, "manual=n");
+    assert_eq!(elsewhere.text()?, "manual=n");
+    assert_eq!(held.as_deref(), Some("n"));
+    assert_eq!(cleared.text()?, "none");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_websocket_handshake_carries_the_cookies() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+    client.get("/login").send().await?;
+
+    let mut socket = client.websocket("/socket").connect().await?;
+
+    assert_eq!(socket.receive_text().await?, "session=abc");
+    client.stop().await;
+    Ok(())
+}

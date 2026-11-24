@@ -148,6 +148,10 @@ What changes on the way:
 | `app.mount("/static", StaticFiles(directory="static"))` | `App::mount("/static", StaticFiles::new("static"))?`, [Static files](../tutorial/static-files.md) |
 | `@app.websocket("/ws")` | `#[websocket("/ws")]`, [WebSockets](../advanced/websockets.md) |
 | `TestClient(app)` | `TestClient::start(app).await?`, [Testing](../tutorial/testing.md) |
+| `with TestClient(app) as client:` | `TestClient::start(app).await?.run(async \|client\| { ... }).await`, [Testing](../tutorial/testing.md#run) |
+| `TestClient(app, base_url="https://example.com")` | `TestClient::with_base_url("https://example.com")`, [Testing](../tutorial/testing.md#the-base-url-and-redirects-left-as-they-are) |
+| `client.cookies.set(...)`, `client.cookies.get(...)` | `client.set_cookie(...)`, `client.cookie(...)`, [Testing](../tutorial/testing.md#cookies-and-redirects) |
+| `client.get(..., follow_redirects=False)` | `client.get(...).follow_redirects(false)` |
 
 ## Habits to change
 

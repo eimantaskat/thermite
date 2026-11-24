@@ -159,7 +159,11 @@ async fn https_redirect_sends_plain_requests_and_handshakes_to_their_secure_sche
         .await?
         .with_root_path("/api");
 
-    let redirected = client.get("/items/5?q=1").send().await?;
+    let redirected = client
+        .get("/items/5?q=1")
+        .follow_redirects(false)
+        .send()
+        .await?;
     let denied = client.websocket("/rooms/lobby").connect().await;
 
     assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);

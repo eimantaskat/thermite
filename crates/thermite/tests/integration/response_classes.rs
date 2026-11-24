@@ -73,8 +73,16 @@ async fn redirects_with_the_location_encoded_as_starlette_does() -> TestResult {
         })?;
     let client = TestClient::start(app).await?;
 
-    let redirect = client.get("/redirect").send().await?;
-    let posted = client.post("/posted").send().await?;
+    let redirect = client
+        .get("/redirect")
+        .follow_redirects(false)
+        .send()
+        .await?;
+    let posted = client
+        .post("/posted")
+        .follow_redirects(false)
+        .send()
+        .await?;
     let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 
     assert_eq!(redirect.status(), StatusCode::TEMPORARY_REDIRECT);

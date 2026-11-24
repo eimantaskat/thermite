@@ -102,4 +102,6 @@ Each item links to the page that explains it.
 ## Testing
 
 - `TestClient` is async: `TestClient::start(app).await?`, and `client.stop().await` at the end. [Testing](../tutorial/testing.md)
-- It has no cookie jar, so a test sends the `Cookie` header itself, and no `base_url`.
+- `with TestClient(app) as client:` is `client.run(async |client| { ... }).await`, which stops the app even when an assertion fails. [Testing](../tutorial/testing.md#run)
+- The cookie jar follows RFC 6265 where Python's `http.cookiejar` doesn't: a cookie with `Domain=testserver` is sent back to `testserver`, a `Path` that doesn't start with `/` is replaced by the default rather than kept, and an unreadable `Max-Age` is ignored rather than dropping the cookie. There is no public suffix list. `client.cookie(name)` gives the one set last when several share the name, where httpx raises `CookieConflict`.
+- Following redirects is turned off per request, with `.follow_redirects(false)`, not for the whole client, and a response doesn't keep the `history` of the redirects before it.

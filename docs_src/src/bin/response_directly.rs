@@ -148,7 +148,7 @@ mod shown_tests {
     async fn redirects_with_the_status_of_the_pair() -> Result<(), Box<dyn Error>> {
         let client = TestClient::start(app()?).await?;
 
-        let response = client.get("/typer").send().await?;
+        let response = client.get("/typer").follow_redirects(false).send().await?;
 
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(response.headers()[LOCATION], "https://typer.tiangolo.com");

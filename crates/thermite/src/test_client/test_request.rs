@@ -1,26 +1,34 @@
 use std::fmt::Write;
 
 use bytes::Bytes;
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
-use http::request::Builder;
-use http::{HeaderName, HeaderValue, Method};
+use http::header::{
+    AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, TRANSFER_ENCODING,
+};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use serde::Serialize;
-use thermite_core::{BodyError, InProcessServer, Request};
+use thermite_core::{BodyError, Request, Response};
 
+use super::TestClient;
 use super::test_multipart::TestMultipart;
 use super::test_response::{TestResponse, TestStreamingResponse};
-use crate::app::App;
+use super::test_url::{InvalidBaseUrl, TestUrl};
+
+// httpx's default max_redirects
+const MAX_REDIRECTS: usize = 20;
 
 /// Why a test request could not be sent, or its response not read.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TestRequestError {
-    /// A path that does not start with `/`.
-    #[error("the path `{path}` must start with `/`")]
+    /// A path that does not start with `/` and is not an absolute `http` or `https` URL.
+    #[error("the path `{path}` must start with `/` or be an absolute http or https URL")]
     MissingLeadingSlash {
         /// The path as given.
         path: String,
     },
+    /// The client's [base URL](crate::TestClient::with_base_url) is invalid.
+    #[error(transparent)]
+    BaseUrl(#[from] InvalidBaseUrl),
     /// A header name or value, or the path, that is not valid HTTP.
     #[error("the request is not valid HTTP")]
     Http(#[from] http::Error),
@@ -30,6 +38,15 @@ pub enum TestRequestError {
     /// The app's streamed body failed while it was read.
     #[error("the response body failed while it was streamed")]
     ResponseBody(#[from] BodyError),
+    /// The app redirected more than 20 times in a row, as httpx's `TooManyRedirects`.
+    #[error(
+        "the app redirected more than {max} times, the last time to `{location}`",
+        max = MAX_REDIRECTS
+    )]
+    TooManyRedirects {
+        /// Where the last redirect pointed.
+        location: String,
+    },
 }
 
 /// A request being built by a [`TestClient`](crate::TestClient), sent with [`send`](Self::send).
@@ -37,26 +54,40 @@ pub enum TestRequestError {
 /// A mistake, such as an invalid header, is kept until `send`, so the calls can still be chained.
 #[derive(Debug)]
 pub struct TestRequest<'client> {
-    server: &'client InProcessServer<App>,
-    path: String,
-    builder: Builder,
+    client: &'client TestClient,
+    method: Method,
+    target: String,
+    headers: Result<HeaderMap, http::Error>,
     body: Result<Bytes, serde_json::Error>,
     // added at send, so that a content type the test sets is the only one
     body_type: Option<HeaderValue>,
+    follow_redirects: bool,
+}
+
+// a request ready to go out, kept so a redirect can be sent from it
+struct Prepared {
+    method: Method,
+    url: TestUrl,
+    headers: HeaderMap,
+    body: Bytes,
 }
 
 impl<'client> TestRequest<'client> {
-    pub(super) fn new(server: &'client InProcessServer<App>, method: Method, path: String) -> Self {
+    pub(super) fn new(client: &'client TestClient, method: Method, target: String) -> Self {
         Self {
-            server,
-            builder: Builder::new().method(method).uri(path.as_str()),
-            path,
+            client,
+            method,
+            target,
+            headers: Ok(HeaderMap::new()),
             body: Ok(Bytes::new()),
             body_type: None,
+            follow_redirects: true,
         }
     }
 
     /// Adds a header.
+    ///
+    /// A `Cookie` header sends only its own cookies, in place of the client's for this request.
     #[must_use]
     pub fn header<Name, Value>(mut self, name: Name, value: Value) -> Self
     where
@@ -65,7 +96,12 @@ impl<'client> TestRequest<'client> {
         HeaderValue: TryFrom<Value>,
         <HeaderValue as TryFrom<Value>>::Error: Into<http::Error>,
     {
-        self.builder = self.builder.header(name, value);
+        self.headers = self.headers.and_then(|mut headers| {
+            let name = HeaderName::try_from(name).map_err(Into::into)?;
+            let value = HeaderValue::try_from(value).map_err(Into::into)?;
+            headers.append(name, value);
+            Ok(headers)
+        });
         self
     }
 
@@ -118,59 +154,174 @@ impl<'client> TestRequest<'client> {
         self
     }
 
+    /// Whether a redirect is followed, as it is unless this says `false`, like httpx's `follow_redirects`.
+    ///
+    /// Followed, a `301`, `302`, `303`, `307` or `308` with a `Location` is answered by a request
+    /// there, as httpx sends it: a `303`, a `302`, or a `301` to a `POST`, turns into a `GET` without
+    /// the body; `Authorization` is dropped on the way to another host, and the cookies the app
+    /// set on the way go along.
+    #[must_use]
+    pub fn follow_redirects(mut self, follow: bool) -> Self {
+        self.follow_redirects = follow;
+        self
+    }
+
     /// Sends the request, reading the whole response and running its background tasks.
     ///
     /// # Errors
     ///
-    /// Returns a [`TestRequestError`] when the request is invalid or the app's streamed body fails.
+    /// Returns a [`TestRequestError`] when the request is invalid, the app redirects more than
+    /// 20 times, or the app's streamed body fails.
     pub async fn send(self) -> Result<TestResponse, TestRequestError> {
-        let server = self.server;
-        let request = self.build()?;
-        let (head, body) = server.send(request).await?.into_parts();
-        Ok(TestResponse::new(head, body))
+        let (head, body) = self.respond().await?.into_parts();
+        Ok(TestResponse::new(head, body.into_bytes().await?))
     }
 
     /// Sends the request, answering once the response's head is ready, its body left to be read chunk by chunk.
     ///
+    /// A redirect is followed as by [`send`](Self::send).
+    ///
     /// # Errors
     ///
-    /// Returns a [`TestRequestError`] when the request is invalid.
+    /// Returns a [`TestRequestError`] when the request is invalid, the app redirects more than
+    /// 20 times, or the streamed body of a redirect fails.
     pub async fn stream(self) -> Result<TestStreamingResponse, TestRequestError> {
-        let server = self.server;
-        let request = self.build()?;
-        Ok(TestStreamingResponse::new(
-            server.send_streaming(request).await,
-        ))
+        Ok(TestStreamingResponse::new(self.respond().await?))
     }
 
-    pub(super) fn server(&self) -> &'client InProcessServer<App> {
-        self.server
-    }
-
-    pub(super) fn build(self) -> Result<Request, TestRequestError> {
-        if !self.path.starts_with('/') {
-            return Err(TestRequestError::MissingLeadingSlash { path: self.path });
+    async fn respond(self) -> Result<Response, TestRequestError> {
+        let client = self.client;
+        let follow = self.follow_redirects;
+        let mut prepared = self.prepare()?;
+        let mut redirects = 0;
+        loop {
+            let request = prepared.to_request(client)?;
+            let response = client.server.send_streaming(request).await;
+            client.store_cookies(&prepared.url, response.headers());
+            let Some(next) = follow.then(|| prepared.redirected(&response)).flatten() else {
+                return Ok(response);
+            };
+            // read through, so its background tasks run before the next request or the error
+            response.into_body().into_bytes().await?;
+            if redirects == MAX_REDIRECTS {
+                return Err(TestRequestError::TooManyRedirects {
+                    location: next.url.to_uri_string(),
+                });
+            }
+            redirects += 1;
+            prepared = next;
         }
+    }
+
+    // the request with the client's cookies, and the URL they were sent to
+    pub(super) fn build(self) -> Result<(Request, TestUrl), TestRequestError> {
+        let client = self.client;
+        let prepared = self.prepare()?;
+        let request = prepared.to_request(client)?;
+        Ok((request, prepared.url))
+    }
+
+    pub(super) fn client(&self) -> &'client TestClient {
+        self.client
+    }
+
+    fn prepare(self) -> Result<Prepared, TestRequestError> {
+        let base_url = self.client.base_url.as_ref().map_err(Clone::clone)?;
+        let Some(url) = base_url.join(&self.target) else {
+            return Err(TestRequestError::MissingLeadingSlash { path: self.target });
+        };
+        let mut headers = self.headers?;
         let body = self.body?;
-        let length = body.len();
-        let mut request = self.builder.body(body)?;
         // httpx declares an empty body only for the methods that usually carry one
         let declares_length =
-            length > 0 || [Method::POST, Method::PUT, Method::PATCH].contains(request.method());
-        // what httpx sends without being told, with Starlette's TestClient host
-        let headers = request.headers_mut();
-        headers
-            .entry(HOST)
-            .or_insert(HeaderValue::from_static("testserver"));
-        if declares_length {
-            headers
-                .entry(CONTENT_LENGTH)
-                .or_insert(HeaderValue::from(length));
+            !body.is_empty() || [Method::POST, Method::PUT, Method::PATCH].contains(&self.method);
+        // what httpx sends without being told, the host being the base URL's
+        if !headers.contains_key(HOST) {
+            let host = HeaderValue::try_from(url.authority.as_str()).map_err(http::Error::from)?;
+            headers.insert(HOST, host);
         }
-        if let Some(body_type) = self.body_type {
-            headers.entry(CONTENT_TYPE).or_insert(body_type);
+        if declares_length && !headers.contains_key(CONTENT_LENGTH) {
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
+        }
+        if let Some(body_type) = self.body_type
+            && !headers.contains_key(CONTENT_TYPE)
+        {
+            headers.insert(CONTENT_TYPE, body_type);
+        }
+        Ok(Prepared {
+            method: self.method,
+            url,
+            headers,
+            body,
+        })
+    }
+}
+
+impl Prepared {
+    fn to_request(&self, client: &TestClient) -> Result<Request, TestRequestError> {
+        let mut request = http::Request::builder()
+            .method(self.method.clone())
+            .uri(self.url.to_uri_string())
+            .body(self.body.clone())?;
+        *request.headers_mut() = self.headers.clone();
+        if !self.headers.contains_key(COOKIE)
+            && let Some(cookies) = client.cookie_header(&self.url)
+        {
+            request.headers_mut().insert(
+                COOKIE,
+                HeaderValue::try_from(cookies).map_err(http::Error::from)?,
+            );
         }
         Ok(request)
+    }
+
+    // the request httpx sends after `response`, or None when it isn't a redirect to follow
+    fn redirected(&self, response: &Response) -> Option<Self> {
+        let status = response.status();
+        let redirects = [
+            StatusCode::MOVED_PERMANENTLY,
+            StatusCode::FOUND,
+            StatusCode::SEE_OTHER,
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+        ];
+        if !redirects.contains(&status) {
+            return None;
+        }
+        let location = response.headers().get(LOCATION)?.to_str().ok()?;
+        let url = self.url.resolve(location)?;
+        let becomes_get = match status {
+            StatusCode::SEE_OTHER | StatusCode::FOUND => self.method != Method::HEAD,
+            StatusCode::MOVED_PERMANENTLY => self.method == Method::POST,
+            _ => false,
+        };
+        let method = if becomes_get {
+            Method::GET
+        } else {
+            self.method.clone()
+        };
+        let mut headers = self.headers.clone();
+        if !self.url.same_origin(&url) {
+            if !self.url.is_upgraded_to(&url) {
+                headers.remove(AUTHORIZATION);
+            }
+            headers.insert(HOST, HeaderValue::try_from(url.authority.as_str()).ok()?);
+        }
+        let body = if method != self.method && method == Method::GET {
+            headers.remove(CONTENT_LENGTH);
+            headers.remove(TRANSFER_ENCODING);
+            Bytes::new()
+        } else {
+            self.body.clone()
+        };
+        // the jar's cookies for the new URL take the place of the ones sent
+        headers.remove(COOKIE);
+        Some(Self {
+            method,
+            url,
+            headers,
+            body,
+        })
     }
 }
 

@@ -82,7 +82,8 @@ impl RequestInfo {
 
     /// The scheme the client used: `http` or `https`, or `ws` or `wss` for a WebSocket handshake, like Starlette's `request.url.scheme`.
     ///
-    /// It is `https` only when a [trusted proxy](crate::TrustedProxies) says so.
+    /// It is `https` only when a [trusted proxy](crate::TrustedProxies) says so, or in a test
+    /// when the [`TestClient`](crate::TestClient) sends the request to an `https` URL.
     #[must_use]
     pub fn scheme(&self) -> &'static str {
         scheme(&self.0)

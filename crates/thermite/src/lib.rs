@@ -102,8 +102,8 @@ pub use sse::{EventError, EventSourceResponse, ServerSentEvent};
 pub use state::State;
 pub use streaming::StreamingResponse;
 pub use test_client::{
-    TestClient, TestMultipart, TestRequest, TestRequestError, TestResponse, TestStreamingResponse,
-    TestWebSocket, TestWebSocketError, TestWebSocketRequest,
+    InvalidBaseUrl, TestClient, TestMultipart, TestRequest, TestRequestError, TestResponse,
+    TestStreamingResponse, TestWebSocket, TestWebSocketError, TestWebSocketRequest,
 };
 pub use thermite_core::{
     ApiKeyLocation, ApiServer, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,

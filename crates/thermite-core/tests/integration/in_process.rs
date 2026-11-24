@@ -225,3 +225,46 @@ async fn reports_a_handler_that_fails_to_start() -> TestResult {
     assert_eq!(events.recorded(), ["startup"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn reads_an_absolute_uri_as_the_scheme_host_and_path_a_proxy_passes_on() -> TestResult {
+    let echo = |request: Request| {
+        let seen = format!(
+            "{} {} {}",
+            thermite_core::request_url(&request),
+            request.uri(),
+            thermite_core::base_url(&request)
+        );
+        ready(Response::new(Body::from(seen)))
+    };
+    let server = InProcessServer::start(echo).await?;
+
+    let mut answers = Vec::new();
+    for (uri, host) in [
+        ("https://example.com:8443/items?q=1", None),
+        ("http://example.com", None),
+        ("wss://example.com/rooms", None),
+        ("https://example.com/items", Some("other.test")),
+        ("/items", None),
+    ] {
+        let mut request = http::Request::builder().uri(uri);
+        if let Some(host) = host {
+            request = request.header("host", host);
+        }
+        let body = server.send(request.body(Bytes::new())?).await?.into_body();
+        answers.push(String::from_utf8(body.to_vec())?);
+    }
+    server.stop().await;
+
+    assert_eq!(
+        answers,
+        [
+            "https://example.com:8443/items?q=1 /items?q=1 https://example.com:8443/",
+            "http://example.com/ / http://example.com/",
+            "https://example.com/rooms /rooms https://example.com/",
+            "https://other.test/items /items https://other.test/",
+            "http://127.0.0.1/items /items http://127.0.0.1/",
+        ]
+    );
+    Ok(())
+}

@@ -147,7 +147,7 @@ async fn a_response_with_its_own_status_keeps_it_but_gets_the_headers() -> TestR
     let client =
         TestClient::start(App::new().get("/logout", logout)?.post("/paired", paired)?).await?;
 
-    let logout = client.get("/logout").send().await?;
+    let logout = client.get("/logout").follow_redirects(false).send().await?;
     let paired = client.post("/paired").send().await?;
 
     assert_eq!(logout.status(), StatusCode::TEMPORARY_REDIRECT);

@@ -439,7 +439,7 @@ async fn redirects_a_directory_to_its_path_with_a_trailing_slash() -> TestResult
         ("/static/docs", "/static/docs/"),
         ("/static/docs?page=2", "/static/docs/?page=2"),
     ] {
-        let response = client.get(path).send().await?;
+        let response = client.get(path).follow_redirects(false).send().await?;
 
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT, "{path}");
         assert_eq!(header(&response, LOCATION), location);
@@ -455,7 +455,7 @@ async fn collapses_leading_slashes_so_a_redirect_never_names_another_host() -> T
     let client = TestClient::start(App::new().mount("/", site.files().html(true))?).await?;
 
     for (path, location) in [("//docs", "/docs/"), ("///docs?page=2", "/docs/?page=2")] {
-        let response = client.get(path).send().await?;
+        let response = client.get(path).follow_redirects(false).send().await?;
 
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT, "{path}");
         assert_eq!(header(&response, LOCATION), location, "{path}");

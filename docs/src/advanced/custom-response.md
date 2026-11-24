@@ -86,3 +86,5 @@ $ cargo run --bin custom_response
 ```rust
 {{#include ../../../docs_src/src/bin/custom_response.rs:test}}
 ```
+
+The test client follows redirects, as FastAPI's does, so `.follow_redirects(false)` keeps the `307` to check where it points.

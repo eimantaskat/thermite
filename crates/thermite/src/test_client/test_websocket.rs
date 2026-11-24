@@ -26,6 +26,8 @@ pub enum TestWebSocketError {
 }
 
 /// A WebSocket handshake being built by a [`TestClient`](crate::TestClient), sent with [`connect`](Self::connect).
+///
+/// It carries the client's cookies, and a redirect answering it is not followed.
 #[derive(Debug)]
 pub struct TestWebSocketRequest<'client> {
     request: TestRequest<'client>,
@@ -56,8 +58,8 @@ impl<'client> TestWebSocketRequest<'client> {
     /// Returns [`TestWebSocketError::Denied`] when the app denies it, or
     /// [`TestWebSocketError::Request`] when the request is invalid.
     pub async fn connect(self) -> Result<TestWebSocket, TestWebSocketError> {
-        let server = self.request.server();
-        let mut request = self.request.build()?;
+        let client = self.request.client();
+        let (mut request, url) = self.request.build()?;
         let headers = request.headers_mut();
         for (name, value) in [
             (CONNECTION, "upgrade"),
@@ -69,9 +71,13 @@ impl<'client> TestWebSocketRequest<'client> {
                 .entry(name)
                 .or_insert(HeaderValue::from_static(value));
         }
-        match server.connect(request).await {
-            WebSocketHandshake::Accepted(socket) => Ok(TestWebSocket(socket)),
+        match client.server.connect(request).await {
+            WebSocketHandshake::Accepted(socket) => {
+                client.store_cookies(&url, socket.headers());
+                Ok(TestWebSocket(socket))
+            }
             WebSocketHandshake::Denied(response) => {
+                client.store_cookies(&url, response.headers());
                 let (head, body) = response.into_parts();
                 let body = body.into_bytes().await.map_err(TestRequestError::from)?;
                 Err(TestWebSocketError::Denied(Box::new(TestResponse::new(

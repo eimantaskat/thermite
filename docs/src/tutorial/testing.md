@@ -64,7 +64,48 @@ Comparing the whole `text()` against the expected JSON, as most of these pages d
 What a test needs to change, such as the database, can be given to the app as state, and a test builds the app with its own: `app()` can take the state as an argument.
 A dependency can also be swapped for one the test makes, as FastAPI's `app.dependency_overrides` does: [Testing dependencies with overrides](../advanced/testing-dependencies.md).
 
-## What is missing
+## Cookies and redirects
 
-The client has no cookie jar: a cookie the app sets isn't sent back by later requests, so a test sends the `Cookie` header itself.
-There is no `base_url`, and requests go to paths, such as `/items/foo`.
+The client keeps the cookies the app sets and follows its redirects, as FastAPI's does, so a test can log in and go on as a browser would.
+This app logs a user in with a form, setting a cookie and sending them on to `/me`:
+
+```rust
+{{#include ../../../docs_src/src/bin/testing_sessions.rs:app}}
+```
+
+```rust
+{{#include ../../../docs_src/src/bin/testing_sessions.rs:test}}
+```
+
+`post("/login")` gets the `303` and then sends a `GET` to `/me` itself, with the cookie the `303` set, so the answer is `Hello alice`.
+As in httpx, a `303`, a `302`, or a `301` to a `POST`, goes on as a `GET` without the body, and a `307` or `308` repeats the request as it was.
+After more than 20 redirects in a row, `send` fails with `TestRequestError::TooManyRedirects`.
+
+The jar sends a cookie back as a browser does: to the host that set it, under its `Path`, and over `https` only when it is `Secure`.
+A cookie set with `Max-Age=0` or an `Expires` in the past, as `delete_cookie` sets one, is forgotten.
+`client.cookie("session")` reads one, `client.set_cookie("session", "alice")` gives every later request one, like httpx's `client.cookies.set`, and `client.clear_cookies()` forgets them all.
+A request given its own `Cookie` header sends only that one.
+
+### Run
+
+`client.run(async |client| { ... })` is the counterpart of `with TestClient(app) as client:`.
+It runs the closure with the client and stops the app afterwards, even when an `assert_eq!` inside fails, and gives back what the closure returns.
+A failed assertion panics, so without `run` the test would end before reaching `client.stop()`, and the app's resources would not be stopped.
+
+An `async |client| { ... }` is an async closure: a closure, like Python's `lambda`, whose body can `.await`.
+`-> Result<(), Box<dyn Error>>` names what it returns, so that `?` inside knows which error to turn the failures into; the test returns the same `Result`.
+The closure borrows `client` and can't keep it past its end, which is how `run` knows that once the closure has finished, nothing still uses the client it stops.
+
+## The base URL and redirects left as they are
+
+```rust
+{{#include ../../../docs_src/src/bin/testing_sessions.rs:settings}}
+```
+
+`with_base_url` is FastAPI's `TestClient(app, base_url=...)`.
+Requests go to `http://testserver` unless it says otherwise; `https://example.com` makes them secure, so `RequestInfo::scheme` reads `https` and a `Secure` cookie goes along, and sends `Host: example.com`.
+A path in the base URL, as in `https://example.com/api`, goes before every request's.
+A request may name an absolute URL of its own, such as `client.get("https://other.test/items")`.
+
+`.follow_redirects(false)` answers with the redirect itself, so a test can check where it points.
+The cookie the redirect set is in the jar all the same.

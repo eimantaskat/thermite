@@ -80,7 +80,7 @@ mod tests {
         let client = TestClient::start(app()?).await?;
 
         let html = client.get("/items/").send().await?;
-        let typer = client.get("/typer").send().await?;
+        let typer = client.get("/typer").follow_redirects(false).send().await?;
         let file = client.get("/hello").send().await?;
 
         assert_eq!(html.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
@@ -112,7 +112,11 @@ mod shown_tests {
         let client = TestClient::start(app()?).await?;
 
         let text = client.get("/").send().await?;
-        let subscribed = client.post("/subscribe").send().await?;
+        let subscribed = client
+            .post("/subscribe")
+            .follow_redirects(false)
+            .send()
+            .await?;
 
         assert_eq!(text.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
         assert_eq!(text.text()?, "Hello World");

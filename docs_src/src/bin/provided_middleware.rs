@@ -43,6 +43,7 @@ mod tests {
         let redirected = client
             .get("/?q=1")
             .header(HOST, "api.example.com:8000")
+            .follow_redirects(false)
             .send()
             .await?;
 

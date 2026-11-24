@@ -1,23 +1,40 @@
+mod cookie_jar;
 mod test_multipart;
 mod test_request;
 mod test_response;
+mod test_url;
 mod test_websocket;
 
-use http::Method;
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::pin::pin;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
+use std::time::SystemTime;
+
+use http::{HeaderMap, Method};
 use thermite_core::{InProcessServer, ServerError};
 
 use crate::app::App;
+use cookie_jar::CookieJar;
+use test_url::{BaseUrl, TestUrl};
 
 pub use test_multipart::TestMultipart;
 pub use test_request::{TestRequest, TestRequestError};
 pub use test_response::{TestResponse, TestStreamingResponse};
+pub use test_url::InvalidBaseUrl;
 pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
 
 /// Sends requests to an app in process, like FastAPI's `TestClient`, without a socket.
 ///
 /// The app starts in [`start`](Self::start), like entering `with TestClient(app)`, and its
-/// resources stop in [`stop`](Self::stop). A panic in a handler fails the test with its own
-/// message, unless the client [catches panics](Self::catch_panics).
+/// resources stop in [`stop`](Self::stop), or at the end of [`run`](Self::run) even when the
+/// test fails. A panic in a handler fails the test with its own message, unless the client
+/// [catches panics](Self::catch_panics).
+///
+/// Requests go to `http://testserver` unless the client has [another base URL](Self::with_base_url).
+/// The client keeps the cookies responses set and sends them back, as httpx's cookie jar does,
+/// and follows redirects unless a request [says not to](TestRequest::follow_redirects).
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -60,6 +77,9 @@ pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest
 #[derive(Debug)]
 pub struct TestClient {
     server: InProcessServer<App>,
+    // kept until a request is sent, so a mistake can still be chained past, as on a request
+    base_url: Result<BaseUrl, InvalidBaseUrl>,
+    cookies: Mutex<CookieJar>,
 }
 
 impl TestClient {
@@ -71,7 +91,48 @@ impl TestClient {
     pub async fn start(app: App) -> Result<Self, ServerError> {
         Ok(Self {
             server: InProcessServer::start(app).await?,
+            base_url: Ok(BaseUrl::default()),
+            cookies: Mutex::default(),
         })
+    }
+
+    /// Sends requests to `url` and the paths under it, like FastAPI's `TestClient(app, base_url=...)`.
+    ///
+    /// An `https` URL makes the requests secure, as a [trusted proxy](crate::TrustedProxies)
+    /// would say they are; the host is sent as the `Host` header; a path, such as `/api`, goes
+    /// before each request's. A request may still name an absolute URL of its own. A URL that is
+    /// not an `http` or `https` URL without a query fails every request with
+    /// [`TestRequestError::BaseUrl`].
+    ///
+    /// ```
+    /// use thermite::{App, RequestInfo, RouteError, TestClient, get, routes};
+    ///
+    /// #[get("/items")]
+    /// async fn read_items(request: RequestInfo) -> String {
+    ///     request.url()
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes(routes![read_items])
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TestClient::start(app()?)
+    ///     .await?
+    ///     .with_base_url("https://example.com");
+    ///
+    /// let response = client.get("/items").send().await?;
+    /// assert_eq!(response.text()?, "https://example.com/items");
+    ///
+    /// client.stop().await;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn with_base_url(mut self, url: impl AsRef<str>) -> Self {
+        self.base_url = BaseUrl::parse(url.as_ref());
+        self
     }
 
     /// The largest request body in bytes, as [`Server::with_body_limit`](crate::Server::with_body_limit) sets it.
@@ -98,8 +159,11 @@ impl TestClient {
     }
 
     /// A request with `method` for `path`, which may hold a query string, such as `/items?q=foo`.
+    ///
+    /// The path follows the [base URL](Self::with_base_url); an absolute URL, such as
+    /// `https://other.test/items`, is sent as it is.
     pub fn request(&self, method: Method, path: impl Into<String>) -> TestRequest<'_> {
-        TestRequest::new(&self.server, method, path.into())
+        TestRequest::new(self, method, path.into())
     }
 
     /// A GET request for `path`.
@@ -147,8 +211,90 @@ impl TestClient {
         TestWebSocketRequest::new(self.request(Method::GET, path))
     }
 
+    /// The value of the cookie `name` the client holds, like httpx's `client.cookies.get(name)`.
+    ///
+    /// Of several cookies with that name, set for different paths or domains, it is the one set last.
+    #[must_use]
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.jar().get(name, SystemTime::now()).map(str::to_owned)
+    }
+
+    /// Keeps the cookie `name`, sent with every request from now on, like httpx's `client.cookies.set`.
+    ///
+    /// It replaces a cookie with that name the test set before; one a response set stays beside it.
+    pub fn set_cookie(&self, name: impl Into<String>, value: impl Into<String>) {
+        self.jar().set(name.into(), value.into());
+    }
+
+    /// Forgets every cookie the client holds, like httpx's `client.cookies.clear()`.
+    pub fn clear_cookies(&self) {
+        self.jar().clear();
+    }
+
+    /// Runs `test` with the client, then stops the app, like a `with TestClient(app) as client:` block.
+    ///
+    /// The app stops even when `test` panics, as a failed assertion does, and the panic then goes
+    /// on to fail the test. It answers what `test` returns.
+    ///
+    /// ```
+    /// use std::error::Error;
+    ///
+    /// use thermite::{App, RouteError, StatusCode, TestClient, get, routes};
+    ///
+    /// #[get("/")]
+    /// async fn main_page() -> &'static str {
+    ///     "Hello World"
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes(routes![main_page])
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn Error>> {
+    /// TestClient::start(app()?)
+    ///     .await?
+    ///     .run(async |client| -> Result<(), Box<dyn Error>> {
+    ///         let response = client.get("/").send().await?;
+    ///         assert_eq!(response.status(), StatusCode::OK);
+    ///         Ok(())
+    ///     })
+    ///     .await
+    /// # }
+    /// ```
+    pub async fn run<Output>(self, test: impl AsyncFnOnce(&Self) -> Output) -> Output {
+        let outcome = {
+            let mut tested = pin!(test(&self));
+            poll_fn(
+                |cx| match catch_unwind(AssertUnwindSafe(|| tested.as_mut().poll(cx))) {
+                    Ok(poll) => poll.map(Ok),
+                    Err(payload) => Poll::Ready(Err(payload)),
+                },
+            )
+            .await
+        };
+        self.stop().await;
+        match outcome {
+            Ok(output) => output,
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
     /// Stops the app's resources, like leaving `with TestClient(app)`.
     pub async fn stop(self) {
         self.server.stop().await;
+    }
+
+    fn store_cookies(&self, url: &TestUrl, headers: &HeaderMap) {
+        self.jar().store(url, headers, SystemTime::now());
+    }
+
+    fn cookie_header(&self, url: &TestUrl) -> Option<String> {
+        self.jar().header_for(url, SystemTime::now())
+    }
+
+    // a test that panicked while holding the lock still left a jar worth reading
+    fn jar(&self) -> MutexGuard<'_, CookieJar> {
+        self.cookies.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

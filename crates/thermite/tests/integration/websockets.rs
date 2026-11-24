@@ -543,7 +543,10 @@ async fn a_bad_path_fails_before_the_handshake() -> TestResult {
         .ok_or("the socket is still open")?;
 
     assert!(matches!(error, TestWebSocketError::Request(_)));
-    assert_eq!(error.to_string(), "the path `no-slash` must start with `/`");
+    assert_eq!(
+        error.to_string(),
+        "the path `no-slash` must start with `/` or be an absolute http or https URL"
+    );
     let denial = denied(client.websocket("/x").connect().await)?;
     assert_eq!(
         TestWebSocketError::Denied(Box::new(denial)).to_string(),

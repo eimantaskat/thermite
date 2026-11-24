@@ -33,5 +33,8 @@ mod static_files;
 mod streaming;
 mod support;
 mod test_client;
+mod test_client_cookies;
+mod test_client_redirects;
+mod test_client_settings;
 mod uploads;
 mod websockets;

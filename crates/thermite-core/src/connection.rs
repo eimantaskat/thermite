@@ -18,7 +18,7 @@ pub(crate) const IN_PROCESS_CLIENT: SocketAddr =
 pub(crate) const IN_PROCESS_SERVER: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80);
 
-// whether the client reached the app over TLS, which only a trusted proxy can say, since the server speaks plain HTTP
+// whether the client reached the app over TLS, which a trusted proxy or an in-process URL says, since the server speaks plain HTTP
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Scheme {
     #[default]
@@ -98,7 +98,8 @@ pub fn client_address<Body>(request: &http::Request<Body>) -> Option<SocketAddr>
 /// The scheme the client used, like Starlette's `request.url.scheme`: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
 ///
 /// It is `https` only when a [trusted proxy](TrustedProxies) says so in `X-Forwarded-Proto`,
-/// since the server itself speaks plain HTTP.
+/// since the server itself speaks plain HTTP, or when an [`InProcessServer`](crate::InProcessServer)
+/// is sent an `https` or `wss` URL.
 ///
 /// ```
 /// use thermite_core::scheme;

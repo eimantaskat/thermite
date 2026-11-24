@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
-use http::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
-use http::{HeaderMap, HeaderValue, Method};
+use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
+use http::uri::{Parts, PathAndQuery, Scheme as UriScheme};
+use http::{HeaderMap, HeaderValue, Method, Uri};
 use tokio::task::{JoinError, JoinHandle};
 use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -13,7 +14,7 @@ use super::panic::{call_catching_panics, run_catching_panics, run_session_catchi
 use super::{DEFAULT_BODY_LIMIT, ServerError, content_too_large};
 use crate::background::{run_in_order, take_background_tasks};
 use crate::body::{Body, BodyError};
-use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath};
+use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath, Scheme};
 use crate::handler::{Request, RequestHandler, Response};
 use crate::response::allows_body;
 use crate::websocket::{
@@ -93,6 +94,10 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
 
     /// Answers `request`, reading the whole body and running the background tasks.
     ///
+    /// A request whose URI is absolute, such as `https://example.com/items`, is answered as if it
+    /// came over that scheme, `https` and `wss` being secure: the app sees the path and query,
+    /// and the authority as the `Host` header unless the request has one.
+    ///
     /// # Errors
     ///
     /// Returns the error a streamed body failed with, in place of the response.
@@ -102,6 +107,8 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     }
 
     /// Answers `request`, leaving the body to be read chunk by chunk; the background tasks run once it ends.
+    ///
+    /// An absolute URI is read as by [`send`](Self::send).
     pub async fn send_streaming(&self, request: Request) -> Response {
         let head = request.method() == Method::HEAD;
         let mut response = self.call(request).await;
@@ -146,7 +153,9 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     }
 
     async fn call(&self, mut request: Request) -> Response {
-        Connection::new(IN_PROCESS_CLIENT, IN_PROCESS_SERVER).add_to(&mut request);
+        let mut connection = Connection::new(IN_PROCESS_CLIENT, IN_PROCESS_SERVER);
+        connection.scheme = into_origin_form(&mut request);
+        connection.add_to(&mut request);
         if let Some(root_path) = &self.root_path {
             root_path.add_to(&mut request);
         }
@@ -280,6 +289,30 @@ impl fmt::Debug for InProcessWebSocket {
             .debug_struct("InProcessWebSocket")
             .field("headers", &self.headers)
             .finish_non_exhaustive()
+    }
+}
+
+// a client sends a proxy the absolute form, which the proxy passes on as a path, a Host header and the connection's scheme
+fn into_origin_form(request: &mut Request) -> Scheme {
+    if request.uri().authority().is_none() {
+        return Scheme::Http;
+    }
+    let Parts {
+        scheme,
+        authority,
+        path_and_query,
+        ..
+    } = Parts::from(std::mem::take(request.uri_mut()));
+    if let Some(authority) = authority
+        && !request.headers().contains_key(HOST)
+        && let Ok(host) = HeaderValue::from_str(authority.as_str())
+    {
+        request.headers_mut().insert(HOST, host);
+    }
+    *request.uri_mut() = Uri::from(path_and_query.unwrap_or(PathAndQuery::from_static("/")));
+    match scheme.as_ref().map(UriScheme::as_str) {
+        Some("https" | "wss") => Scheme::Https,
+        _ => Scheme::Http,
     }
 }
 
