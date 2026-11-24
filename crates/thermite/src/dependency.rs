@@ -12,7 +12,7 @@ use thermite_core::{Arguments, Request, Response, RouteDescription};
 
 use crate::extract::{FromRequest, describe_extractor};
 use crate::requirements::Requirements;
-use crate::response::{IntoResponse, describe_responses};
+use crate::response::{IntoResponse, describe_failures};
 
 use close::{Close, Pending};
 pub(crate) use close::{close_all, close_before_response, closing_on_panic};
@@ -220,7 +220,7 @@ impl<T: Dependency> FromRequest for Depends<T> {
 }
 
 fn describe_dependency<T: Dependency>(dependency: RouteDescription) -> RouteDescription {
-    describe_responses::<T::Rejection>(describe_extractor::<T::Needs>(dependency))
+    describe_failures::<T::Rejection>(describe_extractor::<T::Needs>(dependency))
 }
 
 type Slot<T> = Arc<tokio::sync::Mutex<Option<T>>>;

@@ -157,7 +157,7 @@ mod shown_tests {
                 "responses": {
                     "200": {
                         "description": "Successful Response",
-                        "content": {"application/json": {"schema": {}}}
+                        "content": {"text/plain": {"schema": {"type": "string"}}}
                     }
                 }
             })

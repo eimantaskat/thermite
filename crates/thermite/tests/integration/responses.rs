@@ -2,10 +2,11 @@ use std::future::{Future, ready};
 
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
+use serde_json::Value;
 use thermite::http::header::CONTENT_TYPE;
 use thermite::{
-    App, Arguments, FromRequest, Handler, IntoResponse, Json, Model, Request, Response, Schema,
-    StatusCode, TestClient, ToSchema,
+    App, Arguments, FromRequest, Handler, IntoResponse, Json, Model, Request, Response, RouteError,
+    Schema, StatusCode, TestClient, ToSchema,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -97,17 +98,12 @@ async fn a_route_status_answers_returned_data_with_it() -> TestResult {
             (|| async { Json(Created { id: 7 }) }).status(StatusCode::CREATED),
         )?
         .post("/text", (|| async { "made" }).status(StatusCode::CREATED))?
-        .delete("/items", (|| async {}).status(StatusCode::NO_CONTENT))?
-        .delete(
-            "/text",
-            (|| async { "gone" }).status(StatusCode::NO_CONTENT),
-        )?;
+        .delete("/items", (|| async {}).status(StatusCode::NO_CONTENT))?;
     let client = TestClient::start(app).await?;
 
     let json = client.post("/items").send().await?;
     let text = client.post("/text").send().await?;
     let empty = client.delete("/items").send().await?;
-    let emptied = client.delete("/text").send().await?;
 
     assert_eq!(json.status(), StatusCode::CREATED);
     assert_eq!(json.headers()[CONTENT_TYPE], "application/json");
@@ -115,8 +111,61 @@ async fn a_route_status_answers_returned_data_with_it() -> TestResult {
     assert_eq!(text.status(), StatusCode::CREATED);
     assert_eq!(text.text()?, "made");
     assert_eq!(empty.status(), StatusCode::NO_CONTENT);
-    assert_eq!(emptied.status(), StatusCode::NO_CONTENT);
-    assert_eq!(emptied.text()?, "");
+    client.stop().await;
+    Ok(())
+}
+
+#[test]
+fn refuses_a_status_without_a_body_on_a_route_returning_text() {
+    let text = App::new().delete(
+        "/text",
+        (|| async { "gone" }).status(StatusCode::NO_CONTENT),
+    );
+    let json = App::new().delete(
+        "/json",
+        (|| async { Json(Created { id: 7 }) }).status(StatusCode::NO_CONTENT),
+    );
+
+    assert!(matches!(
+        text.err(),
+        Some(RouteError::BodyForBodilessStatus { .. })
+    ));
+    assert!(matches!(
+        json.err(),
+        Some(RouteError::BodyForBodilessStatus { .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_failure_keeps_its_own_status_in_the_docs_as_when_sent() -> TestResult {
+    let app = App::new()
+        .delete(
+            "/items",
+            (|| async { Ok::<(), String>(()) }).status(StatusCode::NO_CONTENT),
+        )?
+        .post(
+            "/items",
+            (|| async { Err::<Json<Created>, _>("failed".to_owned()) }).status(StatusCode::CREATED),
+        )?
+        .put(
+            "/items",
+            (|_: Refused| async {}).status(StatusCode::CREATED),
+        )?;
+    let client = TestClient::start(app).await?;
+
+    let failed = client.post("/items").send().await?;
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+
+    let responses = |method: &str| -> Vec<String> {
+        document["paths"]["/items"][method]["responses"]
+            .as_object()
+            .map(|responses| responses.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(failed.status(), StatusCode::OK);
+    assert_eq!(responses("delete"), ["204"]);
+    assert_eq!(responses("post"), ["201"]);
+    assert_eq!(responses("put"), ["201"]);
     client.stop().await;
     Ok(())
 }

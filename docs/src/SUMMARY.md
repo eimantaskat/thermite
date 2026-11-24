@@ -52,6 +52,7 @@
 - [Advanced middleware](advanced/middleware.md)
 - [Using the request directly](advanced/using-request-directly.md)
 - [Server settings](advanced/server-settings.md)
+- [Defaults and limits](advanced/defaults-and-limits.md)
 - [Behind a proxy](advanced/behind-a-proxy.md)
 
 # Deployment

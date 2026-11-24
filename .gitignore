@@ -5,3 +5,7 @@ lcov.info
 __pycache__/
 /benchmarks/comparison/axum/target
 /docs/book
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage

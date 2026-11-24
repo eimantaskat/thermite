@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::future::{Future, pending, ready};
 use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -579,4 +580,56 @@ async fn a_second_shutdown_request_skips_the_rest_of_the_shutdown() -> TestResul
     assert_eq!(events.recorded(), ["startup", "request"]);
     hanging.abort();
     Ok(())
+}
+
+// this test and the next pin hyper's fixed limits, until the server has settings for them
+#[tokio::test]
+async fn answers_414_to_a_request_target_over_65534_bytes() -> TestResult {
+    let server =
+        RunningServer::start(|_request: Request| async { text_response(StatusCode::OK, "ok") })
+            .await?;
+    let request = |length: usize| {
+        let target = format!("/{}", "a".repeat(length - 1));
+        format!("GET {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+    };
+
+    let longest = send_whole(server.address, request(65_534).as_bytes()).await?;
+    let too_long = send_whole(server.address, request(65_535).as_bytes()).await?;
+
+    assert!(longest.starts_with("HTTP/1.1 200 OK\r\n"), "{longest}");
+    assert!(
+        too_long.starts_with("HTTP/1.1 414 URI Too Long\r\n"),
+        "{too_long}"
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn answers_431_to_a_request_with_over_100_headers() -> TestResult {
+    let server =
+        RunningServer::start(|_request: Request| async { text_response(StatusCode::OK, "ok") })
+            .await?;
+    let request = |count: usize| {
+        let others = (2..count).fold(String::new(), |others, i| others + &format!("x-{i}: v\r\n"));
+        format!("GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n{others}\r\n")
+    };
+
+    let most = send_whole(server.address, request(100).as_bytes()).await?;
+    let too_many = send_whole(server.address, request(101).as_bytes()).await?;
+
+    assert!(most.starts_with("HTTP/1.1 200 OK\r\n"), "{most}");
+    assert!(
+        too_many.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"),
+        "{too_many}"
+    );
+    server.stop().await
+}
+
+// unlike send_raw, keeps its half open, since hyper drops a half-closed request it has not answered yet
+async fn send_whole(address: SocketAddr, request: &[u8]) -> Result<String, Box<dyn Error>> {
+    let mut stream = TcpStream::connect(address).await?;
+    stream.write_all(request).await?;
+    let mut response = Vec::new();
+    timeout(TEST_TIMEOUT, stream.read_to_end(&mut response)).await??;
+    Ok(String::from_utf8(response)?)
 }

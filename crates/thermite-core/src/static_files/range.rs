@@ -149,9 +149,14 @@ mod tests {
 
     #[test]
     fn more_than_a_hundred_ranges_ask_for_the_whole_file() {
-        let many = vec!["0-0"; 101].join(",");
+        let most = vec!["0-0"; 100].join(",");
+        let too_many = vec!["0-0"; 101].join(",");
 
-        assert_eq!(parse(&format!("bytes={many}"), 100), RangeRequest::Whole);
+        assert_eq!(parse(&format!("bytes={most}"), 100), one(0..1));
+        assert_eq!(
+            parse(&format!("bytes={too_many}"), 100),
+            RangeRequest::Whole
+        );
     }
 
     proptest! {

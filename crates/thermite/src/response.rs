@@ -86,12 +86,20 @@ impl IntoResponse for StatusCode {
 }
 
 impl IntoResponse for &'static str {
+    fn describe() -> Vec<ResponseDescription> {
+        PlainText::<&'static str>::describe()
+    }
+
     fn into_response(self) -> Response {
         returned_data(plain_text(Response::new(self.into())))
     }
 }
 
 impl IntoResponse for String {
+    fn describe() -> Vec<ResponseDescription> {
+        PlainText::<String>::describe()
+    }
+
     fn into_response(self) -> Response {
         returned_data(plain_text(Response::new(self.into())))
     }
@@ -101,10 +109,7 @@ impl IntoResponse for String {
 impl<Body: IntoResponse> IntoResponse for (StatusCode, Body) {
     // the status is only known at runtime, so the successes of the body are left undocumented
     fn describe() -> Vec<ResponseDescription> {
-        Body::describe()
-            .into_iter()
-            .filter(|response| !response.status().is_success())
-            .collect()
+        failures::<Body>()
     }
 
     fn into_response(self) -> Response {
@@ -120,7 +125,7 @@ impl<Body: IntoResponse> IntoResponse for (StatusCode, Body) {
 impl<Success: IntoResponse, Failure: IntoResponse> IntoResponse for Result<Success, Failure> {
     fn describe() -> Vec<ResponseDescription> {
         let mut responses = Success::describe();
-        responses.extend(Failure::describe());
+        responses.extend(failures::<Failure>());
         responses
     }
 
@@ -134,6 +139,23 @@ impl<Success: IntoResponse, Failure: IntoResponse> IntoResponse for Result<Succe
             }
         }
     }
+}
+
+// a failure keeps its own status, so a success it describes would move to the route's status in the docs and not when sent
+fn failures<Failure: IntoResponse>() -> Vec<ResponseDescription> {
+    Failure::describe()
+        .into_iter()
+        .filter(|response| !response.status().is_success())
+        .collect()
+}
+
+// what an extractor or dependency rejects with, a failure of the route
+pub(crate) fn describe_failures<Rejection: IntoResponse>(
+    description: RouteDescription,
+) -> RouteDescription {
+    failures::<Rejection>()
+        .into_iter()
+        .fold(description, RouteDescription::response)
 }
 
 pub(crate) fn describe_responses<Output: IntoResponse>(
@@ -189,10 +211,14 @@ mod tests {
     }
 
     #[test]
+    fn text_documents_itself_as_plain_text() {
+        assert_eq!(String::describe(), PlainText::<String>::describe());
+        assert_eq!(<&str>::describe(), PlainText::<&str>::describe());
+    }
+
+    #[test]
     fn a_body_decided_at_runtime_documents_nothing() {
         assert_eq!(Response::describe(), []);
-        assert_eq!(String::describe(), []);
-        assert_eq!(<&str>::describe(), []);
         assert_eq!(StatusCode::describe(), []);
         assert_eq!(Infallible::describe(), []);
     }

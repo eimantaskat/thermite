@@ -33,8 +33,8 @@ It is returned data, so the route's `status` and [`ResponseParts`](response-part
 {{#include ../../../docs_src/src/bin/custom_response.rs:text}}
 ```
 
-A `String` returned is already sent as `text/plain; charset=utf-8`, but the docs list it as the default 200 of any JSON, since a `String` doesn't say what it holds.
-`PlainText(...)` sends the same response and lists it as `text/plain`, as `response_class=PlainTextResponse` does.
+`PlainText(...)` sends `text/plain; charset=utf-8` and the docs list it as `text/plain`, as `response_class=PlainTextResponse` does.
+A `String` or `&str` returned is sent and listed the same way; `PlainText` says so in the return type, and wraps any body, such as `Bytes`.
 
 ## Redirects
 

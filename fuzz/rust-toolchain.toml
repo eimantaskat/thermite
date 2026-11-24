@@ -1,0 +1,4 @@
+# cargo-fuzz needs nightly for its sanitizer flags; the rest of the repository stays on the pinned stable
+[toolchain]
+channel = "nightly-2026-11-01"
+profile = "minimal"

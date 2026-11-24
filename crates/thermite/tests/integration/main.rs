@@ -2,6 +2,7 @@ mod app;
 mod background_tasks;
 mod behind_a_proxy;
 mod body_decoding;
+mod contracts;
 mod cors;
 #[cfg(all(feature = "chrono", feature = "uuid"))]
 mod dates_and_uuids;

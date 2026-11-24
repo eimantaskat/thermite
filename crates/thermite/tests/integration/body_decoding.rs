@@ -209,3 +209,34 @@ fn a_decoded_body_answers_as_the_validated_one_does() -> TestResult {
     runtime.block_on(client.stop());
     Ok(())
 }
+
+#[tokio::test]
+async fn reads_json_nested_127_deep_and_refuses_one_deeper() -> TestResult {
+    let app = App::new().post("/any", |Json(value): Json<Value>| async move {
+        value.is_array().to_string()
+    })?;
+    let client = TestClient::start(app).await?;
+    let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+
+    let deepest = client
+        .post("/any")
+        .header(CONTENT_TYPE, "application/json")
+        .body(nested(127))
+        .send()
+        .await?;
+    let too_deep = client
+        .post("/any")
+        .header(CONTENT_TYPE, "application/json")
+        .body(nested(128))
+        .send()
+        .await?;
+
+    assert_eq!(deepest.text()?, "true");
+    assert_eq!(too_deep.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        too_deep.json::<Value>()?["detail"][0]["type"],
+        "json_invalid"
+    );
+    client.stop().await;
+    Ok(())
+}

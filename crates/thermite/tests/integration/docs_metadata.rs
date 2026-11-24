@@ -196,7 +196,7 @@ async fn a_route_built_by_hand_takes_the_same_settings() -> TestResult {
                     "description": "All of them",
                     "operationId": "readUsers",
                     "responses": {
-                        "200": {"description": "The users", "content": {"application/json": {"schema": {}}}}
+                        "200": {"description": "The users", "content": {"text/plain": {"schema": {"type": "string"}}}}
                     },
                     "deprecated": true
                 }

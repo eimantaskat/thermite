@@ -22,6 +22,7 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_shutdown_timeout(duration)` | 30 s | How long a shutdown waits for requests and background tasks to finish |
 
 Each method takes the server and gives it back, so they chain, and a later call replaces an earlier one.
+[Defaults and limits](defaults-and-limits.md) lists these with every other limit, and what a client gets past each.
 
 The body limit counts the bytes as they arrive, so a client sending a larger body without a `Content-Length` is cut off as well.
 The answer is `{"detail":"Content Too Large"}`, which the docs list for every route that reads a body.

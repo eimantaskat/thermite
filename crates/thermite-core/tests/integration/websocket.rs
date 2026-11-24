@@ -180,22 +180,32 @@ async fn closes_what_a_returning_handler_left_open_with_1000() -> TestResult {
 
 #[tokio::test]
 async fn the_handler_closes_with_its_code_and_a_reason_cut_to_fit_a_frame() -> TestResult {
-    let handler = |_: Request, _: Arguments, socket: WebSocket| async move {
+    let handler = |request: Request, _: Arguments, socket: WebSocket| async move {
+        let reason = if request.uri().query() == Some("longest") {
+            "x".repeat(123)
+        } else {
+            format!("{}é", "x".repeat(122))
+        };
         if let Ok(mut connection) = socket.accept().await {
-            let reason = format!("{}é", "x".repeat(122));
             connection.close(CloseCode::POLICY_VIOLATION, &reason).await;
         }
     };
-    let mut socket = connect(router(handler)?, handshake("/ws")).await?;
+    let closed = |target: &'static str| async move {
+        let mut socket = connect(router(handler)?, handshake(target)).await?;
+        socket
+            .receive()
+            .await
+            .err()
+            .ok_or_else(|| Box::<dyn std::error::Error>::from("the socket is still open"))
+    };
 
-    let closed = socket
-        .receive()
-        .await
-        .err()
-        .ok_or("the socket is still open")?;
+    let longest = closed("/ws?longest").await?;
+    let cut = closed("/ws").await?;
 
-    assert_eq!(closed.code(), CloseCode::POLICY_VIOLATION);
-    assert_eq!(closed.reason(), "x".repeat(122));
+    assert_eq!(longest.code(), CloseCode::POLICY_VIOLATION);
+    assert_eq!(longest.reason(), "x".repeat(123));
+    assert_eq!(cut.code(), CloseCode::POLICY_VIOLATION);
+    assert_eq!(cut.reason(), "x".repeat(122));
     Ok(())
 }
 
@@ -649,6 +659,17 @@ async fn close_after_raw_frame(frame: &[u8]) -> Result<[u8; 2], Box<dyn std::err
     drop(stream);
     server.stop().await?;
     Ok(code)
+}
+
+#[tokio::test]
+async fn a_message_of_16_mib_is_received_whole() -> TestResult {
+    let mut socket = connect(router(echo)?, handshake("/ws")).await?;
+    let largest = Bytes::from(vec![7; 16 * 1024 * 1024]);
+
+    socket.send(Message::Binary(largest.clone())).await?;
+
+    assert_eq!(socket.receive_bytes().await?, largest);
+    Ok(())
 }
 
 #[tokio::test]

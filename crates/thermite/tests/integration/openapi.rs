@@ -137,10 +137,10 @@ fn content_too_large_response() -> Value {
     })
 }
 
-fn successful_response() -> Value {
+fn text_response() -> Value {
     json!({
         "description": "Successful Response",
-        "content": {"application/json": {"schema": {}}}
+        "content": {"text/plain": {"schema": {"type": "string"}}}
     })
 }
 
@@ -218,7 +218,7 @@ async fn documents_the_routes_in_registration_order_as_fastapi_does() -> TestRes
                             }
                         ],
                         "responses": {
-                            "200": successful_response(),
+                            "200": text_response(),
                             "422": validation_error_response()
                         }
                     },
@@ -251,7 +251,7 @@ async fn documents_the_routes_in_registration_order_as_fastapi_does() -> TestRes
                             "required": true
                         },
                         "responses": {
-                            "200": successful_response(),
+                            "200": text_response(),
                             "413": content_too_large_response(),
                             "422": validation_error_response()
                         }
@@ -260,7 +260,7 @@ async fn documents_the_routes_in_registration_order_as_fastapi_does() -> TestRes
                 "/": {
                     "get": {
                         "operationId": "get",
-                        "responses": {"200": successful_response()}
+                        "responses": {"200": text_response()}
                     }
                 }
             },
@@ -612,7 +612,7 @@ async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult 
     );
     assert_eq!(
         document["paths"]["/text"]["put"]["responses"],
-        json!({"202": successful_response()})
+        json!({"202": text_response()})
     );
     Ok(())
 }
@@ -667,7 +667,7 @@ async fn the_latest_validation_error_handler_replaces_the_422_in_the_docs() -> T
     assert_eq!(
         document["paths"]["/items"]["post"]["responses"],
         json!({
-            "200": successful_response(),
+            "200": text_response(),
             "400": {
                 "description": "Bad input",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}

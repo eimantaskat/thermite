@@ -6,7 +6,7 @@ use std::future::Future;
 use thermite_core::{Arguments, Request, RouteDescription};
 
 use crate::requirements::Requirements;
-use crate::response::{IntoResponse, describe_responses};
+use crate::response::{IntoResponse, describe_failures};
 
 pub use parameters::{Cookie, Header, Path, Query};
 
@@ -44,5 +44,5 @@ pub trait FromRequest: Sized + Send {
 pub(crate) fn describe_extractor<Extractor: FromRequest>(
     description: RouteDescription,
 ) -> RouteDescription {
-    describe_responses::<Extractor::Rejection>(Extractor::describe(description))
+    describe_failures::<Extractor::Rejection>(Extractor::describe(description))
 }

@@ -20,7 +20,7 @@ Each item links to the page that explains it.
 
 ## Responses
 
-- A handler returning a `String` sends it as plain text, where FastAPI's `return "x"` sends the JSON string `"x"`. [Response models and status codes](../tutorial/response-model.md)
+- A handler returning a `String` sends it as plain text, and the docs list it as `text/plain`, where FastAPI's `return "x"` sends the JSON string `"x"`. [Response models and status codes](../tutorial/response-model.md)
 - A status chosen as the handler runs, with `(StatusCode, body)`, isn't listed in the docs; `status = 201` on the attribute is, as FastAPI's `status_code=` is. [Response models and status codes](../tutorial/response-model.md)
 - Two responses `responses(...)` lists at one status, or one beside the handler's own, are merged into one entry whose descriptions are joined with "or" and whose bodies are `anyOf`, where FastAPI's `responses=` entry replaces the description of the route's own. [Response models and status codes](../tutorial/response-model.md#other-responses-in-the-docs)
 - Headers and cookies set on `ResponseParts` are added to a `Response` the handler built or a `Redirect` too, where FastAPI drops those of its `response` parameter when the handler returns a `Response`. [Response headers, cookies and status](../advanced/response-parts.md)

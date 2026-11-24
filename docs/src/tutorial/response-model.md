@@ -45,11 +45,11 @@ The docs show `UserOut` as the 200 response:
 | Return type | Response | In the docs |
 | --- | --- | --- |
 | `Json<T>` | `T` as JSON, `Content-Type: application/json` | a 200 with `T`'s schema |
-| `&'static str`, `String` | the text, `Content-Type: text/plain; charset=utf-8` | nothing |
+| `&'static str`, `String` | the text, `Content-Type: text/plain; charset=utf-8` | a 200 with `text/plain` |
 | `()` | an empty 200 | a 200 without a body |
 | `StatusCode` | that status with an empty body | nothing |
 | `(StatusCode, body)` | the body with that status, unless the body is itself an error, such as a `Json` that failed to serialize | the body's errors only |
-| `Result<T, E>` | `T` when it is `Ok`, `E` when it is `Err` (see [Handling errors](handling-errors.md)) | both sides |
+| `Result<T, E>` | `T` when it is `Ok`, `E` when it is `Err` (see [Handling errors](handling-errors.md)) | `T`, and `E`'s errors |
 
 A returned `String` is sent as plain text, where FastAPI's `return "x"` sends the JSON string `"x"`; `Json(text)` sends JSON.
 
@@ -67,7 +67,8 @@ The `Item` the handler returns is sent with a 201.
 The status can also be one of `StatusCode`'s named constants, `status = StatusCode::CREATED`, as FastAPI's `status.HTTP_201_CREATED`; a number that is not a status, such as `status = 42`, does not compile.
 As in FastAPI, the route's status applies to the data a handler returns, a `Json`, text or `()`; an error keeps its own status, and so does a status the handler picks as it runs, with `(StatusCode, body)` or a `Response`.
 A stream also keeps its 200, as in FastAPI, though the docs list it at the route's status.
-A status sent without a body, such as `status = 204`, is sent without one.
+A status sent without a body, such as `status = 204`, is sent without one, and a route with it whose handler returns a `Json` or text is refused when it is added, as FastAPI refuses a response model on a 204.
+An `Err` keeps its own status, so text or JSON returned as an error isn't listed at the route's status; the docs list only the error statuses `E` describes, such as the 401 of a security scheme's `NotAuthenticated`.
 
 The docs list the 201 in place of the 200, beside the 413 and 422 any route with a body can answer:
 

@@ -3,10 +3,11 @@ use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use serde::Deserialize;
 use thermite::http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, LOCATION};
 use thermite::{
-    App, Arguments, BackgroundTasks, FromRequest, Method, Redirect, Request, ResponseParts,
-    SetCookie, StatusCode, TestClient, TestRequestError,
+    App, Arguments, BackgroundTasks, FromRequest, Method, Model, Path, Redirect, Request,
+    ResponseParts, SetCookie, StatusCode, TestClient, TestRequestError,
 };
 
 use crate::support::TestResult;
@@ -202,6 +203,34 @@ async fn gives_up_after_twenty_redirects() -> TestResult {
     );
     assert!(matches!(
         streamed,
+        Some(TestRequestError::TooManyRedirects { .. })
+    ));
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Deserialize, Model)]
+struct Hops {
+    left: u32,
+}
+
+#[tokio::test]
+async fn follows_twenty_redirects_and_gives_up_on_the_twenty_first() -> TestResult {
+    let app = App::new().get("/hops/{left}", |Path(hops): Path<Hops>| async move {
+        if hops.left == 0 {
+            Ok("arrived")
+        } else {
+            Err(Redirect::to(format!("/hops/{}", hops.left - 1)))
+        }
+    })?;
+    let client = TestClient::start(app).await?;
+
+    let twenty = client.get("/hops/20").send().await?;
+    let twenty_one = client.get("/hops/21").send().await.err();
+
+    assert_eq!(twenty.text()?, "arrived");
+    assert!(matches!(
+        twenty_one,
         Some(TestRequestError::TooManyRedirects { .. })
     ));
     client.stop().await;
