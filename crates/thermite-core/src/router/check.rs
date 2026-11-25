@@ -18,6 +18,8 @@ pub(super) struct Inputs {
     pub(super) encoding: BodyEncoding,
     // like FastAPI, body errors follow the values of the group that declared the body
     pub(super) body_position: usize,
+    // worked out once, so a route without a query parameter never reads the query
+    pub(super) reads_query: bool,
 }
 
 // what a route keeps of its description once it is checked
@@ -41,6 +43,10 @@ pub(super) fn check_description(
     } = description.into_parts();
     let mut inputs = Inputs::default();
     flatten(declarations, &path, &mut inputs)?;
+    inputs.reads_query = inputs
+        .parameters
+        .iter()
+        .any(|parameter| parameter.location() == ParameterLocation::Query);
     for parameter in &inputs.parameters {
         check_parameter(parameter, pattern, &path)?;
     }

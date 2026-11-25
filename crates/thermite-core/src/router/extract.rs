@@ -15,7 +15,9 @@ use super::path::PathParameters;
 use crate::arguments::Arguments;
 use crate::description::{BodyEncoding, Parameter, ParameterLocation};
 use crate::handler::Request;
-use crate::parse::{MultipartError, decode_latin1, parse_cookies, parse_query};
+use crate::parse::{
+    InputError, InputLimits, Pairs, TooManyPairs, decode_latin1, parse_cookies, parse_query,
+};
 use crate::schema::Field;
 use crate::upload::{UploadedFile, UploadedFiles};
 use crate::validation::{ErrorKind, Location, ValidationError, collect_all};
@@ -42,14 +44,29 @@ pub(super) enum Content {
 #[derive(Debug)]
 pub(super) enum BodyRejection {
     Invalid(Vec<ValidationError>),
-    // answered with 400, as Starlette does
-    Malformed(MultipartError),
+    // answered with 400 or 413, as `InputError::status` says
+    Malformed(InputError),
+}
+
+// the query string's pairs, read only when a parameter is looked for in it
+pub(super) fn read_query<'request>(
+    inputs: &Inputs,
+    request: &'request Request,
+    limits: &InputLimits,
+) -> Result<Pairs<'request>, InputError> {
+    if !inputs.reads_query {
+        return Ok(Vec::new());
+    }
+    let limit = limits.query_parameter_limit();
+    parse_query(request.uri().query().unwrap_or(""), limit)
+        .map_err(|TooManyPairs| InputError::TooManyQueryParameters(limit))
 }
 
 pub(super) fn read_body(
     inputs: &Inputs,
     body: &Bytes,
     content: &Content,
+    limits: &InputLimits,
 ) -> Result<ReadBody, BodyRejection> {
     let Some(schema) = &inputs.body else {
         return Ok(ReadBody::default());
@@ -59,7 +76,7 @@ pub(super) fn read_body(
     let decoded = match &inputs.encoding {
         BodyEncoding::Form => {
             let (input, files) =
-                form_input(schema, body, content).map_err(BodyRejection::Malformed)?;
+                form_input(schema, body, content, limits).map_err(BodyRejection::Malformed)?;
             return Ok(ReadBody {
                 decoded: None,
                 validated: Some(schema.validate(input, &location)),
@@ -96,13 +113,13 @@ pub(super) fn read_body(
 pub(super) fn extract_arguments(
     inputs: &Inputs,
     path_parameters: &PathParameters<'_, '_>,
+    query: &[(Cow<'_, str>, Cow<'_, str>)],
     request: &Request,
     body: ReadBody,
 ) -> Result<Arguments, Vec<ValidationError>> {
     if inputs.parameters.is_empty() && inputs.body.is_none() {
         return Ok(Arguments::default());
     }
-    let query = parse_query(request.uri().query().unwrap_or(""));
     let reads_cookies = inputs
         .parameters
         .iter()
@@ -122,7 +139,7 @@ pub(super) fn extract_arguments(
             let name = parameter.field().name();
             let input = match parameter.location() {
                 ParameterLocation::Path => path_parameters.get(name).map(Value::from),
-                ParameterLocation::Query => query_input(parameter, &query),
+                ParameterLocation::Query => query_input(parameter, query),
                 ParameterLocation::Header => parameter
                     .header_name()
                     .and_then(|header_name| header_input(parameter, header_name, request)),
@@ -356,13 +373,15 @@ mod tests {
         request: &Request,
     ) -> Result<Arguments, Vec<ValidationError>> {
         let inputs = inputs(description);
-        // a test that expects a malformed body reads it with `read_body` itself
-        let body = read_body(&inputs, request.body(), &content(request))
+        let limits = InputLimits::default();
+        // a test that expects a malformed body or query reads it with `read_body` or `read_query` itself
+        let query = read_query(&inputs, request, &limits).unwrap();
+        let body = read_body(&inputs, request.body(), &content(request), &limits)
             .map_err(|rejection| invalid(rejection).unwrap())?;
-        extract_arguments(&inputs, path_parameters, request, body)
+        extract_arguments(&inputs, path_parameters, &query, request, body)
     }
 
-    fn invalid(rejection: BodyRejection) -> Result<Vec<ValidationError>, MultipartError> {
+    fn invalid(rejection: BodyRejection) -> Result<Vec<ValidationError>, InputError> {
         match rejection {
             BodyRejection::Invalid(errors) => Ok(errors),
             BodyRejection::Malformed(error) => Err(error),
@@ -807,9 +826,14 @@ mod tests {
         let inputs = inputs(&with_upload());
         let read = |request: &Request| {
             invalid(
-                read_body(&inputs, request.body(), &content(request))
-                    .err()
-                    .unwrap(),
+                read_body(
+                    &inputs,
+                    request.body(),
+                    &content(request),
+                    &InputLimits::default(),
+                )
+                .err()
+                .unwrap(),
             )
         };
         let no_boundary = multipart_with("multipart/form-data", &[(r#"name="title""#, b"t")]);
@@ -817,9 +841,9 @@ mod tests {
         let mut garbage = multipart(&[]);
         *garbage.body_mut() = Bytes::from_static(b"garbage");
 
-        assert_eq!(read(&no_boundary), Err(MultipartError::MissingBoundary));
-        assert_eq!(read(&no_name), Err(MultipartError::MissingName));
-        assert_eq!(read(&garbage), Err(MultipartError::Invalid));
+        assert_eq!(read(&no_boundary), Err(InputError::MissingBoundary));
+        assert_eq!(read(&no_name), Err(InputError::MissingName));
+        assert_eq!(read(&garbage), Err(InputError::InvalidMultipart));
     }
 
     #[test]
@@ -890,6 +914,31 @@ mod tests {
     fn computes_offsets_across_lines() {
         assert_eq!(byte_offset(b"abc", 1, 2), 1);
         assert_eq!(byte_offset(b"ab\ncd\nef", 3, 1), 6);
+    }
+
+    #[test]
+    fn reads_the_query_only_for_a_query_parameter_and_up_to_its_limit() {
+        let with_query = inputs(
+            &RouteDescription::new(Method::GET, "/items")
+                .parameter(Parameter::query("tag", Schema::array(Schema::string()))),
+        );
+        let without_query = inputs(&RouteDescription::new(Method::GET, "/items"));
+        let limits = InputLimits::default().with_query_parameter_limit(2);
+        let at_limit = request("/items?tag=a&tag=b", None, "");
+        let past_limit = request("/items?tag=a&tag=b&tag=c", None, "");
+
+        assert_eq!(
+            read_query(&with_query, &at_limit, &limits).unwrap().len(),
+            2
+        );
+        assert_eq!(
+            read_query(&with_query, &past_limit, &limits),
+            Err(InputError::TooManyQueryParameters(2))
+        );
+        assert_eq!(
+            read_query(&without_query, &past_limit, &limits),
+            Ok(Vec::new())
+        );
     }
 
     #[test]

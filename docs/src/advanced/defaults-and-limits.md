@@ -3,7 +3,7 @@
 Every resource a request can make the server spend has a limit: the bytes it reads, the time it waits, the parts it keeps.
 This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
 A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection limit of 0 `ServerError::LimitOutOfRange`.
-The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size limits always hold.
+The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
 
 Each exact limit that counts something, bytes or items, is tested at the limit and one past it.
 
@@ -22,12 +22,15 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | --- | --- | --- | --- |
 | Size of a request's head, its request line and headers | 64 KiB | [`Server::with_head_size_limit`](server-settings.md#requests), at least 8 KiB | 431 `Request Header Fields Too Large` |
 | Request target, the path with its query | 65,534 bytes | Fixed, hyper's | 414 `URI Too Long`, when the head size limit is above about 66 KiB; at the default the head is too large first |
+| Name and value pairs in a query string | 1,000 | [`InputLimits::with_query_parameter_limit`](#forms-and-files) | 400 `Too many query parameters. Maximum number of query parameters is 1000.` |
 | Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
 | Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` | 413 `{"detail":"Content Too Large"}` |
 | Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests) | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
 | Time from the body being in to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
+The query string is counted only by a route that has a query parameter, and before its body is read; an empty pair, as in `a=1&&b=2`, isn't counted.
+An API key in the query is found without the limit, since only its own value is kept.
 The connection and head limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
 
 | Limit | Default | Setting | Past it |
@@ -39,13 +42,15 @@ The connection and head limits and the timeouts other than the shutdown's hold o
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
-| Files in a multipart body | 1,000 | Fixed | 400 `Too many files. Maximum number of files is 1000.` |
-| Fields in a multipart body | 1,000 | Fixed | 400 `Too many fields. Maximum number of fields is 1000.` |
-| Size of a multipart field that isn't a file | 1 MiB | Fixed | 400 `Part exceeded maximum size of 1024KB.` |
-| Size of a file | The body limit | `Server::with_body_limit` | 413 |
+| Fields that aren't files, in an urlencoded or multipart body | 1,000 | `InputLimits::with_form_field_limit` | 400 `Too many fields. Maximum number of fields is 1000.` |
+| Files in a multipart body | 1,000 | `InputLimits::with_file_limit` | 400 `Too many files. Maximum number of files is 1000.` |
+| Size of a field that isn't a file, its value once decoded in an urlencoded body | 1 MiB | `InputLimits::with_field_size_limit` | 413 `Part exceeded maximum size of 1024KB.` |
+| Size of a file | 1 MiB | `InputLimits::with_file_size_limit` | 413 `File exceeded maximum size of 1024KB.` |
 
-These are Starlette's limits and messages.
-Pairs in an urlencoded form or a query string are bounded by the body limit and the request target only.
+`App::input_limits` sets these for every route, and the query string's above; [`TestClient`](../tutorial/testing.md) holds an app to them as the server does.
+Starlette has the multipart field and file counts and the field size, with these messages; the urlencoded limits and the file size limit are Thermite's, worded the same way.
+A size past its limit answers 413, as the body limit does, where Starlette answers 400; a size that isn't whole kibibytes is written in bytes.
+A file is also bounded by the body limit, so a larger file needs both raised, as [Request files](../tutorial/request-files.md#size-limit) shows.
 
 ## Static files
 
@@ -86,12 +91,12 @@ The same kind of refusal answers the same status wherever it happens:
 
 | Status | When |
 | --- | --- |
-| 400 | The request is malformed: a body that fails while it is read, a multipart body or `Range` header that can't be read, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key |
+| 400 | The request is malformed: a body that fails while it is read, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key |
 | 401 | A [security scheme](../tutorial/security.md) finds no credentials, or a static file can't be read for lack of permission, as in Starlette |
-| 403 | A WebSocket handshake is refused, its parameters failing validation included, as uvicorn answers |
+| 403 | A WebSocket handshake is refused, its parameters failing validation or its query past the query parameter limit included, as uvicorn answers |
 | 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD |
 | 408 | The body is slower to arrive than the body read timeout |
-| 413 | The body is larger than the limit |
+| 413 | The body, a multipart field or a file is larger than its limit |
 | 414 | The request target is longer than the limit |
 | 416 | A range starts past the end of a static file |
 | 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON included |

@@ -20,6 +20,7 @@ use crate::description::{
 };
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::http_error::HttpError;
+use crate::parse::{InputError, InputLimits};
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
 use crate::schema::Schema;
@@ -31,7 +32,7 @@ use crate::websocket::{
     refusal,
 };
 use check::{Checked, Inputs, check_description};
-use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body};
+use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
 use mount::Mount;
 use path::PathPattern;
 use table::{Lookup, RouteTable};
@@ -48,6 +49,7 @@ pub struct Router {
     websockets: RouteTable<WebSocketRoute>,
     // the deepest first, so a mount inside another answers for its own paths
     mounts: Vec<Mount>,
+    limits: InputLimits,
 }
 
 // a body this large takes long enough to read that the other requests on its worker would wait for it
@@ -104,6 +106,7 @@ impl Default for Router {
             routes: RouteTable::new(),
             websockets: RouteTable::new(),
             mounts: Vec::new(),
+            limits: InputLimits::default(),
         }
     }
 }
@@ -113,6 +116,11 @@ impl Router {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets how much of a query string or form body is read before a request is refused, for every route.
+    pub fn set_input_limits(&mut self, limits: InputLimits) {
+        self.limits = limits;
     }
 
     /// Adds a route answered by `handler`.
@@ -256,20 +264,22 @@ impl Router {
                 value: route,
                 parameters,
             } => {
-                let body = match read_request_body(&route.inputs, request).await {
+                // a query past its limit is refused before a body is read
+                let query = match read_query(&route.inputs, request, &self.limits) {
+                    Ok(query) => query,
+                    Err(error) => return Dispatch::Respond(malformed(error)),
+                };
+                let body = match read_request_body(&route.inputs, request, &self.limits).await {
                     Some(Ok(body)) => body,
                     Some(Err(BodyRejection::Invalid(errors))) => {
                         return Dispatch::Respond(validation_failed(errors));
                     }
                     Some(Err(BodyRejection::Malformed(error))) => {
-                        return Dispatch::Respond(
-                            HttpError::new(StatusCode::BAD_REQUEST, error.to_string())
-                                .into_response(),
-                        );
+                        return Dispatch::Respond(malformed(error));
                     }
                     None => return Dispatch::Respond(internal_server_error()),
                 };
-                match extract_arguments(&route.inputs, &parameters, request, body) {
+                match extract_arguments(&route.inputs, &parameters, &query, request, body) {
                     Ok(arguments) => Dispatch::Endpoint(route.endpoint.as_ref(), arguments),
                     Err(errors) => Dispatch::Respond(validation_failed(errors)),
                 }
@@ -307,10 +317,22 @@ impl Router {
                 value: route,
                 parameters,
             } => {
-                match extract_arguments(&route.inputs, &parameters, request, ReadBody::default()) {
-                    Ok(arguments) => Dispatch::WebSocket(&route.handler, arguments, key),
+                let arguments = read_query(&route.inputs, request, &self.limits)
+                    .ok()
+                    .and_then(|query| {
+                        extract_arguments(
+                            &route.inputs,
+                            &parameters,
+                            &query,
+                            request,
+                            ReadBody::default(),
+                        )
+                        .ok()
+                    });
+                match arguments {
+                    Some(arguments) => Dispatch::WebSocket(&route.handler, arguments, key),
                     // FastAPI closes with 1008 before accepting, which uvicorn answers with 403
-                    Err(_) => Dispatch::Respond(refusal(StatusCode::FORBIDDEN)),
+                    None => Dispatch::Respond(refusal(StatusCode::FORBIDDEN)),
                 }
             }
             Lookup::MethodNotAllowed { .. } | Lookup::NotFound => {
@@ -352,14 +374,16 @@ impl RequestHandler for Router {
 async fn read_request_body(
     inputs: &Arc<Inputs>,
     request: &Request,
+    limits: &InputLimits,
 ) -> Option<Result<ReadBody, BodyRejection>> {
     let content = content(request);
     if inputs.body.is_none() || request.body().len() < LARGE_BODY {
-        return Some(read_body(inputs, request.body(), &content));
+        return Some(read_body(inputs, request.body(), &content, limits));
     }
+    let limits = *limits;
     let inputs = Arc::clone(inputs);
     let body = request.body().clone();
-    match tokio::task::spawn_blocking(move || read_body(&inputs, &body, &content)).await {
+    match tokio::task::spawn_blocking(move || read_body(&inputs, &body, &content, &limits)).await {
         Ok(read) => Some(read),
         // a decoder that panicked fails the request as it would have on the worker
         Err(error) => match error.try_into_panic() {
@@ -367,6 +391,10 @@ async fn read_request_body(
             Err(_cancelled) => None,
         },
     }
+}
+
+fn malformed(error: InputError) -> Response {
+    HttpError::new(error.status(), error.to_string()).into_response()
 }
 
 fn parse_path(description: &RouteDescription) -> Result<PathPattern, RouteError> {
@@ -412,7 +440,10 @@ mod tests {
 
         assert_eq!(
             format!("{router:?}"),
-            "Router { routes: [POST /items], websockets: [], mounts: [] }"
+            concat!(
+                "Router { routes: [POST /items], websockets: [], mounts: [], ",
+                "limits: InputLimits { query_parameters: 1000, form_fields: 1000, files: 1000, field_size: 1048576, file_size: 1048576 } }"
+            )
         );
     }
 
@@ -436,7 +467,10 @@ mod tests {
         );
         assert_eq!(
             format!("{router:?}"),
-            "Router { routes: [], websockets: [], mounts: [] }"
+            concat!(
+                "Router { routes: [], websockets: [], mounts: [], ",
+                "limits: InputLimits { query_parameters: 1000, form_fields: 1000, files: 1000, field_size: 1048576, file_size: 1048576 } }"
+            )
         );
     }
 

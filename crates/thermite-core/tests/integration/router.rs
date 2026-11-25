@@ -1,8 +1,8 @@
 use bytes::Bytes;
 use http::{Method, StatusCode};
 use thermite_core::{
-    Arguments, Parameter, Request, Response, RouteDescription, RouteError, RouteHandler, Router,
-    Schema,
+    Arguments, InProcessServer, InputLimits, Parameter, Request, Response, RouteDescription,
+    RouteError, RouteHandler, Router, Schema,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -31,6 +31,29 @@ fn described(method: Method, path: &str) -> RouteDescription {
 
 fn with_text_parameter(method: Method, path: &str, name: &str) -> RouteDescription {
     RouteDescription::new(method, path).parameter(Parameter::path(name, Schema::string()))
+}
+
+#[tokio::test]
+async fn refuses_a_query_past_the_routers_input_limits_with_400() -> TestResult {
+    let mut router = Router::new();
+    router.set_input_limits(InputLimits::default().with_query_parameter_limit(1));
+    router.route(
+        described(Method::GET, "/items").parameter(Parameter::query("q", Schema::string())),
+        answering("found"),
+    )?;
+    let server = InProcessServer::start(router).await?;
+    let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
+
+    let at_limit = server.send(get("/items?q=a")?).await?;
+    let past_limit = server.send(get("/items?q=a&q=b")?).await?;
+
+    assert_eq!(at_limit.body(), "found");
+    assert_eq!(past_limit.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        past_limit.body(),
+        r#"{"detail":"Too many query parameters. Maximum number of query parameters is 1."}"#
+    );
+    Ok(())
 }
 
 #[tokio::test]

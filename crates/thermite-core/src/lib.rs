@@ -43,6 +43,7 @@ pub use middleware::{
     InvalidHostPattern, Middleware, MiddlewareStack, Next, Pipeline, TrustedHostMiddleware,
 };
 pub use openapi::{ApiServer, Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
+pub use parse::InputLimits;
 pub use response::{InvalidCookie, Redirect, SameSite, SetCookie, attach_error, response_error};
 pub use route_error::{RouteError, SchemaLocation, SchemaProblem};
 pub use router::{RouteUrls, Router, UrlForError};

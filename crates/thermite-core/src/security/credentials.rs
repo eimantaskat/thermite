@@ -7,7 +7,7 @@ use http::header::{AUTHORIZATION, COOKIE};
 
 use super::ApiKeyLocation;
 use crate::handler::Request;
-use crate::parse::{decode_latin1, parse_cookies, parse_query, strip};
+use crate::parse::{decode_latin1, parse_cookies, query_pairs, strip};
 
 /// The username and password of HTTP basic authentication, like FastAPI's `HTTPBasicCredentials`.
 ///
@@ -61,11 +61,10 @@ pub struct InvalidCredentials;
 #[must_use]
 pub fn read_api_key(request: &Request, location: ApiKeyLocation, name: &str) -> Option<String> {
     let key = match location {
-        // like Starlette, the last value of a repeated name counts
-        ApiKeyLocation::Query => parse_query(request.uri().query().unwrap_or(""))
-            .into_iter()
-            .rev()
-            .find(|(found, _)| found == name)
+        // like Starlette, the last value of a repeated name counts; read lazily, so a long query keeps only that one
+        ApiKeyLocation::Query => query_pairs(request.uri().query().unwrap_or(""))
+            .filter(|(found, _)| found == name)
+            .last()
             .map(|(_, value)| value.into_owned()),
         ApiKeyLocation::Header => request
             .headers()

@@ -48,7 +48,9 @@ Each item links to the page that explains it.
 
 ## Forms and files
 
-- An upload is kept in memory, never on disk as FastAPI's `UploadFile` does with a large one, so the body limit, 2 MiB by default, is also the largest file a client can send. [Request files](../tutorial/request-files.md)
+- An upload is kept in memory, never on disk as FastAPI's `UploadFile` does with a large one, so the body limit, 2 MiB by default, also bounds a file. [Request files](../tutorial/request-files.md)
+- A file is limited to 1 MiB by default, where Starlette bounds it only by what it spools to disk; `App::input_limits` raises it. A text field or file past its size limit answers 413, where Starlette answers 400, so every refusal for size has one status. [Request files](../tutorial/request-files.md#size-limit)
+- An urlencoded form holds at most 1,000 fields, answered with 400, each value at most 1 MiB, answered with 413, as a multipart one does, and a query string at most 1,000 parameters, answered with 400; Starlette bounds neither. The form, file and query limits are settings of the app, where Starlette's are arguments of `request.form()` that FastAPI never passes. [Defaults and limits](../advanced/defaults-and-limits.md#forms-and-files)
 - There is no `bytes` parameter for a file's content; it is `UploadFile::content`.
 - A form model holding files is listed in the docs under `multipart/form-data`, where FastAPI lists it under `application/x-www-form-urlencoded`, which can't carry a file.
 - A multipart body cut short answers 400, where Starlette reads the parts before the cut. A preamble before the first boundary is skipped, where Starlette refuses it. A filename or field name that isn't UTF-8 isn't read as latin-1, and a `charset` on the request's content type is ignored.

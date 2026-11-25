@@ -5,7 +5,9 @@ use bytes::Bytes;
 use serde_json::{Map, Value};
 
 use super::{Content, named_values};
-use crate::parse::{MultipartError, PartValue, decode_latin1, parse_multipart, parse_query};
+use crate::parse::{
+    InputError, InputLimits, PartValue, TooManyPairs, decode_latin1, parse_multipart, parse_query,
+};
 use crate::schema::{Field, Schema, UnknownFields};
 use crate::upload::{UploadedFile, without_index};
 
@@ -45,13 +47,22 @@ pub(super) fn form_input(
     schema: &Schema,
     body: &Bytes,
     content: &Content,
-) -> Result<(Value, Vec<UploadedFile>), MultipartError> {
+    limits: &InputLimits,
+) -> Result<(Value, Vec<UploadedFile>), InputError> {
     let fields = schema.fields().unwrap_or_default();
     let unknown_fields = schema.on_unknown_fields();
     match content {
         Content::Form => {
             let text = decode_latin1(body);
-            let pairs = parse_query(&text);
+            let pairs = parse_query(&text, limits.form_field_limit())
+                .map_err(|TooManyPairs| InputError::TooManyFields(limits.form_field_limit()))?;
+            // the same limit as a multipart text field, counted in UTF-8 bytes once decoded
+            if pairs
+                .iter()
+                .any(|(_, value)| value.len() > limits.field_size_limit())
+            {
+                return Err(InputError::FieldTooLarge(limits.field_size_limit()));
+            }
             // like FastAPI, an empty value is missing, though a list keeps its empty items
             let text_reading = Reading {
                 to_value: |value: &Cow<'_, str>| Value::from(value.as_ref()),
@@ -64,9 +75,9 @@ pub(super) fn form_input(
             ))
         }
         Content::Multipart { boundary } => {
-            let boundary = boundary.as_deref().ok_or(MultipartError::MissingBoundary)?;
+            let boundary = boundary.as_deref().ok_or(InputError::MissingBoundary)?;
             let mut files = Vec::new();
-            let pairs: Vec<(Cow<'_, str>, FormValue)> = parse_multipart(body, boundary)?
+            let pairs: Vec<(Cow<'_, str>, FormValue)> = parse_multipart(body, boundary, limits)?
                 .into_iter()
                 .map(|(name, value)| {
                     let value = match value {

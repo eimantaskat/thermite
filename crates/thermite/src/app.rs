@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use http::Method;
 use thermite_core::{
-    ApiServer, Contact, Docs, License, Middleware, MiddlewareStack, Next, OpenApi, Pipeline,
-    Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls, StaticFiles,
-    Tag,
+    ApiServer, Contact, Docs, InputLimits, License, Middleware, MiddlewareStack, Next, OpenApi,
+    Pipeline, Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls,
+    StaticFiles, Tag,
 };
 use tokio::sync::OnceCell;
 
@@ -200,6 +200,26 @@ impl App {
     #[must_use]
     pub fn without_redoc(mut self) -> Self {
         self.openapi = self.openapi.without_redoc();
+        self
+    }
+
+    /// Sets how much of a query string or form body any route reads before it refuses the request.
+    ///
+    /// Past a count, of query parameters, form fields or files, the request answers 400; past a
+    /// size, of a form field or a file, 413.
+    ///
+    /// ```
+    /// use thermite::{App, InputLimits};
+    ///
+    /// let app = App::new().input_limits(
+    ///     InputLimits::default()
+    ///         .with_file_limit(1)
+    ///         .with_file_size_limit(10 * 1024 * 1024),
+    /// );
+    /// ```
+    #[must_use]
+    pub fn input_limits(mut self, limits: InputLimits) -> Self {
+        self.router.set_input_limits(limits);
         self
     }
 

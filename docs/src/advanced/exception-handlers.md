@@ -62,13 +62,14 @@ A handler sees an error that ends up in a response:
 
 - an `Err` a route handler returns, as an `HttpError` or a `thermite::Error` wrapping any error;
 - a rejection from an extractor or a dependency, such as the `RequestValidationError` of a 422, or the 401 of a [security scheme](../tutorial/security.md), which is an `HttpError`;
+- the router's 400 and 413 for a query string, form or file past [its limits](defaults-and-limits.md#forms-and-files), which are `HttpError`s;
 - the router's 404 for an unknown path and 405 for a known path with another method, which are `HttpError`s, so `/users` answers `Not Found` and `DELETE /items/1` answers `Method Not Allowed` here, both in plain text;
 - a [WebSocket](websockets.md) handshake refused by a dependency or by `deny`.
 
 It doesn't see:
 
 - a panic, which answers a plain-text 500 `Internal Server Error`, as an exception does when it reaches Starlette's outermost middleware;
-- the 413 of a body over the server's limit, which the server answers before the app sees the request;
+- the 413 of a whole body over the server's limit, which the server answers before the app sees the request;
 - what a middleware answers by itself, since handlers run inside the middleware, which then see the replaced response, as in Starlette.
 
 A handler is picked by the exact type of the error.

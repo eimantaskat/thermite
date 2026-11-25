@@ -16,6 +16,7 @@ mod extractors;
 mod field_constraints;
 mod forms;
 mod gzip;
+mod input_limits;
 mod middleware;
 mod openapi;
 mod request_info;

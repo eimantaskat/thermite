@@ -5,12 +5,9 @@ use futures_util::FutureExt;
 use http::header::CONTENT_TYPE;
 
 use super::decode_latin1;
+use super::error::InputError;
+use super::limits::InputLimits;
 use crate::upload::UploadedFile;
-
-// Starlette's defaults for `request.form()`, which FastAPI keeps
-const MAX_FILES: usize = 1000;
-const MAX_FIELDS: usize = 1000;
-const MAX_PART_SIZE: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PartValue {
@@ -18,28 +15,12 @@ pub(crate) enum PartValue {
     File(UploadedFile),
 }
 
-// each answers 400 with Starlette's message
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum MultipartError {
-    #[error("Missing boundary in multipart.")]
-    MissingBoundary,
-    #[error("Invalid multipart data.")]
-    Invalid,
-    #[error("The Content-Disposition header field \"name\" must be provided.")]
-    MissingName,
-    #[error("Too many files. Maximum number of files is {MAX_FILES}.")]
-    TooManyFiles,
-    #[error("Too many fields. Maximum number of fields is {MAX_FIELDS}.")]
-    TooManyFields,
-    #[error("Part exceeded maximum size of {}KB.", MAX_PART_SIZE / 1024)]
-    PartTooLarge,
-}
-
 // the body is already read, so the parser never waits and is driven without a runtime
 pub(crate) fn parse_multipart(
     body: &Bytes,
     boundary: &str,
-) -> Result<Vec<(String, PartValue)>, MultipartError> {
+    limits: &InputLimits,
+) -> Result<Vec<(String, PartValue)>, InputError> {
     // like Starlette, an empty body is an empty form
     if body.is_empty() {
         return Ok(Vec::new());
@@ -49,29 +30,34 @@ pub(crate) fn parse_multipart(
     let mut parts = Vec::new();
     let (mut files, mut fields) = (0, 0);
     while let Some(field) = ready(multipart.next_field())? {
-        let name = field.name().ok_or(MultipartError::MissingName)?.to_owned();
+        let name = field.name().ok_or(InputError::MissingName)?.to_owned();
         let filename = field.file_name().map(str::to_owned);
         let headers = filename.as_ref().map(|_| field.headers().clone());
         if filename.is_some() {
             files += 1;
-            if files > MAX_FILES {
-                return Err(MultipartError::TooManyFiles);
+            if files > limits.file_limit() {
+                return Err(InputError::TooManyFiles(limits.file_limit()));
             }
         } else {
             fields += 1;
-            if fields > MAX_FIELDS {
-                return Err(MultipartError::TooManyFields);
+            if fields > limits.form_field_limit() {
+                return Err(InputError::TooManyFields(limits.form_field_limit()));
             }
         }
         let content = ready(field.bytes())?;
         let value = match filename.zip(headers) {
+            Some(_) if content.len() > limits.file_size_limit() => {
+                return Err(InputError::FileTooLarge(limits.file_size_limit()));
+            }
             Some((filename, headers)) => {
                 let content_type = headers
                     .get(CONTENT_TYPE)
                     .map(|value| decode_latin1(value.as_bytes()).into_owned());
                 PartValue::File(UploadedFile::new(filename, content_type, headers, content))
             }
-            None if content.len() > MAX_PART_SIZE => return Err(MultipartError::PartTooLarge),
+            None if content.len() > limits.field_size_limit() => {
+                return Err(InputError::FieldTooLarge(limits.field_size_limit()));
+            }
             None => PartValue::Text(decode_text(&content)),
         };
         parts.push((name, value));
@@ -79,16 +65,16 @@ pub(crate) fn parse_multipart(
     Ok(parts)
 }
 
-fn ready<T>(future: impl Future<Output = multer::Result<T>>) -> Result<T, MultipartError> {
+fn ready<T>(future: impl Future<Output = multer::Result<T>>) -> Result<T, InputError> {
     match future.now_or_never() {
         Some(Ok(value)) => Ok(value),
         Some(Err(error)) => {
             // the client gets Starlette's message, the log what multer found
             tracing::debug!(%error, "invalid multipart body");
-            Err(MultipartError::Invalid)
+            Err(InputError::InvalidMultipart)
         }
         // multer waits only on the stream, which holds the whole body and then ends
-        None => Err(MultipartError::Invalid),
+        None => Err(InputError::InvalidMultipart),
     }
 }
 
@@ -139,8 +125,15 @@ mod tests {
         }
     }
 
-    fn parse(parts: &[(&[&str], &[u8])]) -> Result<Vec<(String, PartValue)>, MultipartError> {
-        parse_multipart(&body(parts), BOUNDARY)
+    fn parse(parts: &[(&[&str], &[u8])]) -> Result<Vec<(String, PartValue)>, InputError> {
+        parse_with(parts, &InputLimits::default())
+    }
+
+    fn parse_with(
+        parts: &[(&[&str], &[u8])],
+        limits: &InputLimits,
+    ) -> Result<Vec<(String, PartValue)>, InputError> {
+        parse_multipart(&body(parts), BOUNDARY, limits)
     }
 
     #[test]
@@ -184,13 +177,16 @@ mod tests {
 
     #[test]
     fn an_empty_body_is_an_empty_form() {
-        assert_eq!(parse_multipart(&Bytes::new(), BOUNDARY), Ok(Vec::new()));
+        assert_eq!(
+            parse_multipart(&Bytes::new(), BOUNDARY, &InputLimits::default()),
+            Ok(Vec::new())
+        );
     }
 
     #[test]
     fn refuses_a_part_without_a_name() {
         for headers in [&["X-A: 1"][..], &["Content-Disposition: form-data"][..]] {
-            assert_eq!(parse(&[(headers, b"v")]), Err(MultipartError::MissingName));
+            assert_eq!(parse(&[(headers, b"v")]), Err(InputError::MissingName));
         }
     }
 
@@ -200,49 +196,101 @@ mod tests {
         let truncated = body(&[(&[&name], b"n")]).slice(..20);
         for body in [Bytes::from_static(b"garbage"), truncated] {
             assert_eq!(
-                parse_multipart(&body, BOUNDARY),
-                Err(MultipartError::Invalid),
+                parse_multipart(&body, BOUNDARY, &InputLimits::default()),
+                Err(InputError::InvalidMultipart),
                 "{body:?}"
             );
         }
     }
 
     #[test]
-    fn allows_as_many_files_and_fields_as_starlette() {
+    fn allows_as_many_files_and_fields_as_starlette_by_default() {
         let (name, upload) = (text("name"), file("file", "a"));
         let (name, upload) = ([name.as_str()], [upload.as_str()]);
-        let mut parts: Vec<(&[&str], &[u8])> = vec![(&name, b"n"); MAX_FIELDS];
-        parts.extend(vec![(&upload[..], &b""[..]); MAX_FILES]);
-        assert_eq!(parse(&parts).unwrap().len(), MAX_FIELDS + MAX_FILES);
+        let mut parts: Vec<(&[&str], &[u8])> = vec![(&name, b"n"); 1000];
+        parts.extend(vec![(&upload[..], &b""[..]); 1000]);
+        assert_eq!(parse(&parts).unwrap().len(), 2000);
 
         parts.push((&name, b"n"));
-        assert_eq!(parse(&parts), Err(MultipartError::TooManyFields));
+        assert_eq!(parse(&parts), Err(InputError::TooManyFields(1000)));
         parts.pop();
         parts.push((&upload, b""));
-        assert_eq!(parse(&parts), Err(MultipartError::TooManyFiles));
+        assert_eq!(parse(&parts), Err(InputError::TooManyFiles(1000)));
     }
 
     #[test]
-    fn limits_the_size_of_a_text_field_but_not_of_a_file() {
+    fn counts_fields_and_files_apart_up_to_their_limits() {
+        let limits = InputLimits::default()
+            .with_form_field_limit(2)
+            .with_file_limit(1);
         let (name, upload) = (text("name"), file("file", "a"));
-        let largest = vec![b'a'; MAX_PART_SIZE];
-        let larger = vec![b'a'; MAX_PART_SIZE + 1];
-        assert!(parse(&[(&[&name], &largest), (&[&upload], &larger)]).is_ok());
+        let (name, upload) = ([name.as_str()], [upload.as_str()]);
+        let mut parts: Vec<(&[&str], &[u8])> = vec![(&name, b"n"), (&upload, b""), (&name, b"n")];
+        assert_eq!(parse_with(&parts, &limits).unwrap().len(), 3);
+
+        parts.push((&name, b"n"));
+        assert_eq!(
+            parse_with(&parts, &limits),
+            Err(InputError::TooManyFields(2))
+        );
+        parts.pop();
+        parts.push((&upload, b""));
+        assert_eq!(
+            parse_with(&parts, &limits),
+            Err(InputError::TooManyFiles(1))
+        );
+    }
+
+    #[test]
+    fn a_limit_of_zero_refuses_the_first_field_or_file() {
+        let limits = InputLimits::default()
+            .with_form_field_limit(0)
+            .with_file_limit(0);
+        let (name, upload) = (text("name"), file("file", "a"));
+        assert_eq!(
+            parse_with(&[(&[&name], b"")], &limits),
+            Err(InputError::TooManyFields(0))
+        );
+        assert_eq!(
+            parse_with(&[(&[&upload], b"")], &limits),
+            Err(InputError::TooManyFiles(0))
+        );
+        assert_eq!(
+            parse_multipart(&Bytes::new(), BOUNDARY, &limits),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn limits_a_text_field_and_a_file_to_a_mebibyte_by_default() {
+        let (name, upload) = (text("name"), file("file", "a"));
+        let largest = vec![b'a'; 1024 * 1024];
+        let larger = vec![b'a'; 1024 * 1024 + 1];
+        assert!(parse(&[(&[&name], &largest), (&[&upload], &largest)]).is_ok());
         assert_eq!(
             parse(&[(&[&name], &larger)]),
-            Err(MultipartError::PartTooLarge)
+            Err(InputError::FieldTooLarge(1024 * 1024))
+        );
+        assert_eq!(
+            parse(&[(&[&upload], &larger)]),
+            Err(InputError::FileTooLarge(1024 * 1024))
         );
     }
 
     #[test]
-    fn says_what_starlette_says() {
+    fn limits_text_fields_and_files_each_to_their_own_size() {
+        let limits = InputLimits::default()
+            .with_field_size_limit(3)
+            .with_file_size_limit(5);
+        let (name, upload) = (text("name"), file("file", "a"));
+        assert!(parse_with(&[(&[&name], b"abc"), (&[&upload], b"abcde")], &limits).is_ok());
         assert_eq!(
-            MultipartError::TooManyFiles.to_string(),
-            "Too many files. Maximum number of files is 1000."
+            parse_with(&[(&[&name], b"abcd")], &limits),
+            Err(InputError::FieldTooLarge(3))
         );
         assert_eq!(
-            MultipartError::PartTooLarge.to_string(),
-            "Part exceeded maximum size of 1024KB."
+            parse_with(&[(&[&upload], b"abcdef")], &limits),
+            Err(InputError::FileTooLarge(5))
         );
     }
 
@@ -260,7 +308,7 @@ mod tests {
 
         #[test]
         fn never_panics_on_any_body(body in proptest::collection::vec(any::<u8>(), 0..256)) {
-            let _ = parse_multipart(&Bytes::from(body), BOUNDARY);
+            let _ = parse_multipart(&Bytes::from(body), BOUNDARY, &InputLimits::default());
         }
     }
 }

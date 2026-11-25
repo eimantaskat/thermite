@@ -268,13 +268,13 @@ async fn a_file_input_left_empty_is_missing_like_fastapi() -> TestResult {
 }
 
 #[tokio::test]
-async fn answers_a_text_field_over_starlette_limit_with_400() -> TestResult {
+async fn answers_a_text_field_over_its_limit_with_413() -> TestResult {
     let client = TestClient::start(upload_app()?).await?;
     let form = TestMultipart::new().text("title", "a".repeat(1024 * 1024 + 1));
 
     let response = client.post("/upload").multipart(&form).send().await?;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
         response.json::<Value>()?,
         json!({"detail": "Part exceeded maximum size of 1024KB."})

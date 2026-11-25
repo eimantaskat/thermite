@@ -63,7 +63,7 @@ and `title=July` alone answers:
 `report.attachments.iter().map(Uploaded::of).collect()` goes over the files, turns each into an `Uploaded`, and gathers them in a `Vec`, which `collect` knows to build from the field's type.
 `.as_ref()` on the `Option` borrows the file inside, since `Uploaded::of` takes a reference, `&UploadFile`.
 
-The routes are listed in `app()`, and `main` is the same as in [First steps](first-steps.md):
+The routes are listed in `app()`; `main` is shown under [Size limit](#size-limit), since it sets two limits for larger files:
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_files.rs:app}}
@@ -73,9 +73,15 @@ The routes are listed in `app()`, and `main` is the same as in [First steps](fir
 
 ## Size limit
 
-Files are held in memory, so the server's body limit, 2 MiB unless set, caps an upload.
-A larger body is answered with a 413.
-`Server::with_body_limit` raises the limit.
+Files are held in memory, so two limits bound an upload.
+A file is at most 1 MiB, and a body at most 2 MiB, the server's body limit; past either the request is answered with a 413, a file with `{"detail":"File exceeded maximum size of 1024KB."}`.
+To take larger files, raise both: `App::input_limits` sets the file's limit, and `Server::with_body_limit` the body's, with room beside the file for the form's other fields:
+
+```rust
+{{#include ../../../docs_src/src/bin/request_files.rs:limits}}
+```
+
+`InputLimits` also bounds how many files and fields a form holds, 1,000 of each, and how large a text field is, 1 MiB; [Defaults and limits](../advanced/defaults-and-limits.md#forms-and-files) lists them all.
 
 FastAPI's `UploadFile` keeps a large file on disk instead; Thermite doesn't do that yet.
 FastAPI also takes `bytes` for a file's content; here the content is `UploadFile::content`.

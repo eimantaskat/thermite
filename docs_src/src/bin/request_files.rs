@@ -2,7 +2,7 @@
 use std::error::Error;
 
 use serde::{Deserialize, Serialize};
-use thermite::{App, Form, Json, Model, RouteError, Server, UploadFile, post, routes};
+use thermite::{App, Form, InputLimits, Json, Model, RouteError, Server, UploadFile, post, routes};
 // ANCHOR_END: imports
 
 // ANCHOR: upload
@@ -66,12 +66,25 @@ fn app() -> Result<App, RouteError> {
 }
 // ANCHOR_END: app
 
+// ANCHOR: limits
+const LARGEST_FILE: usize = 10 * 1024 * 1024;
+
+fn app_for_large_files() -> Result<App, RouteError> {
+    let limits = InputLimits::default().with_file_size_limit(LARGEST_FILE);
+    Ok(app()?.input_limits(limits))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let server = Server::bind("127.0.0.1:8000").await?;
-    server.serve(app()?).await?;
+    // room for the form's text fields and part headers beside the file
+    let body_limit = LARGEST_FILE + 64 * 1024;
+    let server = Server::bind("127.0.0.1:8000")
+        .await?
+        .with_body_limit(body_limit);
+    server.serve(app_for_large_files()?).await?;
     Ok(())
 }
+// ANCHOR_END: limits
 
 // ANCHOR: test
 #[cfg(test)]
@@ -101,7 +114,7 @@ mod tests {
 #[cfg(test)]
 mod shown_tests {
     use serde_json::json;
-    use thermite::{TestClient, TestMultipart, Value};
+    use thermite::{StatusCode, TestClient, TestMultipart, Value};
 
     use super::*;
 
@@ -131,6 +144,49 @@ mod shown_tests {
             r#"{"title":"July","attachments":[],"cover":null}"#
         );
         client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_file_past_its_limit_is_answered_with_413() -> Result<(), Box<dyn Error>> {
+        let default = TestClient::start(app()?)
+            .await?
+            .with_body_limit(LARGEST_FILE * 2);
+        let raised = TestClient::start(app_for_large_files()?)
+            .await?
+            .with_body_limit(LARGEST_FILE * 2);
+        let file = |size: usize| TestMultipart::new().file("file", "a.bin", "", vec![0; size]);
+        let at_default = default
+            .post("/files")
+            .multipart(&file(1024 * 1024))
+            .send()
+            .await?;
+        let past_default = default
+            .post("/files")
+            .multipart(&file(1024 * 1024 + 1))
+            .send()
+            .await?;
+        let at_raised = raised
+            .post("/files")
+            .multipart(&file(LARGEST_FILE))
+            .send()
+            .await?;
+        let past_raised = raised
+            .post("/files")
+            .multipart(&file(LARGEST_FILE + 1))
+            .send()
+            .await?;
+
+        assert_eq!(at_default.status(), StatusCode::OK);
+        assert_eq!(past_default.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            past_default.text()?,
+            r#"{"detail":"File exceeded maximum size of 1024KB."}"#
+        );
+        assert_eq!(at_raised.status(), StatusCode::OK);
+        assert_eq!(past_raised.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        default.stop().await;
+        raised.stop().await;
         Ok(())
     }
 

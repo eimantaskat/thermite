@@ -2,8 +2,15 @@ use std::borrow::Cow;
 
 use super::percent::percent_decode;
 
+// the decoded name and value pairs of a query string or urlencoded form, in order
+pub(crate) type Pairs<'text> = Vec<(Cow<'text, str>, Cow<'text, str>)>;
+
+// a query string or urlencoded form with more pairs than its limit
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TooManyPairs;
+
 // like Starlette's parse_qsl with keep_blank_values: `+` is a space and `name` alone has an empty value
-pub(crate) fn parse_query(query: &str) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
+pub(crate) fn query_pairs(query: &str) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
     query
         .split('&')
         .filter(|pair| !pair.is_empty())
@@ -11,7 +18,18 @@ pub(crate) fn parse_query(query: &str) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             (decode_component(name), decode_component(value))
         })
-        .collect()
+}
+
+// decodes at most one pair past the limit before refusing
+pub(crate) fn parse_query(query: &str, limit: usize) -> Result<Pairs<'_>, TooManyPairs> {
+    let mut pairs = Vec::new();
+    for pair in query_pairs(query) {
+        if pairs.len() == limit {
+            return Err(TooManyPairs);
+        }
+        pairs.push(pair);
+    }
+    Ok(pairs)
 }
 
 fn decode_component(text: &str) -> Cow<'_, str> {
@@ -23,6 +41,7 @@ fn decode_component(text: &str) -> Cow<'_, str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use proptest::prelude::*;
 
@@ -30,7 +49,8 @@ mod tests {
     use crate::parse::encode_every_byte;
 
     fn pairs(query: &str) -> Vec<(String, String)> {
-        parse_query(query)
+        parse_query(query, usize::MAX)
+            .unwrap()
             .into_iter()
             .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect()
@@ -63,6 +83,14 @@ mod tests {
             [pair("a", ""), pair("b", ""), pair("c", "1=2")]
         );
         assert_eq!(pairs(""), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn refuses_more_pairs_than_its_limit_without_counting_empty_ones() {
+        assert_eq!(parse_query("a=1&&b&c=", 3).unwrap().len(), 3);
+        assert_eq!(parse_query("a=1&b&c=&d", 3), Err(TooManyPairs));
+        assert_eq!(parse_query("", 0), Ok(Vec::new()));
+        assert_eq!(parse_query("a", 0), Err(TooManyPairs));
     }
 
     proptest! {
