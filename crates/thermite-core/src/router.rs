@@ -28,8 +28,8 @@ use crate::security::SecuritySchemeDescription;
 use crate::static_files::{self, StaticFiles};
 use crate::validation::validation_failed;
 use crate::websocket::{
-    AcceptKey, BoxedWebSocketHandler, WebSocketHandler, check_handshake, is_handshake, open,
-    refusal,
+    AcceptKey, BoxedWebSocketHandler, WebSocketHandler, check_handshake, is_handshake,
+    is_handshake_head, open, refusal,
 };
 use check::{Checked, Inputs, check_description};
 use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
@@ -50,6 +50,8 @@ pub struct Router {
     // the deepest first, so a mount inside another answers for its own paths
     mounts: Vec<Mount>,
     limits: InputLimits,
+    // so a router whose routes all keep the server's body limit looks nothing up for it
+    has_body_limits: bool,
 }
 
 // a body this large takes long enough to read that the other requests on its worker would wait for it
@@ -61,15 +63,37 @@ struct Route {
     docs: OperationDocs,
     // shared with the thread that reads a large body
     inputs: Arc<Inputs>,
+    body_limit: Option<usize>,
+    input_limits: RouteInputLimits,
     responses: Vec<ResponseDescription>,
     security: Vec<SecuritySchemeDescription>,
     scopes: Vec<String>,
     endpoint: Box<dyn Endpoint>,
 }
 
+// resolved whenever the router's limits change, so a request reads one set
+struct RouteInputLimits {
+    own: InputLimits,
+    resolved: InputLimits,
+}
+
+impl RouteInputLimits {
+    fn new(own: InputLimits, router: InputLimits) -> Self {
+        Self {
+            own,
+            resolved: own.or(router),
+        }
+    }
+
+    fn resolve(&mut self, router: InputLimits) {
+        self.resolved = self.own.or(router);
+    }
+}
+
 struct WebSocketRoute {
     name: Option<String>,
     inputs: Inputs,
+    input_limits: RouteInputLimits,
     // the handler's future outlives the request once the connection is upgraded
     handler: Arc<dyn BoxedWebSocketHandler>,
 }
@@ -107,6 +131,7 @@ impl Default for Router {
             websockets: RouteTable::new(),
             mounts: Vec::new(),
             limits: InputLimits::default(),
+            has_body_limits: false,
         }
     }
 }
@@ -119,8 +144,17 @@ impl Router {
     }
 
     /// Sets how much of a query string or form body is read before a request is refused, for every route.
+    ///
+    /// A route with [its own](RouteDescription::with_input_limits) limits keeps those, and takes
+    /// the rest from these, whether it was added before or after.
     pub fn set_input_limits(&mut self, limits: InputLimits) {
         self.limits = limits;
+        for route in self.routes.values_mut() {
+            route.input_limits.resolve(limits);
+        }
+        for route in self.websockets.values_mut() {
+            route.input_limits.resolve(limits);
+        }
     }
 
     /// Adds a route answered by `handler`.
@@ -139,6 +173,8 @@ impl Router {
         let name = description.name().map(str::to_owned);
         let tags = description.tags().to_vec();
         let docs = description.docs().clone();
+        let body_limit = description.body_limit();
+        let input_limits = RouteInputLimits::new(description.input_limits(), self.limits);
         let Checked {
             inputs,
             responses,
@@ -153,12 +189,16 @@ impl Router {
                 tags,
                 docs,
                 inputs: Arc::new(inputs),
+                body_limit,
+                input_limits,
                 responses,
                 security,
                 scopes,
                 endpoint: Box::new(handler),
             },
-        )
+        )?;
+        self.has_body_limits |= body_limit.is_some();
+        Ok(())
     }
 
     /// Adds a WebSocket route answered by `handler`, whose parameters are read from the handshake.
@@ -166,7 +206,8 @@ impl Router {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the description is invalid, its method is not GET, it
-    /// declares a body, or it matches the same handshakes as a WebSocket route already added.
+    /// declares a body or a body limit, or it matches the same handshakes as a WebSocket route
+    /// already added.
     pub fn websocket(
         &mut self,
         description: RouteDescription,
@@ -181,6 +222,10 @@ impl Router {
                 path,
             });
         }
+        if description.body_limit().is_some() {
+            return Err(RouteError::WebSocketBodyLimit { path });
+        }
+        let input_limits = RouteInputLimits::new(description.input_limits(), self.limits);
         let Checked { inputs, .. } = check_description(description, &pattern)?;
         if inputs.body.is_some() {
             return Err(RouteError::WebSocketBody { path });
@@ -191,6 +236,7 @@ impl Router {
             WebSocketRoute {
                 name,
                 inputs,
+                input_limits,
                 handler: Arc::new(handler),
             },
         )
@@ -264,12 +310,13 @@ impl Router {
                 value: route,
                 parameters,
             } => {
+                let limits = &route.input_limits.resolved;
                 // a query past its limit is refused before a body is read
-                let query = match read_query(&route.inputs, request, &self.limits) {
+                let query = match read_query(&route.inputs, request, limits) {
                     Ok(query) => query,
                     Err(error) => return Dispatch::Respond(malformed(error)),
                 };
-                let body = match read_request_body(&route.inputs, request, &self.limits).await {
+                let body = match read_request_body(&route.inputs, request, limits).await {
                     Some(Ok(body)) => body,
                     Some(Err(BodyRejection::Invalid(errors))) => {
                         return Dispatch::Respond(validation_failed(errors));
@@ -317,7 +364,8 @@ impl Router {
                 value: route,
                 parameters,
             } => {
-                let arguments = read_query(&route.inputs, request, &self.limits)
+                let limits = &route.input_limits.resolved;
+                let arguments = read_query(&route.inputs, request, limits)
                     .ok()
                     .and_then(|query| {
                         extract_arguments(
@@ -338,6 +386,21 @@ impl Router {
             Lookup::MethodNotAllowed { .. } | Lookup::NotFound => {
                 Dispatch::Respond(refusal(StatusCode::FORBIDDEN))
             }
+        }
+    }
+
+    /// The body limit of the route `head` matches, when that route has [its own](RouteDescription::with_body_limit).
+    ///
+    /// A server asks before it reads the body, so `None`, for a request matching no such route,
+    /// leaves the server's limit. A WebSocket handshake always gets `None`.
+    #[must_use]
+    pub fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
+        if !self.has_body_limits || is_handshake_head(&head.method, &head.headers) {
+            return None;
+        }
+        match self.routes.lookup(&head.method, head.uri.path()) {
+            Lookup::Found { value: route, .. } => route.body_limit,
+            Lookup::MethodNotAllowed { .. } | Lookup::NotFound => None,
         }
     }
 
@@ -367,6 +430,10 @@ impl RequestHandler for Router {
     fn call(self: &Arc<Self>, request: Request) -> impl Future<Output = Response> + Send + 'static {
         let router = Arc::clone(self);
         async move { router.handle(request).await }
+    }
+
+    fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
+        Router::body_limit(self, head)
     }
 }
 
@@ -442,7 +509,7 @@ mod tests {
             format!("{router:?}"),
             concat!(
                 "Router { routes: [POST /items], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: 1000, form_fields: 1000, files: 1000, field_size: 1048576, file_size: 1048576 } }"
+                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, has_body_limits: false }"
             )
         );
     }
@@ -469,7 +536,7 @@ mod tests {
             format!("{router:?}"),
             concat!(
                 "Router { routes: [], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: 1000, form_fields: 1000, files: 1000, field_size: 1048576, file_size: 1048576 } }"
+                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, has_body_limits: false }"
             )
         );
     }

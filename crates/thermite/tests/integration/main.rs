@@ -25,6 +25,7 @@ mod response_parts;
 mod responses;
 mod route_attributes;
 mod route_dependencies;
+mod route_limits;
 mod routers;
 mod schema_types;
 mod security;

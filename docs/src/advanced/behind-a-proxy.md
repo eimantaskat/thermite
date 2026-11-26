@@ -81,7 +81,7 @@ With the gateway trusted, `X-Forwarded-Proto` makes `request.scheme()` `https`, 
 
 - `0.0.0.0` listens on every network interface, so a gateway in another container or machine can reach the app; `127.0.0.1` accepts only connections from the same machine.
 - `with_keep_alive_timeout(None)` turns off the keep-alive timeout, which closes idle connections after 5 seconds, so the gateway's pool of connections to the app stays open as long as the gateway wants. Any client can then hold an idle connection open, so turn it off only for an app that nothing but the gateway reaches.
-- The [body limit](server-settings.md) still applies, and the gateway's own limit, such as nginx's `client_max_body_size` of 1 MiB by default, has to be at least as large.
+- The [body limit](server-settings.md) still applies, and the gateway's own limit, such as nginx's `client_max_body_size` of 1 MiB by default, has to be at least as large as the largest of them, a route's own [`body_limit`](../tutorial/request-files.md#size-limit) included.
 - [CORS](../tutorial/cors.md) and [GZip](../tutorial/middleware.md#gzip) are often done by the gateway, and then stay off in the app.
 
 `cargo run -p docs_src --bin behind_a_proxy` runs this page's app on port 8000 of every interface, under `/api/v1`.

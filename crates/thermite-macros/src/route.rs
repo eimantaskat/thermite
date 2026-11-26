@@ -3,7 +3,7 @@ use quote::quote;
 use syn::{Attribute, Error, Expr, ExprLit, ItemFn, Lit, Meta, MetaNameValue};
 
 use crate::attributes_named;
-use crate::route_arguments::{DocsSettings, RouteArguments};
+use crate::route_arguments::{DocsSettings, LimitSettings, RouteArguments};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RouteKind<'method> {
@@ -39,23 +39,31 @@ pub(crate) fn expand(
             let method = Ident::new(method, Span::call_site());
             let handler = handler(&arguments, name);
             let docs = docs_settings(&arguments.docs, &function.attrs);
-            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #docs }
+            let limits = limit_settings(&arguments.limits);
+            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #limits #docs }
         }
         RouteKind::WebSocket => {
             if let Some(setting) = arguments.first_response_setting {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, dependencies and scopes, since it answers no status",
+                    "a WebSocket route takes only its path, dependencies, scopes and input limits, since it answers no status",
                 ));
             }
             if let Some(setting) = arguments.docs.first {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, dependencies and scopes, since it is not in the docs",
+                    "a WebSocket route takes only its path, dependencies, scopes and input limits, since it is not in the docs",
+                ));
+            }
+            if let Some((setting, _)) = &arguments.limits.body {
+                return Err(Error::new(
+                    setting.span(),
+                    "a WebSocket route takes no body limit, since a handshake has no body",
                 ));
             }
             let handler = guarded(&quote!(::thermite::WebSocketHandler), &arguments, name);
-            quote! { ::thermite::Route::websocket(#path, #handler) }
+            let limits = limit_settings(&arguments.limits);
+            quote! { ::thermite::Route::websocket(#path, #handler) #limits }
         }
     };
     let conditions: Vec<_> = attributes_named(&function.attrs, "cfg").collect();
@@ -95,6 +103,17 @@ fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
         };
     }
     handler
+}
+
+fn limit_settings(settings: &LimitSettings) -> TokenStream {
+    let mut calls = TokenStream::new();
+    if let Some((_, bytes)) = &settings.body {
+        calls.extend(quote!(.body_limit(#bytes)));
+    }
+    if let Some((_, limits)) = &settings.input {
+        calls.extend(quote!(.input_limits(#limits)));
+    }
+    calls
 }
 
 // the doc comment stands in for a description, as FastAPI reads the docstring
@@ -384,7 +403,7 @@ mod tests {
 
             assert_eq!(
                 error,
-                "a WebSocket route takes only its path, dependencies and scopes, since it answers no status"
+                "a WebSocket route takes only its path, dependencies, scopes and input limits, since it answers no status"
             );
         }
     }
@@ -481,6 +500,61 @@ mod tests {
     }
 
     #[test]
+    fn adds_the_limits_after_the_handler() {
+        let function = quote!(
+            async fn upload() {}
+        );
+        let arguments = quote!(
+            "/upload",
+            summary = "Upload",
+            input_limits = InputLimits::default(),
+            body_limit = 4 * MIB
+        );
+
+        let expected = quote! {
+            ::thermite::Route::new(::thermite::Method::POST, "/upload", upload)
+                .body_limit(4 * MIB)
+                .input_limits(InputLimits::default())
+                .summary("Upload")
+        };
+        let expanded = expand(RouteKind::Method("POST"), arguments, function)
+            .unwrap()
+            .to_string();
+        assert!(expanded.contains(&expected.to_string()), "{expanded}");
+    }
+
+    #[test]
+    fn a_websocket_route_takes_input_limits_but_no_body_limit() {
+        let function = quote!(
+            async fn chat(socket: WebSocket) {}
+        );
+
+        let expanded = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", input_limits = InputLimits::default()),
+            function.clone(),
+        )
+        .unwrap()
+        .to_string();
+        let error = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", body_limit = 1),
+            function,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            expanded.contains(". input_limits (InputLimits :: default ())"),
+            "{expanded}"
+        );
+        assert_eq!(
+            error,
+            "a WebSocket route takes no body limit, since a handshake has no body"
+        );
+    }
+
+    #[test]
     fn a_route_included_in_the_schema_is_not_excluded() {
         let function = quote!(
             async fn read_items() {}
@@ -512,7 +586,7 @@ mod tests {
 
         assert_eq!(
             error,
-            "a WebSocket route takes only its path, dependencies and scopes, since it is not in the docs"
+            "a WebSocket route takes only its path, dependencies, scopes and input limits, since it is not in the docs"
         );
         assert!(!expanded.contains(". description"));
         assert!(!expanded.contains(". deprecated"));

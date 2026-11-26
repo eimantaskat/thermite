@@ -8,7 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::support::{RunningServer, TEST_TIMEOUT, TestResult, one_route, text_response};
+use crate::support::{RunningServer, TEST_TIMEOUT, TestResult, one_route, send_raw, text_response};
 
 fn answering(body: &'static str) -> impl RouteHandler {
     move |_request: Request, _arguments: Arguments| async move { text_response(StatusCode::OK, body) }
@@ -308,4 +308,164 @@ fn route_errors_name_the_offending_path() {
             ),
         ]
     );
+}
+
+fn head(method: Method, uri: &str) -> Result<http::request::Parts, http::Error> {
+    Ok(http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(())?
+        .into_parts()
+        .0)
+}
+
+#[test]
+fn answers_the_body_limit_of_the_route_a_head_matches() -> TestResult {
+    let mut router = Router::new();
+    router.route(
+        described(Method::POST, "/uploads/{name}")
+            .parameter(Parameter::path("name", Schema::string()))
+            .with_body_limit(8),
+        answering("uploaded"),
+    )?;
+    router.route(
+        described(Method::GET, "/files").with_body_limit(0),
+        answering("files"),
+    )?;
+    router.route(described(Method::POST, "/items"), answering("created"))?;
+    let mut handshake = head(Method::GET, "/files")?;
+    handshake.headers.insert("connection", "upgrade".parse()?);
+    handshake.headers.insert("upgrade", "websocket".parse()?);
+
+    assert_eq!(
+        router.body_limit(&head(Method::POST, "/uploads/a")?),
+        Some(8)
+    );
+    assert_eq!(router.body_limit(&head(Method::HEAD, "/files")?), Some(0));
+    assert_eq!(router.body_limit(&head(Method::POST, "/items")?), None);
+    assert_eq!(router.body_limit(&head(Method::PUT, "/uploads/a")?), None);
+    assert_eq!(router.body_limit(&head(Method::POST, "/missing")?), None);
+    assert_eq!(router.body_limit(&handshake), None);
+    Ok(())
+}
+
+#[test]
+fn a_router_without_route_body_limits_leaves_every_request_to_the_server() -> TestResult {
+    let router = one_route(described(Method::POST, "/items"), answering("created"))?;
+
+    assert_eq!(router.body_limit(&head(Method::POST, "/items")?), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_route_reads_its_body_under_its_own_limit_over_the_wire() -> TestResult {
+    let mut router = Router::new();
+    router.route(
+        described(Method::POST, "/larger").with_body_limit(8),
+        answering("larger"),
+    )?;
+    router.route(
+        described(Method::POST, "/smaller").with_body_limit(2),
+        answering("smaller"),
+    )?;
+    router.route(described(Method::POST, "/server"), answering("server"))?;
+    let server =
+        RunningServer::start_configured(|server| server.with_body_limit(4), router).await?;
+    let client = reqwest::Client::new();
+    let post = |path: &str, body: &'static str| client.post(server.url(path)).body(body).send();
+
+    let larger_at_limit = post("/larger", "abcdefgh").await?;
+    let larger_past_limit = post("/larger", "abcdefghi").await?;
+    let smaller_at_limit = post("/smaller", "ab").await?;
+    let smaller_past_limit = post("/smaller", "abc").await?;
+    let server_at_limit = post("/server", "abcd").await?;
+    let server_past_limit = post("/server", "abcde").await?;
+    let streamed_past_limit = send_raw(
+        server.address,
+        b"POST /larger HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n5\r\nabcde\r\n4\r\nfghi\r\n0\r\n\r\n",
+    )
+    .await?;
+    // refused from the declared length alone, before any of the body is sent
+    let declared_past_limit = send_raw(
+        server.address,
+        b"POST /larger HTTP/1.1\r\nhost: x\r\ncontent-length: 9\r\n\r\n",
+    )
+    .await?;
+
+    assert_eq!(larger_at_limit.text().await?, "larger");
+    assert_eq!(larger_past_limit.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(smaller_at_limit.text().await?, "smaller");
+    assert_eq!(smaller_past_limit.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        smaller_past_limit.text().await?,
+        r#"{"detail":"Content Too Large"}"#
+    );
+    assert_eq!(server_at_limit.text().await?, "server");
+    assert_eq!(server_past_limit.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(
+        streamed_past_limit.starts_with("HTTP/1.1 413"),
+        "{streamed_past_limit}"
+    );
+    assert!(
+        declared_past_limit.starts_with("HTTP/1.1 413"),
+        "{declared_past_limit}"
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_route_reads_its_query_under_its_own_input_limits() -> TestResult {
+    let mut router = Router::new();
+    router.set_input_limits(InputLimits::default().with_query_parameter_limit(1));
+    router.route(
+        described(Method::GET, "/own")
+            .parameter(Parameter::query("q", Schema::string()))
+            .with_input_limits(InputLimits::default().with_query_parameter_limit(2)),
+        answering("own"),
+    )?;
+    router.route(
+        described(Method::GET, "/router").parameter(Parameter::query("q", Schema::string())),
+        answering("router"),
+    )?;
+    let server = InProcessServer::start(router).await?;
+    let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
+
+    let own_at_limit = server.send(get("/own?q=a&q=b")?).await?;
+    let own_past_limit = server.send(get("/own?q=a&q=b&q=c")?).await?;
+    let router_past_limit = server.send(get("/router?q=a&q=b")?).await?;
+
+    assert_eq!(own_at_limit.body(), "own");
+    assert_eq!(own_past_limit.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        own_past_limit.body(),
+        r#"{"detail":"Too many query parameters. Maximum number of query parameters is 2."}"#
+    );
+    assert_eq!(router_past_limit.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_route_takes_the_input_limits_it_leaves_unset_from_the_router_set_after_it() -> TestResult
+{
+    let mut router = Router::new();
+    router.route(
+        described(Method::GET, "/own")
+            .parameter(Parameter::query("q", Schema::string()))
+            .with_input_limits(InputLimits::default().with_form_field_limit(5)),
+        answering("own"),
+    )?;
+    router.set_input_limits(
+        InputLimits::default()
+            .with_query_parameter_limit(1)
+            .with_form_field_limit(0),
+    );
+    let server = InProcessServer::start(router).await?;
+    let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
+
+    let at_router_limit = server.send(get("/own?q=a")?).await?;
+    let past_router_limit = server.send(get("/own?q=a&q=b")?).await?;
+
+    assert_eq!(at_router_limit.body(), "own");
+    assert_eq!(past_router_limit.status(), StatusCode::BAD_REQUEST);
+    Ok(())
 }

@@ -23,6 +23,16 @@ pub trait RequestHandler: Send + Sync + 'static {
     /// [`Next`](crate::Next), can keep.
     fn call(self: &Arc<Self>, request: Request) -> impl Future<Output = Response> + Send + 'static;
 
+    /// The largest body in bytes the server reads for the request with this head, asked before reading it.
+    ///
+    /// `None`, the default, leaves the server's own limit, as set by
+    /// [`Server::with_body_limit`](crate::Server::with_body_limit). A [`Router`](crate::Router)
+    /// answers with the limit of the route the request matches, so a handler wrapping a router
+    /// forwards this to it, or the routes' own limits are not used.
+    fn body_limit(&self, _head: &http::request::Parts) -> Option<usize> {
+        None
+    }
+
     /// Runs before the server accepts connections; if it fails, the server serves nothing.
     fn startup(&self) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send {
         ready(Ok(()))

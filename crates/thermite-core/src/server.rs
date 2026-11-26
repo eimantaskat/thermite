@@ -175,9 +175,12 @@ impl Server {
         self
     }
 
-    /// The largest request body in bytes, 2 MiB by default; a longer one is answered with 413.
+    /// The largest request body in bytes for a request whose handler sets no other limit, 2 MiB by default; a longer one is answered with 413.
     ///
-    /// It also bounds the JSON parsing and validation that run on the async worker threads.
+    /// A handler can set another limit for a request from its head through
+    /// [`RequestHandler::body_limit`], as a [`Router`](crate::Router) does for a route with
+    /// [its own](crate::RouteDescription::with_body_limit). A larger limit may also need a longer
+    /// [body read timeout](Self::with_body_read_timeout), which holds for every request.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.settings.requests.body = bytes;
@@ -486,7 +489,8 @@ async fn handle_request(
     limits: RequestLimits,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let body = match read_body(body, limits).await {
+    let body_limit = handler.body_limit(&parts).unwrap_or(limits.body);
+    let body = match read_body(body, body_limit, limits.body_read_timeout).await {
         Ok(body) => body,
         Err(refusal) => return refusal.into_response(),
     };
@@ -528,17 +532,21 @@ impl BodyRefusal {
     }
 }
 
-async fn read_body(body: Incoming, limits: RequestLimits) -> Result<Bytes, BodyRefusal> {
+async fn read_body(
+    body: Incoming,
+    limit: usize,
+    timeout: Option<Duration>,
+) -> Result<Bytes, BodyRefusal> {
     // a declared length is refused before any of the body is read
-    if body.size_hint().lower() > limits.body as u64 {
+    if body.size_hint().lower() > limit as u64 {
         return Err(BodyRefusal::TooLarge);
     }
     // so a request without a body sets no timer
     if body.is_end_stream() {
         return Ok(Bytes::new());
     }
-    let reading = Limited::new(body, limits.body).collect();
-    let read = match limits.body_read_timeout {
+    let reading = Limited::new(body, limit).collect();
+    let read = match timeout {
         None => reading.await,
         Some(timeout) => tokio::time::timeout(timeout, reading)
             .await

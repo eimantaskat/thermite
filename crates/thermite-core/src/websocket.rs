@@ -9,7 +9,7 @@ use bytes::Bytes;
 
 pub(crate) use connection::{BoxedWebSocketHandler, open};
 pub use connection::{WebSocket, WebSocketConnection, WebSocketHandler};
-pub(crate) use handshake::{AcceptKey, check_handshake, is_handshake, refusal};
+pub(crate) use handshake::{AcceptKey, check_handshake, is_handshake, is_handshake_head, refusal};
 pub(crate) use session::{Session, take_session};
 pub(crate) use socket::{CLOSE_TIMEOUT, Shutdown, Socket};
 

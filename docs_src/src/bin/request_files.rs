@@ -62,27 +62,27 @@ async fn create_report(Form(report): Form<Report>) -> Json<Received> {
 
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![upload, create_report])
-}
-// ANCHOR_END: app
-
-// ANCHOR: limits
-const LARGEST_FILE: usize = 10 * 1024 * 1024;
-
-fn app_for_large_files() -> Result<App, RouteError> {
-    let limits = InputLimits::default().with_file_size_limit(LARGEST_FILE);
-    Ok(app()?.input_limits(limits))
+    App::new().routes(routes![upload, create_report, upload_video])
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    // room for the form's text fields and part headers beside the file
-    let body_limit = LARGEST_FILE + 64 * 1024;
-    let server = Server::bind("127.0.0.1:8000")
-        .await?
-        .with_body_limit(body_limit);
-    server.serve(app_for_large_files()?).await?;
+    Server::bind("127.0.0.1:8000").await?.serve(app()?).await?;
     Ok(())
+}
+// ANCHOR_END: app
+
+// ANCHOR: limits
+const LARGEST_VIDEO: usize = 50 * 1024 * 1024;
+
+// room for the form's text fields and part headers beside the file
+#[post(
+    "/videos",
+    body_limit = LARGEST_VIDEO + 64 * 1024,
+    input_limits = InputLimits::default().with_file_size_limit(LARGEST_VIDEO)
+)]
+async fn upload_video(Form(upload): Form<Upload>) -> Json<Uploaded> {
+    Json(Uploaded::of(&upload.file))
 }
 // ANCHOR_END: limits
 
@@ -149,33 +149,19 @@ mod shown_tests {
 
     #[tokio::test]
     async fn a_file_past_its_limit_is_answered_with_413() -> Result<(), Box<dyn Error>> {
-        let default = TestClient::start(app()?)
-            .await?
-            .with_body_limit(LARGEST_FILE * 2);
-        let raised = TestClient::start(app_for_large_files()?)
-            .await?
-            .with_body_limit(LARGEST_FILE * 2);
+        let client = TestClient::start(app()?).await?;
         let file = |size: usize| TestMultipart::new().file("file", "a.bin", "", vec![0; size]);
-        let at_default = default
-            .post("/files")
-            .multipart(&file(1024 * 1024))
-            .send()
-            .await?;
-        let past_default = default
-            .post("/files")
-            .multipart(&file(1024 * 1024 + 1))
-            .send()
-            .await?;
-        let at_raised = raised
-            .post("/files")
-            .multipart(&file(LARGEST_FILE))
-            .send()
-            .await?;
-        let past_raised = raised
-            .post("/files")
-            .multipart(&file(LARGEST_FILE + 1))
-            .send()
-            .await?;
+        let send = |path: &'static str, size: usize| {
+            let form = file(size);
+            let client = &client;
+            async move { client.post(path).multipart(&form).send().await }
+        };
+
+        let at_default = send("/files", 1024 * 1024).await?;
+        let past_default = send("/files", 1024 * 1024 + 1).await?;
+        let at_video = send("/videos", LARGEST_VIDEO).await?;
+        let past_video = send("/videos", LARGEST_VIDEO + 1).await?;
+        let past_body = send("/videos", LARGEST_VIDEO + 64 * 1024).await?;
 
         assert_eq!(at_default.status(), StatusCode::OK);
         assert_eq!(past_default.status(), StatusCode::PAYLOAD_TOO_LARGE);
@@ -183,10 +169,14 @@ mod shown_tests {
             past_default.text()?,
             r#"{"detail":"File exceeded maximum size of 1024KB."}"#
         );
-        assert_eq!(at_raised.status(), StatusCode::OK);
-        assert_eq!(past_raised.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        default.stop().await;
-        raised.stop().await;
+        assert_eq!(at_video.status(), StatusCode::OK);
+        assert_eq!(past_video.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            past_video.text()?,
+            r#"{"detail":"File exceeded maximum size of 51200KB."}"#
+        );
+        assert_eq!(past_body.text()?, r#"{"detail":"Content Too Large"}"#);
+        client.stop().await;
         Ok(())
     }
 

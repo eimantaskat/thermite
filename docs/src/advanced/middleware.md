@@ -69,7 +69,7 @@ Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddle
 - Change the response that `next.run` gives back, as the tutorial's does.
 - Limit how long the rest takes: `next.run(request)` is a future like any other, so `tokio::time::timeout` can wrap it and answer a 504 when it runs out.
 
-The body has been read whole when a middleware gets the request, so `request.body()` is the bytes the client sent; the server's [body limit](server-settings.md) has already been applied.
+The body has been read whole when a middleware gets the request, so `request.body()` is the bytes the client sent; the [body limit](server-settings.md), the route's own or the server's, has already been applied.
 A response's body may be a [stream](stream-data.md), so a middleware that changes the body has to handle both, as `GZipMiddleware` does.
 
 ## What is missing

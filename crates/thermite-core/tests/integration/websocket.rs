@@ -8,10 +8,10 @@ use futures_util::{SinkExt, StreamExt};
 use http::header::{CONTENT_TYPE, SEC_WEBSOCKET_PROTOCOL};
 use http::{HeaderValue, Method, StatusCode, Version};
 use thermite_core::{
-    Arguments, BackgroundTasks, CloseCode, InProcessServer, InProcessWebSocket, Message, Parameter,
-    Request, RequestHandler, Response, RouteDescription, RouteError, Router, Schema, WebSocket,
-    WebSocketConnection, WebSocketDisconnect, WebSocketHandler, WebSocketHandshake,
-    attach_background_tasks,
+    Arguments, BackgroundTasks, CloseCode, InProcessServer, InProcessWebSocket, InputLimits,
+    Message, Parameter, Request, RequestHandler, Response, RouteDescription, RouteError, Router,
+    Schema, WebSocket, WebSocketConnection, WebSocketDisconnect, WebSocketHandler,
+    WebSocketHandshake, attach_background_tasks,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -425,6 +425,10 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
         RouteDescription::new(Method::GET, "/x").with_prefix("api"),
         echo,
     );
+    let with_body_limit = router.websocket(
+        RouteDescription::new(Method::GET, "/limited").with_body_limit(1),
+        echo,
+    );
 
     assert!(matches!(conflict, Err(RouteError::Conflict { .. })));
     assert_eq!(
@@ -442,11 +446,17 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
     );
     assert!(matches!(bad_prefix, Err(RouteError::InvalidPrefix { .. })));
     assert_eq!(
+        with_body_limit,
+        Err(RouteError::WebSocketBodyLimit {
+            path: "/limited".to_owned()
+        })
+    );
+    assert_eq!(
         format!("{router:?}"),
         concat!(
             "Router { routes: [GET /chat], websockets: [GET /chat], mounts: [], ",
-            "limits: InputLimits { query_parameters: 1000, form_fields: 1000, files: 1000, ",
-            "field_size: 1048576, file_size: 1048576 } }"
+            "limits: InputLimits { query_parameters: None, form_fields: None, files: None, ",
+            "field_size: None, file_size: None }, has_body_limits: false }"
         )
     );
     let server = InProcessServer::start(router).await?;
@@ -1119,5 +1129,28 @@ async fn closing_stops_waiting_for_a_handler_that_never_ends() -> TestResult {
     let closed = timeout(TEST_TIMEOUT * 4, socket.close(CloseCode::NORMAL, "")).await?;
 
     assert_eq!(closed.code(), CloseCode::NORMAL);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_websocket_route_reads_its_handshake_query_under_its_own_input_limits() -> TestResult {
+    let limited = || -> Result<Router, RouteError> {
+        let mut router = Router::new();
+        router.websocket(
+            RouteDescription::new(Method::GET, "/ws")
+                .parameter(Parameter::query("q", Schema::string()))
+                .with_input_limits(InputLimits::default().with_query_parameter_limit(2)),
+            echo,
+        )?;
+        // set after the route, which keeps its own
+        router.set_input_limits(InputLimits::default().with_query_parameter_limit(0));
+        Ok(router)
+    };
+
+    let past_limit = denied(limited()?, handshake("/ws?q=a&q=b&q=c")).await?;
+    let at_limit = connect(limited()?, handshake("/ws?q=a&q=b")).await;
+
+    assert_eq!(past_limit.status(), StatusCode::FORBIDDEN);
+    assert!(at_limit.is_ok());
     Ok(())
 }

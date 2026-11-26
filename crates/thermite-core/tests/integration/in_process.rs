@@ -72,15 +72,27 @@ fn chunked(mut response: Response) -> Response {
     response
 }
 
-fn answering_by_path() -> impl RequestHandler {
-    |request: Request| ready(respond(request.uri().path()))
+struct AnsweringByPath;
+
+impl RequestHandler for AnsweringByPath {
+    fn call(self: &Arc<Self>, request: Request) -> impl Future<Output = Response> + Send + 'static {
+        ready(respond(request.uri().path()))
+    }
+
+    fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
+        match head.uri.path() {
+            "/larger" => Some(8),
+            "/smaller" => Some(2),
+            _ => None,
+        }
+    }
 }
 
 async fn over_the_wire(
     requests: &[(Method, &str, &'static str)],
 ) -> Result<Vec<Seen>, Box<dyn Error>> {
     let server =
-        RunningServer::start_configured(|server| server.with_body_limit(4), answering_by_path())
+        RunningServer::start_configured(|server| server.with_body_limit(4), AnsweringByPath)
             .await?;
     let client = reqwest::Client::new();
     let mut seen = Vec::new();
@@ -101,7 +113,7 @@ async fn over_the_wire(
 async fn in_process(
     requests: &[(Method, &str, &'static str)],
 ) -> Result<Vec<Seen>, Box<dyn Error>> {
-    let server = InProcessServer::start(answering_by_path())
+    let server = InProcessServer::start(AnsweringByPath)
         .await?
         .with_body_limit(4)
         .catch_panics();
@@ -127,6 +139,10 @@ async fn answers_in_process_as_the_server_does_over_the_wire() -> TestResult {
         (Method::GET, "/no-content", ""),
         (Method::GET, "/not-modified", ""),
         (Method::POST, "/created", "abcde"),
+        (Method::POST, "/larger", "abcdefgh"),
+        (Method::POST, "/larger", "abcdefghi"),
+        (Method::POST, "/smaller", "ab"),
+        (Method::POST, "/smaller", "abc"),
         (Method::GET, "/panic", ""),
         (Method::GET, "/streamed", ""),
         (Method::HEAD, "/streamed", ""),
@@ -147,7 +163,7 @@ async fn answers_in_process_as_the_server_does_over_the_wire() -> TestResult {
 
 #[tokio::test]
 async fn a_panic_reaches_the_caller_unless_caught() -> TestResult {
-    let server = Arc::new(InProcessServer::start(answering_by_path()).await?);
+    let server = Arc::new(InProcessServer::start(AnsweringByPath).await?);
     let request = http::Request::builder().uri("/panic").body(Bytes::new())?;
 
     let outcome = tokio::spawn({

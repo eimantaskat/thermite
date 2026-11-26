@@ -6,6 +6,7 @@ use http::{HeaderName, Method, StatusCode};
 use serde_json::Value;
 
 use crate::decoder::{BodyDecoder, Decoder};
+use crate::parse::InputLimits;
 use crate::response::allows_body;
 use crate::schema::{Field, Schema};
 use crate::security::SecuritySchemeDescription;
@@ -30,6 +31,8 @@ pub struct RouteDescription {
     security: Vec<SecuritySchemeDescription>,
     // outermost first, each once
     scopes: Vec<String>,
+    body_limit: Option<usize>,
+    input_limits: InputLimits,
 }
 
 // what the docs show of a route beside what it reads and answers
@@ -141,6 +144,8 @@ impl RouteDescription {
             responses: Vec::new(),
             security: Vec::new(),
             scopes: Vec::new(),
+            body_limit: None,
+            input_limits: InputLimits::default(),
         }
     }
 
@@ -148,6 +153,33 @@ impl RouteDescription {
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// The largest request body in bytes this route takes, in place of the server's limit.
+    ///
+    /// The server asks its handler for the limit before it reads the body, so the limit can be
+    /// larger or smaller than the server's; a longer body is answered with 413 before the route
+    /// sees it. It holds only when the handler served is the [`Router`](crate::Router), or
+    /// forwards [`RequestHandler::body_limit`](crate::RequestHandler::body_limit) to it; a
+    /// closure calling [`Router::handle`](crate::Router::handle) leaves every request to the
+    /// server's limit. The body must still arrive within the server's
+    /// [body read timeout](crate::Server::with_body_read_timeout).
+    /// A WebSocket route reads no body, so adding one with a limit fails with
+    /// [`RouteError::WebSocketBodyLimit`](crate::RouteError::WebSocketBodyLimit).
+    #[must_use]
+    pub fn with_body_limit(mut self, bytes: usize) -> Self {
+        self.body_limit = Some(bytes);
+        self
+    }
+
+    /// How much of a query string or form body this route reads, in place of the router's [`InputLimits`].
+    ///
+    /// Only the limits set in `limits` are the route's own; each one left unset is the
+    /// router's, as [`InputLimits::or`] merges them. A later call replaces an earlier one.
+    #[must_use]
+    pub fn with_input_limits(mut self, limits: InputLimits) -> Self {
+        self.input_limits = limits;
         self
     }
 
@@ -415,6 +447,14 @@ impl RouteDescription {
 
     pub(crate) fn docs(&self) -> &OperationDocs {
         &self.docs
+    }
+
+    pub(crate) fn body_limit(&self) -> Option<usize> {
+        self.body_limit
+    }
+
+    pub(crate) fn input_limits(&self) -> InputLimits {
+        self.input_limits
     }
 
     pub(crate) fn invalid_prefix(&self) -> Option<&str> {

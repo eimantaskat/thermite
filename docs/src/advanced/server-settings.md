@@ -21,7 +21,7 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_head_size_limit(bytes)` | 64 KiB | A request whose request line and headers are larger is answered with a 431 |
 | `with_header_read_timeout(duration)` | 30 s | A connection that takes longer to send a request's headers is closed |
 | `with_keep_alive_timeout(duration)` | 5 s | A keep-alive connection that waits longer for its next request is closed |
-| `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it |
+| `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it, unless its route sets [its own](../tutorial/request-files.md#size-limit) |
 | `with_body_read_timeout(duration)` | 30 s | A request whose body takes longer to arrive is answered with a 408 |
 | `with_request_timeout(duration)` | 60 s | An app that takes longer to answer is stopped, and the client gets a 503 |
 | `with_shutdown_timeout(duration)` | 30 s | How long a shutdown waits for requests and background tasks to finish |
@@ -51,7 +51,7 @@ The limit takes at least 8 KiB, the smallest buffer hyper reads with, and a smal
 
 The body limit counts the bytes as they arrive, so a client sending a larger body without a `Content-Length` is cut off as well.
 The answer is `{"detail":"Content Too Large"}`, which the docs list for every route that reads a body.
-Uploads are kept in memory, so this limit also bounds a file a client can [send](../tutorial/request-files.md), beside the app's own file size limit, 1 MiB unless `App::input_limits` sets it.
+Uploads are kept in memory, so this limit also bounds a file a client can [send](../tutorial/request-files.md), beside the app's own file size limit, 1 MiB unless `App::input_limits`, or `input_limits` on a route or router, sets it.
 
 The body read timeout runs from when the headers are in until the whole body is, and a client that is slower gets `{"detail":"Request Timeout"}` with `connection: close`, before the app sees the request.
 The request timeout starts after that, so a slow client gets a 408 and a slow app a 503, never one for the other.

@@ -49,7 +49,7 @@ Each item links to the page that explains it.
 ## Forms and files
 
 - An upload is kept in memory, never on disk as FastAPI's `UploadFile` does with a large one, so the body limit, 2 MiB by default, also bounds a file. [Request files](../tutorial/request-files.md)
-- A file is limited to 1 MiB by default, where Starlette bounds it only by what it spools to disk; `App::input_limits` raises it. A text field or file past its size limit answers 413, where Starlette answers 400, so every refusal for size has one status. [Request files](../tutorial/request-files.md#size-limit)
+- A file is limited to 1 MiB by default, where Starlette bounds it only by what it spools to disk; `App::input_limits` raises it, or `input_limits` on a route or router for that route alone. A text field or file past its size limit answers 413, where Starlette answers 400, so every refusal for size has one status. [Request files](../tutorial/request-files.md#size-limit)
 - An urlencoded form holds at most 1,000 fields, answered with 400, each value at most 1 MiB, answered with 413, as a multipart one does, and a query string at most 1,000 parameters, answered with 400; Starlette bounds neither. The form, file and query limits are settings of the app, where Starlette's are arguments of `request.form()` that FastAPI never passes. [Defaults and limits](../advanced/defaults-and-limits.md#forms-and-files)
 - There is no `bytes` parameter for a file's content; it is `UploadFile::content`.
 - A form model holding files is listed in the docs under `multipart/form-data`, where FastAPI lists it under `application/x-www-form-urlencoded`, which can't carry a file.
@@ -92,7 +92,7 @@ Each item links to the page that explains it.
 ## The server
 
 - There is no TLS, uvicorn's `--ssl-keyfile`, and no Unix sockets, `--uds`; HTTPS is done by a gateway in front. Like uvicorn, the server speaks only HTTP/1.1. [Server settings](../advanced/server-settings.md), [HTTPS](../deployment/https.md)
-- A request body is limited to 2 MiB by default, answered with 413, where uvicorn sets no limit; `Server::with_body_limit` changes it.
+- A request body is limited to 2 MiB by default, answered with 413, where uvicorn sets no limit; `Server::with_body_limit` changes it, and a route or router can set its own with `body_limit`, which neither FastAPI nor Starlette has, so an upload route can take more than the rest of the app. [Request files](../tutorial/request-files.md#size-limit)
 - The server serves at most 10,000 connections at once by default, where uvicorn's `--limit-concurrency` is off unless given, and at the limit it stops accepting until one closes, rather than answering 503: a client past the limit waits instead of being refused, and an extra connection costs the server nothing. `Server::with_connection_limit` changes it. [Server settings](../advanced/server-settings.md#connections)
 - A connection that takes more than 30 seconds to send its headers is closed, which uvicorn leaves to its keep-alive timeout of 5 seconds, also Thermite's between requests. A body slower than 30 seconds is answered with 408, and an app slower than 60 seconds is stopped and answered with 503, where uvicorn waits for both without limit. [Server settings](../advanced/server-settings.md#requests)
 - A request's head is limited to 64 KiB, answered with 431, a setting of the server rather than a property of the HTTP parser chosen, as uvicorn's is (16 KiB with h11); hyper alone would allow about 400 KiB. Headers larger than that, such as many large cookies, need `Server::with_head_size_limit`.

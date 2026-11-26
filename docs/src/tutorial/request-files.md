@@ -63,7 +63,7 @@ and `title=July` alone answers:
 `report.attachments.iter().map(Uploaded::of).collect()` goes over the files, turns each into an `Uploaded`, and gathers them in a `Vec`, which `collect` knows to build from the field's type.
 `.as_ref()` on the `Option` borrows the file inside, since `Uploaded::of` takes a reference, `&UploadFile`.
 
-The routes are listed in `app()`; `main` is shown under [Size limit](#size-limit), since it sets two limits for larger files:
+The routes are listed in `app()`, `upload_video` among them, shown under [Size limit](#size-limit):
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_files.rs:app}}
@@ -75,11 +75,17 @@ The routes are listed in `app()`; `main` is shown under [Size limit](#size-limit
 
 Files are held in memory, so two limits bound an upload.
 A file is at most 1 MiB, and a body at most 2 MiB, the server's body limit; past either the request is answered with a 413, a file with `{"detail":"File exceeded maximum size of 1024KB."}`.
-To take larger files, raise both: `App::input_limits` sets the file's limit, and `Server::with_body_limit` the body's, with room beside the file for the form's other fields:
+A route that takes larger files raises both for itself: `input_limits` sets the file's limit, and `body_limit` the body's, with room beside the file for the form's other fields:
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_files.rs:limits}}
 ```
+
+The server learns which route a request is for before it reads the body, so `body_limit` can be larger than the server's own, and every other route keeps the server's, 2 MiB by default.
+The body is still read whole, in memory, before any dependency runs, so a large limit lets any client that reaches the route send that much; and it must arrive within the server's [body read timeout](../advanced/server-settings.md#requests), 30 seconds for every route, which a large limit may need raised.
+`input_limits` changes only the limits it sets, here the file size: the route keeps every other limit the app sets with `App::input_limits`, and the default for the rest.
+`Route::body_limit` and `Route::input_limits` do the same for a route built without the attribute, and [`Router`](bigger-applications.md) has both for every route in it.
+`App::input_limits` and `Server::with_body_limit` set them for every route at once.
 
 `InputLimits` also bounds how many files and fields a form holds, 1,000 of each, and how large a text field is, 1 MiB; [Defaults and limits](../advanced/defaults-and-limits.md#forms-and-files) lists them all.
 

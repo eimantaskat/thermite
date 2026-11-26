@@ -71,7 +71,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         })
     }
 
-    /// The largest request body in bytes, as [`Server::with_body_limit`](crate::Server::with_body_limit) sets it.
+    /// The largest request body in bytes for a request whose handler sets no other limit, as [`Server::with_body_limit`](crate::Server::with_body_limit) sets it.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
@@ -159,9 +159,12 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         if let Some(root_path) = &self.root_path {
             root_path.add_to(&mut request);
         }
-        if request.body().len() > self.body_limit {
+        let (head, body) = request.into_parts();
+        let body_limit = self.handler.body_limit(&head).unwrap_or(self.body_limit);
+        if body.len() > body_limit {
             return content_too_large();
         }
+        let request = Request::from_parts(head, body);
         match self.panics {
             Panics::Reach => self.handler.call(request).await,
             Panics::Answer500 => call_catching_panics(&self.handler, request).await,

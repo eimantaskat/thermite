@@ -1,7 +1,7 @@
 use std::fmt;
 
 use http::Method;
-use thermite_core::{RouteDescription, RouteError};
+use thermite_core::{InputLimits, RouteDescription, RouteError};
 
 use crate::dependency::{RouteDependencies, RouteDependency};
 use crate::handler::{Handler, HandlerEndpoint, RequestSetup};
@@ -30,8 +30,33 @@ pub struct Route {
     description: RouteDescription,
     // outermost router's first, as in FastAPI
     tags: Vec<String>,
+    limits: RouteLimits,
     requirements: Requirements,
     add: AddRoute,
+}
+
+// the route's own, or else those of the innermost router around it that sets them
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct RouteLimits {
+    pub(crate) body: Option<usize>,
+    // each input limit merged on its own, as `InputLimits::or` does
+    pub(crate) input: InputLimits,
+}
+
+impl RouteLimits {
+    fn or(self, outer: Self) -> Self {
+        Self {
+            body: self.body.or(outer.body),
+            input: self.input.or(outer.input),
+        }
+    }
+
+    fn add_to(self, mut description: RouteDescription) -> RouteDescription {
+        if let Some(bytes) = self.body {
+            description = description.with_body_limit(bytes);
+        }
+        description.with_input_limits(self.input)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +82,7 @@ impl Route {
             kind: Kind::Http,
             description: handler.describe(RouteDescription::new(method, path)),
             tags: Vec::new(),
+            limits: RouteLimits::default(),
             requirements,
             add: Box::new(move |router, description, setup, dependencies| {
                 router.route(
@@ -79,6 +105,7 @@ impl Route {
             kind: Kind::WebSocket,
             description: handler.describe(RouteDescription::new(Method::GET, path)),
             tags: Vec::new(),
+            limits: RouteLimits::default(),
             requirements,
             add: Box::new(move |router, description, setup, dependencies| {
                 router.websocket(
@@ -142,12 +169,66 @@ impl Route {
         self
     }
 
+    /// The largest request body in bytes this route takes, in place of the server's limit, 2 MiB by default.
+    ///
+    /// The server learns the route before it reads the body, so the limit can be larger or
+    /// smaller than [`Server::with_body_limit`](crate::Server::with_body_limit); a longer body is
+    /// answered with 413. The body must still arrive within the server's
+    /// [body read timeout](crate::Server::with_body_read_timeout), which holds for every route.
+    /// A route attribute takes it as `body_limit = 10 * 1024 * 1024`. It
+    /// comes before the limit of a [`Router`](crate::Router) around the route, and a WebSocket
+    /// route, which reads no body, fails to be added with one.
+    ///
+    /// ```
+    /// use thermite::{App, Method, Route, RouteError};
+    ///
+    /// async fn upload() {}
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes([Route::new(Method::POST, "/upload", upload).body_limit(50 * 1024 * 1024)])
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn body_limit(mut self, bytes: usize) -> Self {
+        self.limits.body = Some(bytes);
+        self
+    }
+
+    /// How much of a query string or form body this route reads, in place of its router's or the app's [`InputLimits`](crate::App::input_limits).
+    ///
+    /// Only the limits set in `limits` change: one left unset is taken from the innermost
+    /// [`Router`](crate::Router) around the route that sets it, or else from the app. A route
+    /// attribute takes it as `input_limits = InputLimits::default()...`. A later call replaces an
+    /// earlier one.
+    ///
+    /// ```
+    /// use thermite::{App, InputLimits, Method, Route, RouteError};
+    ///
+    /// async fn upload() {}
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     let large_files = InputLimits::default().with_file_size_limit(50 * 1024 * 1024);
+    ///     App::new()
+    ///         // the upload route keeps this, since it sets only the file size
+    ///         .input_limits(InputLimits::default().with_query_parameter_limit(10))
+    ///         .routes([Route::new(Method::POST, "/upload", upload).input_limits(large_files)])
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn input_limits(mut self, limits: InputLimits) -> Self {
+        self.limits.input = limits;
+        self
+    }
+
     pub(crate) fn nest_in(
         mut self,
         prefix: &str,
         tags: &[String],
         dependencies: &[RouteDependency],
         scopes: &[String],
+        mut limits: RouteLimits,
     ) -> Self {
         self.description = self
             .description
@@ -155,6 +236,11 @@ impl Route {
             .with_scopes_first(scopes.iter().cloned());
         self.tags.splice(0..0, tags.iter().cloned());
         self.requirements.add_route_dependencies_first(dependencies);
+        // a router's body limit is for the routes that read a body, which a handshake has not
+        if self.kind == Kind::WebSocket {
+            limits.body = None;
+        }
+        self.limits = self.limits.or(limits);
         self
     }
 
@@ -172,6 +258,7 @@ impl Route {
             .tags
             .into_iter()
             .fold(description, RouteDescription::with_tag);
+        let description = self.limits.add_to(description);
         let needed_by = shown(self.kind, &description);
         let scope = self.requirements.request_scope();
         if !scope.security_scopes && !description.scopes().is_empty() {

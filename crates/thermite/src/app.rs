@@ -206,7 +206,10 @@ impl App {
     /// Sets how much of a query string or form body any route reads before it refuses the request.
     ///
     /// Past a count, of query parameters, form fields or files, the request answers 400; past a
-    /// size, of a form field or a file, 413.
+    /// size, of a form field or a file, 413. A route or router that sets
+    /// [its own](Route::input_limits) limit keeps it, and takes every limit it leaves unset from
+    /// here, whether this is called before or after the route is added. A limit unset here too
+    /// is the default.
     ///
     /// ```
     /// use thermite::{App, InputLimits};
@@ -507,6 +510,10 @@ impl RequestHandler for App {
             request.extensions_mut().insert(urls.clone());
         }
         Next::start(self, request)
+    }
+
+    fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
+        self.router.body_limit(head)
     }
 
     // the docs first, since they start nothing that would need stopping when they fail

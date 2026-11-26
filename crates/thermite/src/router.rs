@@ -1,10 +1,10 @@
 use http::Method;
-use thermite_core::{RouteError, StaticFiles};
+use thermite_core::{InputLimits, RouteError, StaticFiles};
 
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
 use crate::method_routes::method_routes;
-use crate::route::Route;
+use crate::route::{Route, RouteLimits};
 use crate::websocket::WebSocketHandler;
 
 /// A group of routes with a shared prefix, tags and dependencies, like FastAPI's `APIRouter`.
@@ -38,6 +38,7 @@ pub struct Router {
     tags: Vec<String>,
     dependencies: Vec<RouteDependency>,
     scopes: Vec<String>,
+    limits: RouteLimits,
     routes: Vec<Route>,
     mounts: Vec<Mount>,
 }
@@ -93,6 +94,48 @@ impl Router {
     #[must_use]
     pub fn tag(mut self, tag: impl Into<String>) -> Self {
         self.tags.push(tag.into());
+        self
+    }
+
+    /// The largest request body in bytes for every HTTP route of the router without [its own](Route::body_limit).
+    ///
+    /// It reaches the routers included in this one too, the innermost router's limit winning.
+    /// WebSocket routes, which read no body, are left as they are. The body is read whole before
+    /// any dependency or middleware runs, and must arrive within the server's
+    /// [body read timeout](crate::Server::with_body_read_timeout), so a large limit may need
+    /// that raised too.
+    ///
+    /// ```
+    /// use thermite::{App, RouteError, Router, post, routes};
+    ///
+    /// #[post("/")]
+    /// async fn upload_video() {}
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     let videos = Router::new()
+    ///         .prefix("/videos")
+    ///         .body_limit(500 * 1024 * 1024)
+    ///         .routes(routes![upload_video]);
+    ///     App::new().include_router(videos)
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn body_limit(mut self, bytes: usize) -> Self {
+        self.limits.body = Some(bytes);
+        self
+    }
+
+    /// How much of a query string or form body every route of the router reads, for those without [their own](Route::input_limits).
+    ///
+    /// Only the limits set in `limits` change, each one on its own: a route's own limit comes
+    /// first, then the innermost router's that sets it, then the app's
+    /// [`InputLimits`](crate::App::input_limits). It reaches the routers included in this one
+    /// too, and a WebSocket route reads its handshake's query under them as well. A later call
+    /// replaces an earlier one.
+    #[must_use]
+    pub fn input_limits(mut self, limits: InputLimits) -> Self {
+        self.limits.input = limits;
         self
     }
 
@@ -226,6 +269,7 @@ impl Router {
             tags,
             dependencies,
             scopes,
+            limits,
             routes,
             mounts,
         } = self;
@@ -235,7 +279,7 @@ impl Router {
             .collect();
         let routes = routes
             .into_iter()
-            .map(move |route| route.nest_in(&prefix, &tags, &dependencies, &scopes));
+            .map(move |route| route.nest_in(&prefix, &tags, &dependencies, &scopes, limits));
         (routes, mounts)
     }
 }

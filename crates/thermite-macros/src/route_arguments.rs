@@ -7,7 +7,7 @@ use syn::{
     token,
 };
 
-pub(crate) const EXPECTED_SETTING: &str = "expected `status`, `responses`, `dependencies`, `scopes`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
+pub(crate) const EXPECTED_SETTING: &str = "expected `status`, `responses`, `dependencies`, `scopes`, `body_limit`, `input_limits`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
 const EXPECTED_STATUS: &str = "a status is a number from 100 to 999";
 
 // what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key), scopes("items"), summary = "..."`
@@ -17,6 +17,7 @@ pub(crate) struct RouteArguments {
     pub(crate) responses: Vec<ListedResponse>,
     pub(crate) dependencies: Vec<Type>,
     pub(crate) scopes: Vec<LitStr>,
+    pub(crate) limits: LimitSettings,
     pub(crate) docs: DocsSettings,
     // where the first status or response is, for an error on a route that answers none
     pub(crate) first_response_setting: Option<Span>,
@@ -33,6 +34,13 @@ pub(crate) struct DocsSettings {
     pub(crate) include_in_schema: Option<LitBool>,
     // where the first is, for an error on a route the docs leave out
     pub(crate) first: Option<Span>,
+}
+
+// expressions, so a limit can be written as `10 * 1024 * 1024` or a constant, each with its setting's name for errors
+#[derive(Default)]
+pub(crate) struct LimitSettings {
+    pub(crate) body: Option<(Ident, Expr)>,
+    pub(crate) input: Option<(Ident, Expr)>,
 }
 
 pub(crate) enum Status {
@@ -54,6 +62,7 @@ impl Parse for RouteArguments {
             responses: Vec::new(),
             dependencies: Vec::new(),
             scopes: Vec::new(),
+            limits: LimitSettings::default(),
             docs: DocsSettings::default(),
             first_response_setting: None,
         };
@@ -97,6 +106,9 @@ impl Parse for RouteArguments {
                 arguments.scopes = scopes.into_iter().collect();
                 continue;
             }
+            if arguments.limits.parse_setting(&name, input)? {
+                continue;
+            }
             if arguments.docs.parse_setting(&name, input)? {
                 continue;
             }
@@ -127,6 +139,23 @@ impl Parse for RouteArguments {
             }
         }
         Ok(arguments)
+    }
+}
+
+impl LimitSettings {
+    // false when `name` is not a limit setting
+    fn parse_setting(&mut self, name: &Ident, input: ParseStream<'_>) -> syn::Result<bool> {
+        let setting = match name.to_string().as_str() {
+            "body_limit" => &mut self.body,
+            "input_limits" => &mut self.input,
+            _ => return Ok(false),
+        };
+        if setting.is_some() {
+            return Err(Error::new(name.span(), format!("`{name}` is already set")));
+        }
+        input.parse::<Token![=]>()?;
+        *setting = Some((name.clone(), input.parse()?));
+        Ok(true)
     }
 }
 
@@ -391,6 +420,40 @@ mod tests {
         assert_eq!(
             error(quote!("/", include_in_schema = "no")),
             "expected boolean literal"
+        );
+    }
+
+    #[test]
+    fn reads_the_limits_as_expressions_without_counting_them_as_a_response_setting() {
+        let read = arguments(quote!(
+            "/",
+            body_limit = 4 * MIB,
+            input_limits = InputLimits::default().with_file_limit(1)
+        ));
+
+        assert_eq!(shown(read.limits.body.unwrap().1), shown(quote!(4 * MIB)));
+        assert_eq!(
+            shown(read.limits.input.unwrap().1),
+            shown(quote!(InputLimits::default().with_file_limit(1)))
+        );
+        assert!(read.first_response_setting.is_none());
+        assert!(read.docs.first.is_none());
+    }
+
+    #[test]
+    fn rejects_a_limit_given_twice_or_without_a_value() {
+        assert_eq!(
+            error(quote!("/", body_limit = 1, body_limit = 2)),
+            "`body_limit` is already set"
+        );
+        assert_eq!(
+            error(quote!("/", input_limits = a, input_limits = b)),
+            "`input_limits` is already set"
+        );
+        assert_eq!(error(quote!("/", body_limit)), "expected `=`");
+        assert_eq!(
+            error(quote!("/", input_limits =)),
+            "unexpected end of input, expected an expression"
         );
     }
 

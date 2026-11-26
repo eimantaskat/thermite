@@ -141,6 +141,6 @@ fn debug_output_shows_prefix_tags_and_routes() {
 
     assert_eq!(
         format!("{router:?}"),
-        r#"Router { prefix: "/items", tags: ["items"], dependencies: [], scopes: [], routes: [PUT /{item_id}], mounts: [] }"#
+        r#"Router { prefix: "/items", tags: ["items"], dependencies: [], scopes: [], limits: RouteLimits { body: None, input: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None } }, routes: [PUT /{item_id}], mounts: [] }"#
     );
 }

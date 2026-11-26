@@ -92,6 +92,11 @@ macro_rules! method_attributes {
         #[doc = "`scopes(\"me\", \"items\")` requires OAuth2 scopes, which the docs list and"]
         #[doc = "[`SecurityScopes`](../thermite/struct.SecurityScopes.html) reads, as"]
         #[doc = "[`Handler::scopes`](../thermite/trait.Handler.html#method.scopes) does."]
+        #[doc = "`body_limit = 10 * 1024 * 1024` sets the route's largest body in bytes, in place of its"]
+        #[doc = "router's or the server's, and `input_limits = InputLimits::default()...` its query and"]
+        #[doc = "form limits, in place of its router's or the app's, as"]
+        #[doc = "[`Route::body_limit`](../thermite/struct.Route.html#method.body_limit)"]
+        #[doc = "and [`Route::input_limits`](../thermite/struct.Route.html#method.input_limits) do."]
         #[doc = ""]
         #[doc = "The docs also show the function's doc comment as the route's description, as FastAPI"]
         #[doc = "shows a docstring, and mark the route deprecated when the function is `#[deprecated]`."]
@@ -165,8 +170,9 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 ///
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
 /// returns `()` or `Result<(), WebSocketDisconnect>`. After the path, the attribute takes only
-/// `dependencies(...)` and `scopes(...)`, as the method attributes do, since a WebSocket answers
-/// no status of its own and, as in FastAPI, is not in the docs.
+/// `dependencies(...)`, `scopes(...)` and `input_limits = ...`, as the method attributes do,
+/// since a WebSocket answers no status of its own, reads no body and, as in FastAPI, is not in
+/// the docs.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

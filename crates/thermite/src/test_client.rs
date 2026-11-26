@@ -135,7 +135,7 @@ impl TestClient {
         self
     }
 
-    /// The largest request body in bytes, as [`Server::with_body_limit`](crate::Server::with_body_limit) sets it.
+    /// The largest request body in bytes for a route without its own limit, as [`Server::with_body_limit`](crate::Server::with_body_limit) sets it.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.server = self.server.with_body_limit(bytes);

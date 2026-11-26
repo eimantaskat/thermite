@@ -132,6 +132,10 @@ impl<T> RouteTable<T> {
         indices.iter().map(|&index| &self.entries[index])
     }
 
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries.iter_mut().map(|entry| &mut entry.value)
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Method, &PathPattern, &T)> {
         self.entries
             .iter()

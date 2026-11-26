@@ -214,6 +214,12 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// A WebSocket route given a body limit, which a handshake has no body for.
+    #[error("the WebSocket route `{path}` has a body limit, which a handshake has no body for")]
+    WebSocketBodyLimit {
+        /// The route's path, prefix included.
+        path: String,
+    },
     /// A static files mount path that does not start with `/`, or holds a parameter or an empty segment.
     #[error("the mount path `{path}` must start with `/` and hold no parameter or empty segment")]
     InvalidMountPath {

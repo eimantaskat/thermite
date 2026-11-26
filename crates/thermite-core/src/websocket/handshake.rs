@@ -41,9 +41,13 @@ impl InvalidHandshake {
 
 // what uvicorn hands to an app as a WebSocket rather than as a request
 pub(crate) fn is_handshake<Body>(request: &http::Request<Body>) -> bool {
-    request.method() == Method::GET
-        && has_token(request.headers(), &CONNECTION, "upgrade")
-        && has_token(request.headers(), &UPGRADE, "websocket")
+    is_handshake_head(request.method(), request.headers())
+}
+
+pub(crate) fn is_handshake_head(method: &Method, headers: &HeaderMap) -> bool {
+    method == Method::GET
+        && has_token(headers, &CONNECTION, "upgrade")
+        && has_token(headers, &UPGRADE, "websocket")
 }
 
 pub(crate) fn check_handshake(request: &Request) -> Result<AcceptKey, InvalidHandshake> {

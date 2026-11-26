@@ -24,11 +24,12 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Request target, the path with its query | 65,534 bytes | Fixed, hyper's | 414 `URI Too Long`, when the head size limit is above about 66 KiB; at the default the head is too large first |
 | Name and value pairs in a query string | 1,000 | [`InputLimits::with_query_parameter_limit`](#forms-and-files) | 400 `Too many query parameters. Maximum number of query parameters is 1000.` |
 | Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
-| Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` | 413 `{"detail":"Content Too Large"}` |
+| Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit`; for a route, `body_limit` | 413 `{"detail":"Content Too Large"}` |
 | Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests) | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
 | Time from the body being in to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
+A route or router can set its own with `body_limit`, larger or smaller than the server's, since the server learns the route before it reads the body; a WebSocket route reads no body, so it takes none.
 The query string is counted only by a route that has a query parameter, and before its body is read; an empty pair, as in `a=1&&b=2`, isn't counted.
 An API key in the query is found without the limit, since only its own value is kept.
 The connection and head limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
@@ -47,10 +48,10 @@ The connection and head limits and the timeouts other than the shutdown's hold o
 | Size of a field that isn't a file, its value once decoded in an urlencoded body | 1 MiB | `InputLimits::with_field_size_limit` | 413 `Part exceeded maximum size of 1024KB.` |
 | Size of a file | 1 MiB | `InputLimits::with_file_size_limit` | 413 `File exceeded maximum size of 1024KB.` |
 
-`App::input_limits` sets these for every route, and the query string's above; [`TestClient`](../tutorial/testing.md) holds an app to them as the server does.
+`App::input_limits` sets these for every route, and the query string's above; a route or router sets its own with `input_limits`, each limit on its own: the route's comes first, then the innermost router's that sets it, then the app's, then the default, as the body limit's does. [`TestClient`](../tutorial/testing.md) holds an app to them as the server does.
 Starlette has the multipart field and file counts and the field size, with these messages; the urlencoded limits and the file size limit are Thermite's, worded the same way.
 A size past its limit answers 413, as the body limit does, where Starlette answers 400; a size that isn't whole kibibytes is written in bytes.
-A file is also bounded by the body limit, so a larger file needs both raised, as [Request files](../tutorial/request-files.md#size-limit) shows.
+A file is also bounded by the body limit, so a larger file needs both raised, for the route that takes it, as [Request files](../tutorial/request-files.md#size-limit) shows.
 
 ## Static files
 
