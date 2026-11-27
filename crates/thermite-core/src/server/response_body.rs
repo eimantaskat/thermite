@@ -1,4 +1,3 @@
-use std::mem;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -7,14 +6,15 @@ use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::idle::ConnectionPhase;
-use super::panic::{poll_catching_panics, run_catching_panics};
+use super::panic::poll_catching_panics;
+use super::tasks::ResponseTasks;
 use crate::background::Task;
 use crate::body::{Body, BoxError};
 
 // hyper drops the body once it has written the response, even one it sends without a body, so the connection is idle from then
 pub(super) struct ResponseBody {
     body: Body,
-    tasks: Vec<Task>,
+    tasks: Option<ResponseTasks>,
     sent: UnboundedSender<Task>,
     phase: ConnectionPhase,
 }
@@ -22,7 +22,7 @@ pub(super) struct ResponseBody {
 impl ResponseBody {
     pub(super) fn new(
         body: Body,
-        tasks: Vec<Task>,
+        tasks: Option<ResponseTasks>,
         sent: UnboundedSender<Task>,
         phase: ConnectionPhase,
     ) -> Self {
@@ -48,8 +48,7 @@ impl HttpBody for ResponseBody {
         let polled = poll_catching_panics(&mut this.body, cx);
         if let Poll::Ready(Some(Err(error))) = &polled {
             tracing::error!(%error, "a response stream failed, closing the connection");
-            if !this.tasks.is_empty() {
-                this.tasks.clear();
+            if this.tasks.take().is_some() {
                 warn_skipped_tasks();
             }
         }
@@ -76,10 +75,9 @@ pub(super) fn warn_skipped_tasks() {
 impl Drop for ResponseBody {
     fn drop(&mut self) {
         self.phase.response_finished();
-        if !self.tasks.is_empty() {
+        if let Some(tasks) = self.tasks.take() {
             // the receiver is gone only when the connection was closed at the shutdown timeout
-            let tasks = mem::take(&mut self.tasks);
-            let _ = self.sent.send(Box::pin(run_catching_panics(tasks)));
+            let _ = self.sent.send(Box::pin(tasks.run()));
         }
     }
 }

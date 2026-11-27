@@ -13,6 +13,8 @@ const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_BACKGROUND_TASK_LIMIT: usize = 16;
+const DEFAULT_BACKGROUND_TASK_TIMEOUT: Duration = Duration::from_mins(5);
 // hyper asserts its read buffer holds at least this much
 pub(super) const SMALLEST_HEAD_SIZE_LIMIT: usize = 8 * 1024;
 // a deadline is the current time plus the timeout, which overflows the clock far enough out
@@ -35,6 +37,14 @@ pub(super) struct Settings {
     pub(super) head_size_limit: usize,
     pub(super) idle: IdleTimeouts,
     pub(super) requests: RequestLimits,
+    pub(super) background_tasks: BackgroundTaskLimits,
+}
+
+// what each connection holds the background tasks of its responses to
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BackgroundTaskLimits {
+    pub(super) limit: Option<usize>,
+    pub(super) timeout: Option<Duration>,
 }
 
 impl Default for Settings {
@@ -52,19 +62,27 @@ impl Default for Settings {
                 body_read_timeout: Some(DEFAULT_BODY_READ_TIMEOUT),
                 request_timeout: Some(DEFAULT_REQUEST_TIMEOUT),
             },
+            background_tasks: BackgroundTaskLimits {
+                limit: Some(DEFAULT_BACKGROUND_TASK_LIMIT),
+                timeout: Some(DEFAULT_BACKGROUND_TASK_TIMEOUT),
+            },
         }
     }
 }
 
 impl Settings {
     pub(super) fn check(&self) -> Result<(), ServerError> {
-        if let Some(limit) = self.connection_limit {
-            check_limit(
-                ServerSetting::ConnectionLimit,
-                limit,
-                1,
-                Semaphore::MAX_PERMITS,
-            )?;
+        let limits = [
+            (ServerSetting::ConnectionLimit, self.connection_limit),
+            (
+                ServerSetting::BackgroundTaskLimit,
+                self.background_tasks.limit,
+            ),
+        ];
+        for (setting, limit) in limits {
+            if let Some(limit) = limit {
+                check_limit(setting, limit, 1, Semaphore::MAX_PERMITS)?;
+            }
         }
         check_limit(
             ServerSetting::HeadSizeLimit,
@@ -80,6 +98,10 @@ impl Settings {
                 self.requests.body_read_timeout,
             ),
             (ServerSetting::RequestTimeout, self.requests.request_timeout),
+            (
+                ServerSetting::BackgroundTaskTimeout,
+                self.background_tasks.timeout,
+            ),
         ];
         for (setting, timeout) in timeouts {
             if let Some(timeout) = timeout {

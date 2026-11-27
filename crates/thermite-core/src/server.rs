@@ -1,11 +1,12 @@
 mod access;
-mod connection_limit;
 mod error;
 mod idle;
 mod in_process;
 mod panic;
 mod response_body;
 mod settings;
+mod slots;
+mod tasks;
 
 use std::convert::Infallible;
 use std::fmt::Display;
@@ -33,11 +34,12 @@ use crate::handler::{RequestHandler, Response};
 use crate::http_error::HttpError;
 use crate::websocket::{Session, Shutdown, take_session};
 use access::AccessLog;
-use connection_limit::{ConnectionLimit, ConnectionSlot};
 use idle::{ConnectionPhase, TimedStream};
 use panic::{call_catching_panics, run_session_catching_panics};
 use response_body::ResponseBody;
 use settings::{DEFAULT_BODY_LIMIT, RequestLimits, Settings};
+use slots::{Slot, Slots};
+use tasks::ResponseTasks;
 
 pub use error::{ServerError, ServerSetting};
 pub use in_process::{InProcessServer, InProcessWebSocket, WebSocketHandshake};
@@ -208,6 +210,34 @@ impl Server {
         self
     }
 
+    /// How many responses' background tasks a connection runs at once, 16 by default.
+    ///
+    /// A response's tasks run once it is sent, beside the next requests on its connection.
+    /// With this many responses' tasks still running, the next request's head is read but its
+    /// body isn't, nor is the app called, until one of them ends, so a client sending requests
+    /// faster than their tasks finish is slowed down rather than answered with an error. The
+    /// limit holds per connection, so across the server it is at most this times the
+    /// [connection limit](Self::with_connection_limit). `None` turns the limit off. A limit of 0, or past what tokio can count, makes serving fail with
+    /// [`ServerError::LimitOutOfRange`]. [`InProcessServer`] runs a response's tasks before
+    /// it returns, so it has no such limit.
+    #[must_use]
+    pub fn with_background_task_limit(mut self, responses: impl Into<Option<usize>>) -> Self {
+        self.settings.background_tasks.limit = responses.into();
+        self
+    }
+
+    /// How long a response's background tasks may run in all, 5 minutes by default.
+    ///
+    /// Past it the task running is dropped and those after it are skipped, with a warning,
+    /// as after a panic. It also bounds how long a request waits for the
+    /// [background task limit](Self::with_background_task_limit). `None` turns it off.
+    /// [`InProcessServer`] doesn't apply it, as it doesn't apply the request timeout.
+    #[must_use]
+    pub fn with_background_task_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.settings.background_tasks.timeout = timeout.into();
+        self
+    }
+
     /// Tells the app it is served under `path`, a prefix the proxy in front strips before passing a request on, like uvicorn's `--root-path`.
     ///
     /// Routes still match the path the proxy sends, without the prefix, while the docs pages,
@@ -277,7 +307,7 @@ impl Server {
             requests: Arc::new(self.requests),
             settings: self.settings,
         };
-        let connection_limit = ConnectionLimit::new(self.settings.connection_limit);
+        let connection_limit = Slots::new(self.settings.connection_limit);
         let (stopping, stopped) = watch::channel(false);
         let mut connections = JoinSet::new();
         let mut shutdown = std::pin::pin!(shutdown_requested());
@@ -371,7 +401,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
         stream: TcpStream,
         peer_address: SocketAddr,
         shutdown: Shutdown,
-        slot: ConnectionSlot,
+        slot: Slot,
     ) -> impl Future<Output = ()> + Send + 'static {
         let (sent, mut received) = mpsc::unbounded_channel::<Task>();
         let session_shutdown = shutdown.clone();
@@ -384,9 +414,12 @@ impl<Handler: RequestHandler> Serving<Handler> {
         let handler = Arc::clone(&self.handler);
         let settings = Arc::clone(&self.requests);
         let limits = self.settings.requests;
+        let task_slots = Slots::new(self.settings.background_tasks.limit);
+        let task_timeout = self.settings.background_tasks.timeout;
         let service = service_fn(move |mut request: http::Request<Incoming>| {
             phase.request_started();
             let handler = Arc::clone(&handler);
+            let task_slots = task_slots.clone();
             let sent = sent.clone();
             let shutdown = session_shutdown.clone();
             let phase = phase.clone();
@@ -399,6 +432,8 @@ impl<Handler: RequestHandler> Serving<Handler> {
                 root_path.add_to(&mut request);
             }
             async move {
+                // taken before the body is read and the app called, so with every place taken the request waits
+                let task_slot = task_slots.acquire().await;
                 let access = AccessLog::start(connection.client, &request);
                 let upgrade = request.extensions_mut().remove::<OnUpgrade>();
                 let mut response = handle_request(&handler, request, limits).await;
@@ -409,7 +444,11 @@ impl<Handler: RequestHandler> Serving<Handler> {
                     phase.upgraded();
                     let _ = sent.send(Box::pin(run_session(session, upgrade, shutdown)));
                 }
-                let tasks = take_background_tasks(&mut response);
+                let tasks = ResponseTasks::new(
+                    take_background_tasks(&mut response),
+                    task_slot,
+                    task_timeout,
+                );
                 Ok::<_, Infallible>(
                     response.map(|body| ResponseBody::new(body, tasks, sent, phase)),
                 )

@@ -66,6 +66,8 @@ and `/sent` then answers:
 A task that needs a lot of computing, or calls a library that blocks, belongs in `tokio::task::spawn_blocking` inside the task, so it doesn't hold up the other requests on the same thread.
 For work that must survive a restart, or run on another machine, a job queue fits better, as FastAPI's docs also say.
 
+A response's tasks have 5 minutes in all on the server, and a connection runs the tasks of at most 16 responses at once, holding its next request back until one of them ends; [Server settings](../advanced/server-settings.md#background-tasks) changes both.
+
 ## Testing it
 
 ```rust

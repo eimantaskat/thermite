@@ -24,10 +24,12 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it, unless its route sets [its own](../tutorial/request-files.md#size-limit) |
 | `with_body_read_timeout(duration)` | 30 s | A request whose body takes longer to arrive is answered with a 408 |
 | `with_request_timeout(duration)` | 60 s | An app that takes longer to answer is stopped, and the client gets a 503 |
+| `with_background_task_limit(responses)` | 16 | With this many responses' background tasks running on a connection, its next request waits before the app sees it |
+| `with_background_task_timeout(duration)` | 5 min | A response's background tasks that run longer are dropped |
 | `with_shutdown_timeout(duration)` | 30 s | How long a shutdown waits for requests and background tasks to finish |
 
 Each method takes the server and gives it back, so they chain, and a later call replaces an earlier one.
-The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size limits always hold.
+The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size limits always hold.
 [Defaults and limits](defaults-and-limits.md) lists these with every other limit, and what a client gets past each.
 
 ### Connections
@@ -57,6 +59,22 @@ The body read timeout runs from when the headers are in until the whole body is,
 The request timeout starts after that, so a slow client gets a 408 and a slow app a 503, never one for the other.
 It ends once the app's response has its status and headers, so a [streamed body](stream-data.md), server-sent events and a WebSocket are not cut once they have started.
 Past it, what the app was doing is dropped, as when a client goes away, and the client gets `{"detail":"Service Unavailable"}`.
+
+### Background tasks
+
+A response's [background tasks](../tutorial/background-tasks.md) run once it is sent, beside the next requests on its connection.
+The background task limit counts the responses on a connection whose tasks are still running: with 16 of them, the next request's head is read but its body isn't, nor is the app called, until one has ended.
+A client sending requests faster than their tasks finish is slowed down rather than refused.
+The limit holds per connection, so across the server it is at most 16 times the connection limit; a client opening many connections is bounded by the connection limit instead.
+The wait isn't timed on its own, but it lasts at most as long as the background task timeout lets the tasks run.
+A response without tasks takes no place.
+A limit of 0 makes `serve` return `ServerError::LimitOutOfRange` before the app starts.
+
+The background task timeout gives a response's tasks 5 minutes in all.
+Past it the task running is dropped, as a request is past the request timeout, and those after it are skipped, with a warning in the log, as after a task that panics.
+Work that takes longer belongs in a job queue rather than in a background task.
+
+Under `TestClient`, a response's tasks run before `send` returns, so neither applies.
 
 ## Stopping gracefully
 

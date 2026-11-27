@@ -3,28 +3,28 @@ use std::sync::Arc;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-// how many connections may be served at once, if any limit
-#[derive(Debug)]
-pub(super) struct ConnectionLimit(Option<Arc<Semaphore>>);
+// how many of something may run at once, such as connections, if any limit
+#[derive(Debug, Clone)]
+pub(super) struct Slots(Option<Arc<Semaphore>>);
 
-// a place among the connections served, given back when dropped
+// a place among those running, given back when dropped
 #[derive(Debug)]
-pub(super) struct ConnectionSlot {
+pub(super) struct Slot {
     _permit: Option<OwnedSemaphorePermit>,
 }
 
-impl ConnectionLimit {
+impl Slots {
     // the limit is checked against Semaphore::MAX_PERMITS before, since Semaphore::new panics past it
     pub(super) fn new(limit: Option<usize>) -> Self {
         Self(limit.map(|limit| Arc::new(Semaphore::new(limit))))
     }
 
-    pub(super) async fn acquire(&self) -> ConnectionSlot {
+    pub(super) async fn acquire(&self) -> Slot {
         let Some(semaphore) = &self.0 else {
-            return ConnectionSlot { _permit: None };
+            return Slot { _permit: None };
         };
         match Arc::clone(semaphore).acquire_owned().await {
-            Ok(permit) => ConnectionSlot {
+            Ok(permit) => Slot {
                 _permit: Some(permit),
             },
             // a semaphore fails only once closed, which this one never is

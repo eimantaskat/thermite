@@ -2,8 +2,8 @@
 
 Every resource a request can make the server spend has a limit: the bytes it reads, the time it waits, the parts it keeps.
 This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
-A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection limit of 0 `ServerError::LimitOutOfRange`.
-The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
+A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection or background task limit of 0 `ServerError::LimitOutOfRange`.
+The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
 The WebSocket timeouts follow the same rule when a route, router or app is set up, refused with `RouteError::WebSocketTimeoutOutOfRange`.
 
 Each exact limit that counts something, bytes or items, is tested at the limit and one past it.
@@ -15,6 +15,8 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Connections served at once, with their background tasks and WebSockets | 10,000 | [`Server::with_connection_limit`](server-settings.md#connections) | No more are accepted until one closes |
 | Time from a connection opening, or a later request's first byte, to its headers being in | 30 s | [`Server::with_header_read_timeout`](server-settings.md#connections) | The connection is closed |
 | Time a keep-alive connection waits for its next request | 5 s | [`Server::with_keep_alive_timeout`](server-settings.md#connections) | The connection is closed |
+| Responses whose [background tasks](../tutorial/background-tasks.md) run at once on a connection | 16 | [`Server::with_background_task_limit`](server-settings.md#background-tasks) | The next request on the connection waits, before its body is read, until one of them has ended |
+| Time a response's background tasks run, in all | 5 min | [`Server::with_background_task_timeout`](server-settings.md#background-tasks) | The task running is dropped and those after it skipped, with a warning |
 | Time a graceful shutdown waits | 30 s | [`Server::with_shutdown_timeout`](server-settings.md) | What hasn't finished is dropped |
 
 ## Requests
@@ -33,7 +35,7 @@ The body limit counts bytes as they arrive, so it holds for a body without a `Co
 A route or router can set its own with `body_limit`, larger or smaller than the server's, since the server learns the route before it reads the body; a WebSocket route reads no body, so it takes none.
 The query string is counted only by a route that has a query parameter, and before its body is read; an empty pair, as in `a=1&&b=2`, isn't counted.
 An API key in the query is found without the limit, since only its own value is kept.
-The connection and head limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
+The connection, head and background task limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
@@ -93,8 +95,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 These have no limit of their own yet:
 
 - the time a client takes to read a response, once the app has given it;
-- the head of a request sent in the same packet as the one before it, or while that one was answered, which waits on the keep-alive timeout rather than the header read timeout;
-- background tasks waiting to run on a connection.
+- the head of a request sent in the same packet as the one before it, or while that one was answered, which waits on the keep-alive timeout rather than the header read timeout.
 
 ## One answer for each kind of refusal
 
