@@ -62,4 +62,5 @@ pub use upload::{UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;
 pub use websocket::{
     CloseCode, Message, WebSocket, WebSocketConnection, WebSocketDisconnect, WebSocketHandler,
+    WebSocketLimits, WebSocketSetting,
 };

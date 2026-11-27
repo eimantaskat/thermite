@@ -75,7 +75,10 @@ Each item links to the page that explains it.
 ## WebSockets
 
 - A handshake refused by a dependency is answered with the dependency's rejection, such as a 403 with a JSON body, where FastAPI's example raises `WebSocketException`, answered with a 403 without one. A path, query, header or cookie that fails validation answers an empty 403, as in FastAPI. [WebSockets](../advanced/websockets.md)
-- Uvicorn's pings, `ws_max_size` (messages are limited to 16 MiB and closed with 1009), compression, extra headers on accept, `WebSocketException` and `iter_text()` aren't there yet, nor is splitting a connection to send and receive from two tasks.
+- A message from the client is limited to 1 MiB, where uvicorn's `ws_max_size` is 16 MiB, so an app can't be made to hold 16 MiB per connection without asking for it. [WebSockets](../advanced/websockets.md#message-size-pings-and-idle-clients)
+- A client that sends no message for 5 minutes is closed with 1001, where uvicorn keeps it as long as it answers pings, so a client can't hold a connection open by answering pings alone.
+- Pings follow uvicorn's 20 s interval and 20 s timeout. A client that misses one is dropped without a close frame, where uvicorn's websockets library sends 1011 "keepalive ping timeout" first, since a client that stopped answering is unlikely to read it and waiting on it would hold the connection longer. A client that doesn't take a message the server sends within the ping timeout is dropped the same way, where uvicorn waits on it.
+- Compression, extra headers on accept, `WebSocketException` and `iter_text()` aren't there yet, nor is splitting a connection to send and receive from two tasks.
 
 ## The request
 

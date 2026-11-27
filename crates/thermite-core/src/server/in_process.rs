@@ -8,7 +8,6 @@ use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
 use http::uri::{Parts, PathAndQuery, Scheme as UriScheme};
 use http::{HeaderMap, HeaderValue, Method, Uri};
 use tokio::task::{JoinError, JoinHandle};
-use tokio_tungstenite::tungstenite::protocol::Role;
 
 use super::panic::{call_catching_panics, run_catching_panics, run_session_catching_panics};
 use super::{DEFAULT_BODY_LIMIT, ServerError, content_too_large};
@@ -139,7 +138,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
                 }
             },
         ));
-        let socket = Socket::new(Box::new(client_end), Role::Client, Shutdown::default()).await;
+        let socket = Socket::client(Box::new(client_end)).await;
         WebSocketHandshake::Accepted(InProcessWebSocket {
             headers: response.headers().clone(),
             socket: Box::new(socket),

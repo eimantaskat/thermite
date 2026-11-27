@@ -1,5 +1,7 @@
 mod connection;
+mod driver;
 mod handshake;
+mod limits;
 mod session;
 mod socket;
 
@@ -10,6 +12,8 @@ use bytes::Bytes;
 pub(crate) use connection::{BoxedWebSocketHandler, open};
 pub use connection::{WebSocket, WebSocketConnection, WebSocketHandler};
 pub(crate) use handshake::{AcceptKey, check_handshake, is_handshake, is_handshake_head, refusal};
+pub(crate) use limits::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
+pub use limits::{WebSocketLimits, WebSocketSetting};
 pub(crate) use session::{Session, take_session};
 pub(crate) use socket::{CLOSE_TIMEOUT, Shutdown, Socket};
 

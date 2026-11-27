@@ -10,6 +10,7 @@ use crate::parse::InputLimits;
 use crate::response::allows_body;
 use crate::schema::{Field, Schema};
 use crate::security::SecuritySchemeDescription;
+use crate::websocket::WebSocketLimits;
 pub use response::ResponseDescription;
 pub(crate) use response::SUCCESSFUL_RESPONSE;
 
@@ -33,6 +34,7 @@ pub struct RouteDescription {
     scopes: Vec<String>,
     body_limit: Option<usize>,
     input_limits: InputLimits,
+    websocket_limits: Option<WebSocketLimits>,
 }
 
 // what the docs show of a route beside what it reads and answers
@@ -146,6 +148,7 @@ impl RouteDescription {
             scopes: Vec::new(),
             body_limit: None,
             input_limits: InputLimits::default(),
+            websocket_limits: None,
         }
     }
 
@@ -180,6 +183,17 @@ impl RouteDescription {
     #[must_use]
     pub fn with_input_limits(mut self, limits: InputLimits) -> Self {
         self.input_limits = limits;
+        self
+    }
+
+    /// The message size, pings and idle timeout of this WebSocket route, in place of the router's [`WebSocketLimits`].
+    ///
+    /// As with [`with_input_limits`](Self::with_input_limits), each limit left unset is the
+    /// router's. Only a WebSocket route has them, so adding an HTTP route with them fails with
+    /// [`RouteError::WebSocketLimitsOnHttpRoute`](crate::RouteError::WebSocketLimitsOnHttpRoute).
+    #[must_use]
+    pub fn with_websocket_limits(mut self, limits: WebSocketLimits) -> Self {
+        self.websocket_limits = Some(limits);
         self
     }
 
@@ -455,6 +469,10 @@ impl RouteDescription {
 
     pub(crate) fn input_limits(&self) -> InputLimits {
         self.input_limits
+    }
+
+    pub(crate) fn websocket_limits(&self) -> Option<WebSocketLimits> {
+        self.websocket_limits
     }
 
     pub(crate) fn invalid_prefix(&self) -> Option<&str> {

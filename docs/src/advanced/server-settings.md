@@ -39,7 +39,7 @@ A limit of 0 makes `serve` return `ServerError::LimitOutOfRange` before the app 
 The header read timeout runs from when a connection opens until its first request's headers are in, and for each later request from its first byte.
 The wait between requests on a keep-alive connection is the keep-alive timeout's, 5 seconds as in uvicorn.
 A gateway that keeps a pool of connections to the app needs a keep-alive timeout longer than its own idle timeout, or it may send a request on a connection as the app closes it, as [HTTPS](../deployment/https.md#idle-connections) explains.
-Neither runs once a connection has become a WebSocket.
+Neither runs once a connection has become a WebSocket, which has [pings and an idle timeout](websockets.md#message-size-pings-and-idle-clients) of its own.
 
 Each timeout takes at most 365 days, and all but the shutdown's take more than zero, which would refuse every request; a timeout outside that makes `serve` return `ServerError::TimeoutOutOfRange` before the app starts, rather than be read as no timeout.
 

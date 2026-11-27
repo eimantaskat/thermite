@@ -456,7 +456,9 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
         concat!(
             "Router { routes: [GET /chat], websockets: [GET /chat], mounts: [], ",
             "limits: InputLimits { query_parameters: None, form_fields: None, files: None, ",
-            "field_size: None, file_size: None }, has_body_limits: false }"
+            "field_size: None, file_size: None }, websocket_limits: WebSocketLimits { ",
+            "message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset }, ",
+            "has_body_limits: false }"
         )
     );
     let server = InProcessServer::start(router).await?;
@@ -703,9 +705,9 @@ async fn close_after_raw_frame(frame: &[u8]) -> Result<[u8; 2], Box<dyn std::err
 }
 
 #[tokio::test]
-async fn a_message_of_16_mib_is_received_whole() -> TestResult {
+async fn a_message_of_1_mib_is_received_whole() -> TestResult {
     let mut socket = connect(router(echo)?, handshake("/ws")).await?;
-    let largest = Bytes::from(vec![7; 16 * 1024 * 1024]);
+    let largest = Bytes::from(vec![7; 1024 * 1024]);
 
     socket.send(Message::Binary(largest.clone())).await?;
 
@@ -714,12 +716,30 @@ async fn a_message_of_16_mib_is_received_whole() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_frame_over_16_mib_closes_with_1009_like_uvicorn() -> TestResult {
+async fn a_frame_over_1_mib_closes_with_1009() -> TestResult {
     let mut header = vec![0x82, 0x80 | 127];
-    header.extend((16_u64 * 1024 * 1024 + 1).to_be_bytes());
+    header.extend((1024_u64 * 1024 + 1).to_be_bytes());
     header.extend([1, 2, 3, 4]);
 
     let code = close_after_raw_frame(&header).await?;
+
+    assert_eq!(code, 1009_u16.to_be_bytes());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_over_1_mib_in_frames_under_it_closes_with_1009() -> TestResult {
+    const HALF: u64 = 600 * 1024;
+    let mut frames = Vec::new();
+    // a text frame without FIN, then its continuation with it
+    for opcode in [0x01, 0x80] {
+        frames.extend([opcode, 0x80 | 127]);
+        frames.extend(HALF.to_be_bytes());
+        frames.extend([1, 2, 3, 4]);
+        frames.extend(vec![0; 600 * 1024]);
+    }
+
+    let code = close_after_raw_frame(&frames).await?;
 
     assert_eq!(code, 1009_u16.to_be_bytes());
     Ok(())
@@ -870,16 +890,17 @@ async fn sending_to_a_client_that_went_away_reads_as_abnormal() -> TestResult {
 }
 
 #[tokio::test]
-async fn closing_after_the_client_went_away_keeps_the_code_it_closed_with() -> TestResult {
+async fn closing_after_the_client_went_away_answers_how_it_ended() -> TestResult {
     let (_, ended) = after_the_client_left(|mut connection| async move {
-        connection.close(CloseCode::GOING_AWAY, "bye").await
+        // the server reads on its own, so it learns the client left without a close frame
+        let lost = connection.receive().await;
+        let closed = connection.close(CloseCode::GOING_AWAY, "bye").await;
+        assert_eq!(lost.err(), Some(closed.clone()));
+        closed
     })
     .await?;
 
-    assert_eq!(
-        (ended.code(), ended.reason()),
-        (CloseCode::GOING_AWAY, "bye")
-    );
+    assert_eq!((ended.code(), ended.reason()), (CloseCode::ABNORMAL, ""));
     Ok(())
 }
 

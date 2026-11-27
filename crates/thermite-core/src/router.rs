@@ -28,8 +28,8 @@ use crate::security::SecuritySchemeDescription;
 use crate::static_files::{self, StaticFiles};
 use crate::validation::validation_failed;
 use crate::websocket::{
-    AcceptKey, BoxedWebSocketHandler, WebSocketHandler, check_handshake, is_handshake,
-    is_handshake_head, open, refusal,
+    AcceptKey, BoxedWebSocketHandler, LONGEST_TIMEOUT, SHORTEST_TIMEOUT, WebSocketHandler,
+    WebSocketLimits, check_handshake, is_handshake, is_handshake_head, open, refusal,
 };
 use check::{Checked, Inputs, check_description};
 use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
@@ -50,6 +50,7 @@ pub struct Router {
     // the deepest first, so a mount inside another answers for its own paths
     mounts: Vec<Mount>,
     limits: InputLimits,
+    websocket_limits: WebSocketLimits,
     // so a router whose routes all keep the server's body limit looks nothing up for it
     has_body_limits: bool,
 }
@@ -64,28 +65,45 @@ struct Route {
     // shared with the thread that reads a large body
     inputs: Arc<Inputs>,
     body_limit: Option<usize>,
-    input_limits: RouteInputLimits,
+    input_limits: Resolved<InputLimits>,
     responses: Vec<ResponseDescription>,
     security: Vec<SecuritySchemeDescription>,
     scopes: Vec<String>,
     endpoint: Box<dyn Endpoint>,
 }
 
-// resolved whenever the router's limits change, so a request reads one set
-struct RouteInputLimits {
-    own: InputLimits,
-    resolved: InputLimits,
+// a set of limits a route takes field by field from its router where it sets none of its own
+trait Limits: Copy {
+    fn or(self, router: Self) -> Self;
 }
 
-impl RouteInputLimits {
-    fn new(own: InputLimits, router: InputLimits) -> Self {
+impl Limits for InputLimits {
+    fn or(self, router: Self) -> Self {
+        InputLimits::or(self, router)
+    }
+}
+
+impl Limits for WebSocketLimits {
+    fn or(self, router: Self) -> Self {
+        WebSocketLimits::or(self, router)
+    }
+}
+
+// resolved whenever the router's limits change, so a request reads one set
+struct Resolved<T> {
+    own: T,
+    resolved: T,
+}
+
+impl<T: Limits> Resolved<T> {
+    fn new(own: T, router: T) -> Self {
         Self {
             own,
             resolved: own.or(router),
         }
     }
 
-    fn resolve(&mut self, router: InputLimits) {
+    fn resolve(&mut self, router: T) {
         self.resolved = self.own.or(router);
     }
 }
@@ -93,7 +111,8 @@ impl RouteInputLimits {
 struct WebSocketRoute {
     name: Option<String>,
     inputs: Inputs,
-    input_limits: RouteInputLimits,
+    input_limits: Resolved<InputLimits>,
+    websocket_limits: Resolved<WebSocketLimits>,
     // the handler's future outlives the request once the connection is upgraded
     handler: Arc<dyn BoxedWebSocketHandler>,
 }
@@ -118,6 +137,7 @@ enum Dispatch<'router> {
         &'router Arc<dyn BoxedWebSocketHandler>,
         Arguments,
         AcceptKey,
+        &'router WebSocketLimits,
     ),
     Files(&'router Arc<StaticFiles>, Option<PathBuf>),
     // 404, 405 or 422, answered without calling a handler
@@ -131,6 +151,7 @@ impl Default for Router {
             websockets: RouteTable::new(),
             mounts: Vec::new(),
             limits: InputLimits::default(),
+            websocket_limits: WebSocketLimits::default(),
             has_body_limits: false,
         }
     }
@@ -157,6 +178,24 @@ impl Router {
         }
     }
 
+    /// Sets the message size, pings and idle timeout of every WebSocket route.
+    ///
+    /// A route with [its own](RouteDescription::with_websocket_limits) limits keeps those, and
+    /// takes the rest from these, whether it was added before or after.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RouteError::WebSocketTimeoutOutOfRange`] for a timeout of zero or over a year,
+    /// leaving the router's limits as they were.
+    pub fn set_websocket_limits(&mut self, limits: WebSocketLimits) -> Result<(), RouteError> {
+        check_websocket_limits(&limits, None)?;
+        self.websocket_limits = limits;
+        for route in self.websockets.values_mut() {
+            route.websocket_limits.resolve(limits);
+        }
+        Ok(())
+    }
+
     /// Adds a route answered by `handler`.
     ///
     /// # Errors
@@ -174,7 +213,13 @@ impl Router {
         let tags = description.tags().to_vec();
         let docs = description.docs().clone();
         let body_limit = description.body_limit();
-        let input_limits = RouteInputLimits::new(description.input_limits(), self.limits);
+        if description.websocket_limits().is_some() {
+            return Err(RouteError::WebSocketLimitsOnHttpRoute {
+                method,
+                path: description.path().to_owned(),
+            });
+        }
+        let input_limits = Resolved::new(description.input_limits(), self.limits);
         let Checked {
             inputs,
             responses,
@@ -206,8 +251,8 @@ impl Router {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the description is invalid, its method is not GET, it
-    /// declares a body or a body limit, or it matches the same handshakes as a WebSocket route
-    /// already added.
+    /// declares a body or a body limit, a timeout of its [`WebSocketLimits`] is out of range, or
+    /// it matches the same handshakes as a WebSocket route already added.
     pub fn websocket(
         &mut self,
         description: RouteDescription,
@@ -225,7 +270,12 @@ impl Router {
         if description.body_limit().is_some() {
             return Err(RouteError::WebSocketBodyLimit { path });
         }
-        let input_limits = RouteInputLimits::new(description.input_limits(), self.limits);
+        let input_limits = Resolved::new(description.input_limits(), self.limits);
+        let websocket_limits = Resolved::new(
+            description.websocket_limits().unwrap_or_default(),
+            self.websocket_limits,
+        );
+        check_websocket_limits(&websocket_limits.resolved, Some(&path))?;
         let Checked { inputs, .. } = check_description(description, &pattern)?;
         if inputs.body.is_some() {
             return Err(RouteError::WebSocketBody { path });
@@ -237,6 +287,7 @@ impl Router {
                 name,
                 inputs,
                 input_limits,
+                websocket_limits,
                 handler: Arc::new(handler),
             },
         )
@@ -378,7 +429,12 @@ impl Router {
                         .ok()
                     });
                 match arguments {
-                    Some(arguments) => Dispatch::WebSocket(&route.handler, arguments, key),
+                    Some(arguments) => Dispatch::WebSocket(
+                        &route.handler,
+                        arguments,
+                        key,
+                        &route.websocket_limits.resolved,
+                    ),
                     // FastAPI closes with 1008 before accepting, which uvicorn answers with 403
                     None => Dispatch::Respond(refusal(StatusCode::FORBIDDEN)),
                 }
@@ -415,8 +471,8 @@ impl Router {
             Dispatch::Endpoint(endpoint, arguments) => {
                 endpoint.call_boxed(request, arguments).await
             }
-            Dispatch::WebSocket(handler, arguments, key) => {
-                open(handler, request, arguments, key).await
+            Dispatch::WebSocket(handler, arguments, key, limits) => {
+                open(handler, request, arguments, key, *limits).await
             }
             Dispatch::Files(files, relative) => {
                 static_files::respond(files, &request, relative).await
@@ -464,6 +520,19 @@ fn malformed(error: InputError) -> Response {
     HttpError::new(error.status(), error.to_string()).into_response()
 }
 
+fn check_websocket_limits(limits: &WebSocketLimits, path: Option<&str>) -> Result<(), RouteError> {
+    match limits.out_of_range() {
+        None => Ok(()),
+        Some((setting, timeout)) => Err(RouteError::WebSocketTimeoutOutOfRange {
+            path: path.map(str::to_owned),
+            setting,
+            timeout,
+            shortest: SHORTEST_TIMEOUT,
+            longest: LONGEST_TIMEOUT,
+        }),
+    }
+}
+
 fn parse_path(description: &RouteDescription) -> Result<PathPattern, RouteError> {
     if let Some(prefix) = description.invalid_prefix() {
         return Err(RouteError::InvalidPrefix {
@@ -509,7 +578,9 @@ mod tests {
             format!("{router:?}"),
             concat!(
                 "Router { routes: [POST /items], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, has_body_limits: false }"
+                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, ",
+                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset }, ",
+                "has_body_limits: false }"
             )
         );
     }
@@ -536,7 +607,9 @@ mod tests {
             format!("{router:?}"),
             concat!(
                 "Router { routes: [], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, has_body_limits: false }"
+                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, ",
+                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset }, ",
+                "has_body_limits: false }"
             )
         );
     }

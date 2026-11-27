@@ -115,8 +115,8 @@ pub use thermite_core::{
     Response, ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
     SchemaProblem, SecuritySchemeDescription, Server, ServerError, ServerSetting, SetCookie,
     StaticFiles, Tag, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value,
-    WebSocketDisconnect, read_api_key, read_authorization, read_basic_credentials,
-    read_bearer_credentials, read_bearer_token,
+    WebSocketDisconnect, WebSocketLimits, WebSocketSetting, read_api_key, read_authorization,
+    read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,

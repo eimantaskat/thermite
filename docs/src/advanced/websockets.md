@@ -73,7 +73,30 @@ Thermite's connection can't be split yet, so that example has no counterpart her
 ```
 
 The chat route takes `State<ChatLog>`, so the app adds one with `.state`, and the app wouldn't start without it.
+`websocket_limits` is explained in the next section.
 `cargo run -p docs_src --bin websockets` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
+
+## Message size, pings and idle clients
+
+Each WebSocket is held to three limits, which `WebSocketLimits` sets:
+
+- **Message size**: a message or frame from the client larger than 1 MiB closes the connection with 1009, "message too big". What the server sends is not held to it.
+- **Pings**: every 20 s the server pings the client, as uvicorn does. A client that doesn't answer within 20 s, or doesn't take a message the server sends within that time, is taken to be gone: the connection is dropped without a close frame, and the handler reads 1006.
+- **Idle timeout**: a client that sends no message for 5 minutes is closed with 1001, "going away". Pings and their answers don't count, and neither does what the server sends.
+
+The server reads, pings and times the client on its own, whether or not the handler is waiting in `receive`.
+It reads at most one message ahead of the handler; while that message waits for the handler, the client isn't timed.
+
+The app above lowers the message size to 64 KiB for every WebSocket route with `App::websocket_limits`.
+A route that only sends, like this one, expects a quiet client, so it turns the idle timeout off:
+
+```rust
+{{#include ../../../docs_src/src/bin/websockets.rs:limits}}
+```
+
+`websocket_limits = ...` on the attribute is `Route::websocket_limits`, and a `Router` takes `.websocket_limits(...)` for its WebSocket routes.
+As with [input limits](defaults-and-limits.md#forms-and-files), each limit is the route's own if it sets one, then the innermost router's that does, then the app's, then the default, so this route keeps the app's 64 KiB.
+`None` turns a timeout off, and a timeout of zero or over a year is refused when the route, router or app is set up, with `RouteError::WebSocketTimeoutOutOfRange`.
 
 ## How it differs from HTTP routes
 
@@ -81,11 +104,10 @@ The chat route takes `State<ChatLog>`, so the app adds one with `.state`, and th
 - [Exception handlers](exception-handlers.md) see a handshake refused by a dependency or by `deny`, so the 403 above could be reshaped by one, but not the empty 403 of a failed validation.
 - WebSocket routes are left out of the docs, as FastAPI leaves them.
 - When the server shuts down, it closes every WebSocket with 1012, "service restart", as uvicorn does.
-- A message larger than 16 MiB closes the connection with 1009, uvicorn's default limit.
 
 ## What is missing
 
-Uvicorn's pings and `ws_max_size`, compression (`permessage-deflate`), extra headers on accept, `WebSocketException` and `iter_text()` are not in Thermite yet, nor is splitting a connection to send and receive from two tasks.
+Compression (`permessage-deflate`), extra headers on accept, `WebSocketException` and `iter_text()` are not in Thermite yet, nor is splitting a connection to send and receive from two tasks.
 
 ## Testing it
 
@@ -96,3 +118,4 @@ Uvicorn's pings and `ws_max_size`, compression (`permessage-deflate`), extra hea
 `client.websocket(path).connect().await?` opens a WebSocket to the app, and the `TestWebSocket` it gives has the same `send_*` and `receive_*` methods as the handler's connection, plus `close(code, reason)`.
 A refused handshake is `Err(TestWebSocketError::Denied(response))`, holding the response the app answered.
 `.header(name, value)` before `connect` sends a header, such as a `Cookie`.
+The test client answers the server's pings only while it is reading, so a test that leaves a `TestWebSocket` unread for longer than the ping interval and timeout together sees it dropped.

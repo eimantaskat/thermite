@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::Deserialize;
 use thermite::{
     App, Cookie, Dependency, Depends, HttpError, Json, Model, Path, Query, RouteError, Server,
-    State, StatusCode, WebSocket, WebSocketDisconnect, get, routes, websocket,
+    State, StatusCode, WebSocket, WebSocketDisconnect, WebSocketLimits, get, routes, websocket,
 };
 // ANCHOR_END: imports
 
@@ -145,14 +145,29 @@ async fn chat(
 }
 // ANCHOR_END: disconnect
 
+// ANCHOR: limits
+#[websocket("/ticks", websocket_limits = WebSocketLimits::default().with_idle_timeout(None))]
+async fn ticks(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
+    let mut connection = socket.accept().await?;
+    for tick in 1..=3 {
+        connection.send_text(format!("tick {tick}")).await?;
+    }
+    Ok(())
+}
+// ANCHOR_END: limits
+
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().state(ChatLog::default()).routes(routes![
-        websocket_endpoint,
-        item_websocket,
-        chat,
-        chat_log
-    ])
+    App::new()
+        .state(ChatLog::default())
+        .websocket_limits(WebSocketLimits::default().with_message_size_limit(64 * 1024))?
+        .routes(routes![
+            websocket_endpoint,
+            item_websocket,
+            chat,
+            chat_log,
+            ticks
+        ])
 }
 // ANCHOR_END: app
 
@@ -200,6 +215,44 @@ mod tests {
     }
 }
 // ANCHOR_END: test
+
+#[cfg(test)]
+mod limits_tests {
+    use thermite::TestClient;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn sends_three_ticks() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let mut socket = client.websocket("/ticks").connect().await?;
+
+        let mut ticks = Vec::new();
+        for _ in 0..3 {
+            ticks.push(socket.receive_text().await?);
+        }
+
+        assert_eq!(ticks, ["tick 1", "tick 2", "tick 3"]);
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reads_a_message_of_64_kib() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let mut socket = client.websocket("/ws").connect().await?;
+        let largest = "a".repeat(64 * 1024);
+
+        socket.send_text(largest.clone()).await?;
+
+        assert_eq!(
+            socket.receive_text().await?,
+            format!("Message text was: {largest}")
+        );
+        client.stop().await;
+        Ok(())
+    }
+}
 
 // the page shows these messages as they are
 #[cfg(test)]

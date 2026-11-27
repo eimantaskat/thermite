@@ -1,7 +1,7 @@
 use std::fmt;
 
 use http::Method;
-use thermite_core::{InputLimits, RouteDescription, RouteError};
+use thermite_core::{InputLimits, RouteDescription, RouteError, WebSocketLimits};
 
 use crate::dependency::{RouteDependencies, RouteDependency};
 use crate::handler::{Handler, HandlerEndpoint, RequestSetup};
@@ -41,6 +41,8 @@ pub(crate) struct RouteLimits {
     pub(crate) body: Option<usize>,
     // each input limit merged on its own, as `InputLimits::or` does
     pub(crate) input: InputLimits,
+    // set on an HTTP route only by its own call, which the core refuses
+    pub(crate) websocket: Option<WebSocketLimits>,
 }
 
 impl RouteLimits {
@@ -48,12 +50,19 @@ impl RouteLimits {
         Self {
             body: self.body.or(outer.body),
             input: self.input.or(outer.input),
+            websocket: match (self.websocket, outer.websocket) {
+                (Some(own), Some(outer)) => Some(own.or(outer)),
+                (own, outer) => own.or(outer),
+            },
         }
     }
 
     fn add_to(self, mut description: RouteDescription) -> RouteDescription {
         if let Some(bytes) = self.body {
             description = description.with_body_limit(bytes);
+        }
+        if let Some(limits) = self.websocket {
+            description = description.with_websocket_limits(limits);
         }
         description.with_input_limits(self.input)
     }
@@ -222,6 +231,36 @@ impl Route {
         self
     }
 
+    /// The message size, pings and idle timeout of this WebSocket route, in place of its router's or the app's [`WebSocketLimits`](crate::App::websocket_limits).
+    ///
+    /// Only the limits set in `limits` are the route's own; each one left unset is taken from
+    /// the innermost router that sets it, then the app. The WebSocket attribute takes it as
+    /// `websocket_limits = WebSocketLimits::default()...`. A later call replaces an earlier one.
+    /// Only a WebSocket route has them: adding an HTTP route with them fails with
+    /// [`RouteError::WebSocketLimitsOnHttpRoute`].
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, Route, RouteError, WebSocket, WebSocketLimits};
+    ///
+    /// async fn feed(socket: WebSocket) {
+    ///     # let _ = socket;
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     // the server only sends here, so a quiet client is expected
+    ///     let quiet = WebSocketLimits::default().with_idle_timeout(None);
+    ///     App::new().routes([Route::websocket("/feed", feed).websocket_limits(quiet)])
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Self {
+        self.limits.websocket = Some(limits);
+        self
+    }
+
     pub(crate) fn nest_in(
         mut self,
         prefix: &str,
@@ -237,8 +276,9 @@ impl Route {
         self.tags.splice(0..0, tags.iter().cloned());
         self.requirements.add_route_dependencies_first(dependencies);
         // a router's body limit is for the routes that read a body, which a handshake has not
-        if self.kind == Kind::WebSocket {
-            limits.body = None;
+        match self.kind {
+            Kind::WebSocket => limits.body = None,
+            Kind::Http => limits.websocket = None,
         }
         self.limits = self.limits.or(limits);
         self

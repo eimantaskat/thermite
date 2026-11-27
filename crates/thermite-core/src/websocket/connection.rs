@@ -1,15 +1,16 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
 use http::HeaderValue;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{mpsc, oneshot};
 
+use super::driver::{Command, Handle};
 use super::handshake::{AcceptKey, accepted, requested_subprotocols};
-use super::session::{Decision, HandOver, Session, attach_session};
-use super::socket::Socket;
+use super::limits::WebSocketLimits;
+use super::session::{Decision, Session, attach_session};
 use super::{CloseCode, Message, WebSocketDisconnect};
 use crate::arguments::Arguments;
 use crate::background::Task;
@@ -71,6 +72,7 @@ pub(crate) async fn open(
     request: Request,
     arguments: Arguments,
     key: AcceptKey,
+    limits: WebSocketLimits,
 ) -> Response {
     let (decided, mut decision) = oneshot::channel();
     let (hand_over, handed_over) = oneshot::channel();
@@ -95,6 +97,7 @@ pub(crate) async fn open(
                 Session {
                     handler: running,
                     hand_over,
+                    limits,
                 },
             );
             response
@@ -126,7 +129,7 @@ pub(crate) async fn open(
 pub struct WebSocket {
     subprotocols: Vec<String>,
     decided: oneshot::Sender<Decision>,
-    handed_over: oneshot::Receiver<HandOver>,
+    handed_over: oneshot::Receiver<Handle>,
 }
 
 impl WebSocket {
@@ -163,14 +166,11 @@ impl WebSocket {
     ) -> Result<WebSocketConnection, WebSocketDisconnect> {
         let _ = self.decided.send(Decision::Accept { subprotocol });
         // the client went away before the connection was upgraded
-        let HandOver { socket, held } = self
+        let handle = self
             .handed_over
             .await
             .map_err(|_| WebSocketDisconnect::abnormal())?;
-        Ok(WebSocketConnection {
-            socket,
-            _held: held,
-        })
+        Ok(WebSocketConnection::new(handle))
     }
 
     /// Answers the handshake with `response`, like raising `HTTPException` before accepting.
@@ -191,22 +191,36 @@ impl fmt::Debug for WebSocket {
 /// An accepted WebSocket.
 ///
 /// Every call after the connection has closed answers the [`WebSocketDisconnect`] it closed with.
-/// What the handler leaves open is closed with 1000 when it returns.
+/// What the handler leaves open is closed with 1000 when it returns. The server reads, pings and
+/// times the client on its own, holding at most one message the handler has not received yet,
+/// within the route's [`WebSocketLimits`](crate::WebSocketLimits).
 pub struct WebSocketConnection {
-    // shared with the session, which closes what the handler leaves open
-    socket: Arc<Mutex<Socket>>,
-    // dropped with the connection, which tells the session the handler is done with it
-    _held: oneshot::Sender<()>,
+    commands: mpsc::Sender<Command>,
+    messages: mpsc::Receiver<Message>,
+    closed: Arc<OnceLock<WebSocketDisconnect>>,
 }
 
 impl WebSocketConnection {
+    fn new(handle: Handle) -> Self {
+        Self {
+            commands: handle.commands,
+            messages: handle.messages,
+            closed: handle.closed,
+        }
+    }
+
     /// The next message from the client.
+    ///
+    /// Dropping the call before it answers, as `select!` does, loses no message.
     ///
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed.
     pub async fn receive(&mut self) -> Result<Message, WebSocketDisconnect> {
-        self.socket.lock().await.receive().await
+        match self.messages.recv().await {
+            Some(message) => Ok(message),
+            None => Err(self.disconnect()),
+        }
     }
 
     /// The next message from the client, which must be text.
@@ -216,7 +230,12 @@ impl WebSocketConnection {
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A binary message
     /// closes it with 1003, where Starlette would fail on it.
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
-        self.socket.lock().await.receive_text().await
+        match self.receive().await? {
+            Message::Text(text) => Ok(text),
+            Message::Binary(_) => Err(self
+                .close(CloseCode::UNSUPPORTED_DATA, "expected a text message")
+                .await),
+        }
     }
 
     /// The next message from the client, which must be binary.
@@ -226,16 +245,32 @@ impl WebSocketConnection {
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A text message
     /// closes it with 1003.
     pub async fn receive_bytes(&mut self) -> Result<Bytes, WebSocketDisconnect> {
-        self.socket.lock().await.receive_bytes().await
+        match self.receive().await? {
+            Message::Binary(bytes) => Ok(bytes),
+            Message::Text(_) => Err(self
+                .close(CloseCode::UNSUPPORTED_DATA, "expected a binary message")
+                .await),
+        }
     }
 
     /// Sends a message to the client.
     ///
     /// # Errors
     ///
-    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
+    /// Returns a [`WebSocketDisconnect`] when the connection has closed, or with 1006 when the
+    /// client does not take the message within the
+    /// [ping timeout](crate::WebSocketLimits::with_ping_timeout).
     pub async fn send(&mut self, message: Message) -> Result<(), WebSocketDisconnect> {
-        self.socket.lock().await.send(message).await
+        let (reply, sent) = oneshot::channel();
+        if self
+            .commands
+            .send(Command::Send(message, reply))
+            .await
+            .is_err()
+        {
+            return Err(self.disconnect());
+        }
+        sent.await.unwrap_or_else(|_| Err(self.disconnect()))
     }
 
     /// Sends a text message to the client.
@@ -260,7 +295,24 @@ impl WebSocketConnection {
     ///
     /// A reason longer than a close frame holds is cut to fit.
     pub async fn close(&mut self, code: CloseCode, reason: &str) -> WebSocketDisconnect {
-        self.socket.lock().await.close(code, reason).await
+        let (reply, closed) = oneshot::channel();
+        if self
+            .commands
+            .send(Command::Close(code, reason.to_owned(), reply))
+            .await
+            .is_err()
+        {
+            return self.disconnect();
+        }
+        closed.await.unwrap_or_else(|_| self.disconnect())
+    }
+
+    // how the server's end recorded the close, or a lost connection if it went away first
+    fn disconnect(&self) -> WebSocketDisconnect {
+        self.closed
+            .get()
+            .cloned()
+            .unwrap_or_else(WebSocketDisconnect::abnormal)
     }
 }
 

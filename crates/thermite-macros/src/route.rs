@@ -39,6 +39,12 @@ pub(crate) fn expand(
             let method = Ident::new(method, Span::call_site());
             let handler = handler(&arguments, name);
             let docs = docs_settings(&arguments.docs, &function.attrs);
+            if let Some((setting, _)) = &arguments.limits.websocket {
+                return Err(Error::new(
+                    setting.span(),
+                    "only a WebSocket route takes WebSocket limits",
+                ));
+            }
             let limits = limit_settings(&arguments.limits);
             quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #limits #docs }
         }
@@ -46,13 +52,13 @@ pub(crate) fn expand(
             if let Some(setting) = arguments.first_response_setting {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, dependencies, scopes and input limits, since it answers no status",
+                    "a WebSocket route takes only its path, dependencies, scopes and limits, since it answers no status",
                 ));
             }
             if let Some(setting) = arguments.docs.first {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, dependencies, scopes and input limits, since it is not in the docs",
+                    "a WebSocket route takes only its path, dependencies, scopes and limits, since it is not in the docs",
                 ));
             }
             if let Some((setting, _)) = &arguments.limits.body {
@@ -112,6 +118,9 @@ fn limit_settings(settings: &LimitSettings) -> TokenStream {
     }
     if let Some((_, limits)) = &settings.input {
         calls.extend(quote!(.input_limits(#limits)));
+    }
+    if let Some((_, limits)) = &settings.websocket {
+        calls.extend(quote!(.websocket_limits(#limits)));
     }
     calls
 }
@@ -403,7 +412,7 @@ mod tests {
 
             assert_eq!(
                 error,
-                "a WebSocket route takes only its path, dependencies, scopes and input limits, since it answers no status"
+                "a WebSocket route takes only its path, dependencies, scopes and limits, since it answers no status"
             );
         }
     }
@@ -555,6 +564,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_websocket_route_takes_websocket_limits() {
+        let expanded = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", websocket_limits = WebSocketLimits::default()),
+            quote!(
+                async fn chat(socket: WebSocket) {}
+            ),
+        )
+        .unwrap()
+        .to_string();
+        let error = expand(
+            RouteKind::Method("GET"),
+            quote!("/items", websocket_limits = WebSocketLimits::default()),
+            quote!(
+                async fn read_items() {}
+            ),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            expanded.contains(". websocket_limits (WebSocketLimits :: default ())"),
+            "{expanded}"
+        );
+        assert_eq!(error, "only a WebSocket route takes WebSocket limits");
+    }
+
+    #[test]
     fn a_route_included_in_the_schema_is_not_excluded() {
         let function = quote!(
             async fn read_items() {}
@@ -586,7 +623,7 @@ mod tests {
 
         assert_eq!(
             error,
-            "a WebSocket route takes only its path, dependencies, scopes and input limits, since it is not in the docs"
+            "a WebSocket route takes only its path, dependencies, scopes and limits, since it is not in the docs"
         );
         assert!(!expanded.contains(". description"));
         assert!(!expanded.contains(". deprecated"));

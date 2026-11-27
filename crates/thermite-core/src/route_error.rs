@@ -1,9 +1,11 @@
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use http::{Method, StatusCode};
 
 use crate::description::ParameterLocation;
+use crate::websocket::WebSocketSetting;
 
 /// Why a route, router or mount could not be added.
 ///
@@ -220,6 +222,31 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// An HTTP route given [`WebSocketLimits`](crate::WebSocketLimits), which only a WebSocket route has.
+    #[error("the route {method} `{path}` has WebSocket limits, which only a WebSocket route has")]
+    WebSocketLimitsOnHttpRoute {
+        /// The method of the route being added.
+        method: Method,
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A WebSocket timeout outside the range it takes, given to a route, a router or the app.
+    #[error(
+        "the WebSocket {setting} of {timeout:?}{} is outside the range it takes, {shortest:?} to {longest:?}",
+        for_route(path.as_deref())
+    )]
+    WebSocketTimeoutOutOfRange {
+        /// The route given it, prefix included, or `None` when the limits were set for every route.
+        path: Option<String>,
+        /// The setting given the timeout.
+        setting: WebSocketSetting,
+        /// The timeout as given.
+        timeout: Duration,
+        /// The shortest the setting takes.
+        shortest: Duration,
+        /// The longest the setting takes.
+        longest: Duration,
+    },
     /// A static files mount path that does not start with `/`, or holds a parameter or an empty segment.
     #[error("the mount path `{path}` must start with `/` and hold no parameter or empty segment")]
     InvalidMountPath {
@@ -346,6 +373,11 @@ impl fmt::Display for SchemaLocation {
             Self::Response(status) => write!(formatter, "response {}", status.as_str()),
         }
     }
+}
+
+fn for_route(path: Option<&str>) -> String {
+    path.map(|path| format!(" for `{path}`"))
+        .unwrap_or_default()
 }
 
 fn allowed_types(location: ParameterLocation) -> &'static str {

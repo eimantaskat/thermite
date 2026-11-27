@@ -7,7 +7,7 @@ use http::Method;
 use thermite_core::{
     ApiServer, Contact, Docs, InputLimits, License, Middleware, MiddlewareStack, Next, OpenApi,
     Pipeline, Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls,
-    StaticFiles, Tag,
+    StaticFiles, Tag, WebSocketLimits,
 };
 use tokio::sync::OnceCell;
 
@@ -224,6 +224,36 @@ impl App {
     pub fn input_limits(mut self, limits: InputLimits) -> Self {
         self.router.set_input_limits(limits);
         self
+    }
+
+    /// Sets how large a message any WebSocket route reads, how often it pings the client, and how long the client may stay quiet.
+    ///
+    /// A route or router that sets [its own](Route::websocket_limits) limit keeps it, and takes
+    /// every limit it leaves unset from here, whether this is called before or after the route
+    /// is added. A limit unset here too is the default: 1 MiB, a ping every 20 s answered within
+    /// 20 s, and 5 minutes without a message from the client.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, RouteError, WebSocketLimits};
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().websocket_limits(
+    ///         WebSocketLimits::default()
+    ///             .with_message_size_limit(64 * 1024)
+    ///             .with_idle_timeout(Duration::from_secs(60)),
+    ///     )
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RouteError::WebSocketTimeoutOutOfRange`] for a timeout of zero or over a year.
+    pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Result<Self, RouteError> {
+        self.router.set_websocket_limits(limits)?;
+        Ok(self)
     }
 
     /// Adds a middleware, which wraps everything the app answers, the docs and 404s included, as in Starlette.

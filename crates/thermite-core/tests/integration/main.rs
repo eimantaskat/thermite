@@ -8,3 +8,4 @@ mod server_limits;
 mod support;
 mod validation;
 mod websocket;
+mod websocket_limits;

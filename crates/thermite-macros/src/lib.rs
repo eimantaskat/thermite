@@ -172,7 +172,9 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 /// returns `()` or `Result<(), WebSocketDisconnect>`. After the path, the attribute takes only
 /// `dependencies(...)`, `scopes(...)` and `input_limits = ...`, as the method attributes do,
 /// since a WebSocket answers no status of its own, reads no body and, as in FastAPI, is not in
-/// the docs.
+/// the docs. `websocket_limits = WebSocketLimits::default()...` sets its message size, pings
+/// and idle timeout, in place of its router's or the app's, as
+/// [`Route::websocket_limits`](../thermite/struct.Route.html#method.websocket_limits) does.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

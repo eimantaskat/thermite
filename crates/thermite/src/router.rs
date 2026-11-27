@@ -1,5 +1,5 @@
 use http::Method;
-use thermite_core::{InputLimits, RouteError, StaticFiles};
+use thermite_core::{InputLimits, RouteError, StaticFiles, WebSocketLimits};
 
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
@@ -136,6 +136,20 @@ impl Router {
     #[must_use]
     pub fn input_limits(mut self, limits: InputLimits) -> Self {
         self.limits.input = limits;
+        self
+    }
+
+    /// The message size, pings and idle timeout of every WebSocket route of the router, for those without [their own](Route::websocket_limits).
+    ///
+    /// Only the limits set in `limits` change, each one on its own: a route's own limit comes
+    /// first, then the innermost router's that sets it, then the app's
+    /// [`WebSocketLimits`](crate::App::websocket_limits). It reaches the routers included in
+    /// this one too; HTTP routes are left as they are. A later call replaces an earlier one, and
+    /// a timeout out of range makes including the router fail with
+    /// [`RouteError::WebSocketTimeoutOutOfRange`].
+    #[must_use]
+    pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Self {
+        self.limits.websocket = Some(limits);
         self
     }
 

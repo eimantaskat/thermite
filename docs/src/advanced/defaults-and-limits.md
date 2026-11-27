@@ -4,6 +4,7 @@ Every resource a request can make the server spend has a limit: the bytes it rea
 This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
 A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection limit of 0 `ServerError::LimitOutOfRange`.
 The connection limit and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
+The WebSocket timeouts follow the same rule when a route, router or app is set up, refused with `RouteError::WebSocketTimeoutOutOfRange`.
 
 Each exact limit that counts something, bytes or items, is tested at the limit and one past it.
 
@@ -63,9 +64,17 @@ A file is also bounded by the body limit, so a larger file needs both raised, fo
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
-| Size of a message or a frame | 16 MiB | Fixed | The connection is closed with 1009 |
+| Size of a message or a frame from the client | 1 MiB | `WebSocketLimits::with_message_size_limit` | The connection is closed with 1009 |
+| Time between pings | 20 s | `WebSocketLimits::with_ping_interval` | A ping is sent |
+| Time the client takes to answer a ping, or to take a message the server sends | 20 s | `WebSocketLimits::with_ping_timeout` | The connection is dropped without a close frame, and the handler reads 1006 |
+| Time without a message from the client | 5 minutes | `WebSocketLimits::with_idle_timeout` | The connection is closed with 1001 |
+| Messages read ahead of the handler | 1 | Fixed | Nothing more is read, and the client isn't timed, until the handler takes it |
 | Close reason | 123 bytes | Fixed, by the protocol | Cut at the last whole character that fits |
 | Time a close waits for the client's answer | 5 s | Fixed | The connection is dropped |
+
+`App::websocket_limits` sets these for every WebSocket route, and a route or router sets its own with `websocket_limits`, each limit on its own, as the input limits are; the [WebSockets](websockets.md#message-size-pings-and-idle-clients) page has an example.
+The pings and the message size are uvicorn's `ws_ping_interval`, `ws_ping_timeout` and `ws_max_size`, with a size of 1 MiB where uvicorn's is 16 MiB; uvicorn has no idle timeout.
+They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which answers pings only while it reads.
 
 ## Other defaults
 
@@ -76,6 +85,7 @@ A file is also bounded by the body limit, so a larger file needs both raised, fo
 | Smallest response [`GZipMiddleware`](middleware.md) compresses | 500 bytes | `GZipMiddleware::minimum_size` |
 | Smallest response compressed on a blocking thread | 128 KiB | `GZipMiddleware::thread_minimum_size` |
 | Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed; past it, `TestRequestError::TooManyRedirects` |
+| Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed, tungstenite's; past it the connection closes with 1009 |
 
 ## Not bounded yet
 
@@ -83,7 +93,6 @@ These have no limit of their own yet:
 
 - the time a client takes to read a response, once the app has given it;
 - the head of a request sent in the same packet as the one before it, or while that one was answered, which waits on the keep-alive timeout rather than the header read timeout;
-- how long a WebSocket may stay quiet, since there are no pings;
 - background tasks waiting to run on a connection.
 
 ## One answer for each kind of refusal
