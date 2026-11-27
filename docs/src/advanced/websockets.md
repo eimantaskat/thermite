@@ -78,14 +78,17 @@ The chat route takes `State<ChatLog>`, so the app adds one with `.state`, and th
 
 ## Message size, pings and idle clients
 
-Each WebSocket is held to three limits, which `WebSocketLimits` sets:
+Each WebSocket is held to four limits, which `WebSocketLimits` sets:
 
 - **Message size**: a message or frame from the client larger than 1 MiB closes the connection with 1009, "message too big". What the server sends is not held to it.
 - **Pings**: every 20 s the server pings the client, as uvicorn does. A client that doesn't answer within 20 s, or doesn't take a message the server sends within that time, is taken to be gone: the connection is dropped without a close frame, and the handler reads 1006.
 - **Idle timeout**: a client that sends no message for 5 minutes is closed with 1001, "going away". Pings and their answers don't count, and neither does what the server sends.
+- **Unread timeout**: a message from the client that the handler doesn't take within 5 minutes closes the connection with 1011, "internal error".
 
 The server reads, pings and times the client on its own, whether or not the handler is waiting in `receive`.
-It reads at most one message ahead of the handler; while that message waits for the handler, the client isn't timed.
+It reads at most one message ahead of the handler; while that message waits for the handler, nothing more is read and the client isn't pinged or timed.
+The unread timeout bounds that wait, so a handler that only sends can't be left holding a client that sent it one message and went away.
+A handler that takes longer than that between two calls to `receive` raises it.
 
 The app above lowers the message size to 64 KiB for every WebSocket route with `App::websocket_limits`.
 A route that only sends, like this one, expects a quiet client, so it turns the idle timeout off:

@@ -145,8 +145,43 @@ fn a_timeout_out_of_range_is_refused_where_it_is_set() {
     ));
     assert!(matches!(
         on_a_router,
-        Err(RouteError::WebSocketTimeoutOutOfRange { path: Some(path), .. }) if path == "/feeds/one"
+        Err(RouteError::WebSocketTimeoutOutOfRange { path: None, .. })
     ));
+}
+
+#[test]
+fn a_router_timeout_out_of_range_is_refused_though_no_route_takes_it() {
+    let zero = WebSocketLimits::default().with_idle_timeout(Duration::ZERO);
+    let own = WebSocketLimits::default().with_idle_timeout(Duration::from_secs(1));
+
+    let http_only = App::new().include_router(Router::new().websocket_limits(zero).route(
+        Method::GET,
+        "/page",
+        read,
+    ));
+    let overridden = App::new().include_router(
+        Router::new()
+            .websocket_limits(zero)
+            .routes([Route::websocket("/feed", echo).websocket_limits(own)]),
+    );
+    let nested = App::new().include_router(
+        Router::new()
+            .prefix("/outer")
+            .include_router(Router::new().websocket_limits(zero)),
+    );
+    let empty = App::new().include_router(Router::new());
+
+    for refused in [http_only, overridden, nested] {
+        assert!(matches!(
+            refused,
+            Err(RouteError::WebSocketTimeoutOutOfRange {
+                path: None,
+                setting: WebSocketSetting::IdleTimeout,
+                ..
+            })
+        ));
+    }
+    assert!(empty.is_ok());
 }
 
 #[tokio::test]

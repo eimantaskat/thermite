@@ -188,7 +188,7 @@ impl Router {
     /// Returns [`RouteError::WebSocketTimeoutOutOfRange`] for a timeout of zero or over a year,
     /// leaving the router's limits as they were.
     pub fn set_websocket_limits(&mut self, limits: WebSocketLimits) -> Result<(), RouteError> {
-        check_websocket_limits(&limits, None)?;
+        limits.check()?;
         self.websocket_limits = limits;
         for route in self.websockets.values_mut() {
             route.websocket_limits.resolve(limits);
@@ -520,6 +520,27 @@ fn malformed(error: InputError) -> Response {
     HttpError::new(error.status(), error.to_string()).into_response()
 }
 
+impl WebSocketLimits {
+    /// Checks the limits as a route, router or app does when it is given them, for a front-end that holds them before then.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RouteError::WebSocketTimeoutOutOfRange`], with no path, for a timeout of zero
+    /// or over a year.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite_core::WebSocketLimits;
+    ///
+    /// assert!(WebSocketLimits::default().check().is_ok());
+    /// assert!(WebSocketLimits::default().with_ping_interval(Duration::ZERO).check().is_err());
+    /// ```
+    pub fn check(&self) -> Result<(), RouteError> {
+        check_websocket_limits(self, None)
+    }
+}
+
 fn check_websocket_limits(limits: &WebSocketLimits, path: Option<&str>) -> Result<(), RouteError> {
     match limits.out_of_range() {
         None => Ok(()),
@@ -579,7 +600,7 @@ mod tests {
             concat!(
                 "Router { routes: [POST /items], websockets: [], mounts: [], ",
                 "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, ",
-                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset }, ",
+                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
                 "has_body_limits: false }"
             )
         );
@@ -608,7 +629,7 @@ mod tests {
             concat!(
                 "Router { routes: [], websockets: [], mounts: [], ",
                 "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, ",
-                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset }, ",
+                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
                 "has_body_limits: false }"
             )
         );

@@ -277,7 +277,7 @@ impl WebSocketConnection {
     ///
     /// # Errors
     ///
-    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
+    /// As [`send`](Self::send).
     pub async fn send_text(&mut self, text: impl Into<String>) -> Result<(), WebSocketDisconnect> {
         self.send(Message::Text(text.into())).await
     }
@@ -286,7 +286,7 @@ impl WebSocketConnection {
     ///
     /// # Errors
     ///
-    /// Returns a [`WebSocketDisconnect`] when the connection has closed.
+    /// As [`send`](Self::send).
     pub async fn send_bytes(&mut self, bytes: impl Into<Bytes>) -> Result<(), WebSocketDisconnect> {
         self.send(Message::Binary(bytes.into())).await
     }

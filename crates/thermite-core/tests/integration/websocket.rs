@@ -457,7 +457,8 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
             "Router { routes: [GET /chat], websockets: [GET /chat], mounts: [], ",
             "limits: InputLimits { query_parameters: None, form_fields: None, files: None, ",
             "field_size: None, file_size: None }, websocket_limits: WebSocketLimits { ",
-            "message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset }, ",
+            "message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, ",
+            "unread_timeout: Unset }, ",
             "has_body_limits: false }"
         )
     );

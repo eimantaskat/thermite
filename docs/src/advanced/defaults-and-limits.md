@@ -69,11 +69,12 @@ A file is also bounded by the body limit, so a larger file needs both raised, fo
 | Time the client takes to answer a ping, or to take a message the server sends | 20 s | `WebSocketLimits::with_ping_timeout` | The connection is dropped without a close frame, and the handler reads 1006 |
 | Time without a message from the client | 5 minutes | `WebSocketLimits::with_idle_timeout` | The connection is closed with 1001 |
 | Messages read ahead of the handler | 1 | Fixed | Nothing more is read, and the client isn't timed, until the handler takes it |
+| Time a message read from the client waits for the handler to take it | 5 minutes | `WebSocketLimits::with_unread_timeout` | The connection is closed with 1011 |
 | Close reason | 123 bytes | Fixed, by the protocol | Cut at the last whole character that fits |
 | Time a close waits for the client's answer | 5 s | Fixed | The connection is dropped |
 
 `App::websocket_limits` sets these for every WebSocket route, and a route or router sets its own with `websocket_limits`, each limit on its own, as the input limits are; the [WebSockets](websockets.md#message-size-pings-and-idle-clients) page has an example.
-The pings and the message size are uvicorn's `ws_ping_interval`, `ws_ping_timeout` and `ws_max_size`, with a size of 1 MiB where uvicorn's is 16 MiB; uvicorn has no idle timeout.
+The pings and the message size are uvicorn's `ws_ping_interval`, `ws_ping_timeout` and `ws_max_size`, with a size of 1 MiB where uvicorn's is 16 MiB; uvicorn has no idle or unread timeout.
 They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which answers pings only while it reads.
 
 ## Other defaults

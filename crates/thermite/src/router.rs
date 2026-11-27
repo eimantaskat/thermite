@@ -41,6 +41,8 @@ pub struct Router {
     limits: RouteLimits,
     routes: Vec<Route>,
     mounts: Vec<Mount>,
+    // from a router included in this one, reported when this one is included in the app
+    invalid: Option<RouteError>,
 }
 
 // checked as it is nested, since the joined path could no longer tell a missing slash from a prefix
@@ -145,8 +147,8 @@ impl Router {
     /// first, then the innermost router's that sets it, then the app's
     /// [`WebSocketLimits`](crate::App::websocket_limits). It reaches the routers included in
     /// this one too; HTTP routes are left as they are. A later call replaces an earlier one, and
-    /// a timeout out of range makes including the router fail with
-    /// [`RouteError::WebSocketTimeoutOutOfRange`].
+    /// a timeout out of range makes including the router in the app fail with
+    /// [`RouteError::WebSocketTimeoutOutOfRange`], whether or not a route takes it.
     #[must_use]
     pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Self {
         self.limits.websocket = Some(limits);
@@ -272,12 +274,15 @@ impl Router {
     /// Nests `router` inside this one, its routes under both prefixes, with both sets of tags and dependencies.
     #[must_use]
     pub fn include_router(mut self, router: Router) -> Self {
-        let (included, mounts) = router.into_parts();
+        let (included, mounts, invalid) = router.into_parts();
         self.mounts.extend(mounts);
+        self.invalid = self.invalid.or(invalid);
         self.routes(included)
     }
 
-    pub(crate) fn into_parts(self) -> (impl Iterator<Item = Route>, Vec<Mount>) {
+    pub(crate) fn into_parts(
+        self,
+    ) -> (impl Iterator<Item = Route>, Vec<Mount>, Option<RouteError>) {
         let Self {
             prefix,
             tags,
@@ -286,7 +291,13 @@ impl Router {
             limits,
             routes,
             mounts,
+            invalid,
         } = self;
+        let invalid = invalid.or_else(|| {
+            limits
+                .websocket
+                .and_then(|websocket| websocket.check().err())
+        });
         let mounts = mounts
             .into_iter()
             .map(|mount| mount.nest_in(&prefix))
@@ -294,6 +305,6 @@ impl Router {
         let routes = routes
             .into_iter()
             .map(move |route| route.nest_in(&prefix, &tags, &dependencies, &scopes, limits));
-        (routes, mounts)
+        (routes, mounts, invalid)
     }
 }

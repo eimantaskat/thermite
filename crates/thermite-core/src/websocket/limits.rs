@@ -6,6 +6,7 @@ const DEFAULT_MESSAGE_SIZE_LIMIT: usize = 1024 * 1024;
 const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(20);
 const DEFAULT_PING_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+const DEFAULT_UNREAD_TIMEOUT: Duration = Duration::from_mins(5);
 // a zero interval or timeout would fire before anything could happen
 pub(crate) const SHORTEST_TIMEOUT: Duration = Duration::from_nanos(1);
 // a deadline is the current time plus the timeout, which overflows the clock far enough out
@@ -18,7 +19,9 @@ pub(crate) const LONGEST_TIMEOUT: Duration = Duration::from_hours(365 * 24);
 /// the server sends within it, is dropped, and the handler reads 1006. A client that sends no
 /// message for the [idle timeout](Self::with_idle_timeout) is closed with 1001, and one that
 /// sends a message larger than the [size limit](Self::with_message_size_limit) with 1009.
-/// While a message the server has read waits for the handler, the client is not timed.
+/// While a message the server has read waits for the handler, the client is not timed; one
+/// the handler leaves for the [unread timeout](Self::with_unread_timeout) closes the connection
+/// with 1011.
 ///
 /// A set records which limits were given: one left unset is the default where nothing else
 /// sets it, and is taken from another set by [`or`](Self::or), as a route takes the limits it
@@ -42,6 +45,7 @@ pub struct WebSocketLimits {
     ping_interval: Timeout,
     ping_timeout: Timeout,
     idle_timeout: Timeout,
+    unread_timeout: Timeout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -91,6 +95,7 @@ impl WebSocketLimits {
             ping_interval: self.ping_interval.or(outer.ping_interval),
             ping_timeout: self.ping_timeout.or(outer.ping_timeout),
             idle_timeout: self.idle_timeout.or(outer.idle_timeout),
+            unread_timeout: self.unread_timeout.or(outer.unread_timeout),
         }
     }
 
@@ -130,6 +135,17 @@ impl WebSocketLimits {
         self
     }
 
+    /// How long a message the server has read from the client may wait for the handler to take it, 5 minutes by default; past it the connection is closed with 1011.
+    ///
+    /// While it waits, nothing more is read and the client is neither pinged nor timed, so a
+    /// handler that stopped receiving would otherwise hold the connection for good. `None` waits
+    /// as long as the handler takes.
+    #[must_use]
+    pub fn with_unread_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.unread_timeout = Timeout::Set(timeout.into());
+        self
+    }
+
     /// The largest message or frame read from the client, in bytes.
     #[must_use]
     pub const fn message_size_limit(&self) -> usize {
@@ -157,12 +173,19 @@ impl WebSocketLimits {
         self.idle_timeout.or_default(DEFAULT_IDLE_TIMEOUT)
     }
 
+    /// How long a message read from the client may wait for the handler, or `None` for as long as it takes.
+    #[must_use]
+    pub const fn unread_timeout(&self) -> Option<Duration> {
+        self.unread_timeout.or_default(DEFAULT_UNREAD_TIMEOUT)
+    }
+
     // the first timeout outside the range a deadline can be set from
     pub(crate) fn out_of_range(&self) -> Option<(WebSocketSetting, Duration)> {
         [
             (WebSocketSetting::PingInterval, self.ping_interval()),
             (WebSocketSetting::PingTimeout, self.ping_timeout()),
             (WebSocketSetting::IdleTimeout, self.idle_timeout()),
+            (WebSocketSetting::UnreadTimeout, self.unread_timeout()),
         ]
         .into_iter()
         .find_map(|(setting, timeout)| {
@@ -182,6 +205,8 @@ pub enum WebSocketSetting {
     PingTimeout,
     /// [`WebSocketLimits::with_idle_timeout`].
     IdleTimeout,
+    /// [`WebSocketLimits::with_unread_timeout`].
+    UnreadTimeout,
 }
 
 impl WebSocketSetting {
@@ -192,6 +217,7 @@ impl WebSocketSetting {
             Self::PingInterval => "ping_interval",
             Self::PingTimeout => "ping_timeout",
             Self::IdleTimeout => "idle_timeout",
+            Self::UnreadTimeout => "unread_timeout",
         }
     }
 }
@@ -207,13 +233,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_a_mebibyte_uvicorn_pings_and_five_quiet_minutes() {
+    fn defaults_to_a_mebibyte_uvicorn_pings_and_five_quiet_or_unread_minutes() {
         let limits = WebSocketLimits::default();
 
         assert_eq!(limits.message_size_limit(), 1024 * 1024);
         assert_eq!(limits.ping_interval(), Some(Duration::from_secs(20)));
         assert_eq!(limits.ping_timeout(), Some(Duration::from_secs(20)));
         assert_eq!(limits.idle_timeout(), Some(Duration::from_secs(300)));
+        assert_eq!(limits.unread_timeout(), Some(Duration::from_secs(300)));
     }
 
     #[test]
@@ -222,12 +249,14 @@ mod tests {
             .with_message_size_limit(1)
             .with_ping_interval(Duration::from_secs(2))
             .with_ping_timeout(Duration::from_secs(3))
-            .with_idle_timeout(Duration::from_secs(4));
+            .with_idle_timeout(Duration::from_secs(4))
+            .with_unread_timeout(Duration::from_secs(5));
 
         assert_eq!(limits.message_size_limit(), 1);
         assert_eq!(limits.ping_interval(), Some(Duration::from_secs(2)));
         assert_eq!(limits.ping_timeout(), Some(Duration::from_secs(3)));
         assert_eq!(limits.idle_timeout(), Some(Duration::from_secs(4)));
+        assert_eq!(limits.unread_timeout(), Some(Duration::from_secs(5)));
     }
 
     #[test]
@@ -235,11 +264,13 @@ mod tests {
         let limits = WebSocketLimits::default()
             .with_ping_interval(None)
             .with_ping_timeout(None)
-            .with_idle_timeout(None);
+            .with_idle_timeout(None)
+            .with_unread_timeout(None);
 
         assert_eq!(limits.ping_interval(), None);
         assert_eq!(limits.ping_timeout(), None);
         assert_eq!(limits.idle_timeout(), None);
+        assert_eq!(limits.unread_timeout(), None);
         assert_eq!(limits.out_of_range(), None);
     }
 
@@ -311,7 +342,14 @@ mod tests {
                 .out_of_range(),
             Some((WebSocketSetting::IdleTimeout, Duration::MAX))
         );
+        assert_eq!(
+            WebSocketLimits::default()
+                .with_unread_timeout(Duration::ZERO)
+                .out_of_range(),
+            Some((WebSocketSetting::UnreadTimeout, Duration::ZERO))
+        );
         assert_eq!(WebSocketSetting::IdleTimeout.to_string(), "idle_timeout");
+        assert_eq!(WebSocketSetting::UnreadTimeout.as_str(), "unread_timeout");
         assert_eq!(WebSocketSetting::PingInterval.as_str(), "ping_interval");
     }
 }

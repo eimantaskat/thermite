@@ -504,7 +504,10 @@ impl App {
     ///
     /// Returns the [`RouteError`] of the first route or mount that cannot be added.
     pub fn include_router(self, router: Router) -> Result<Self, RouteError> {
-        let (included, mounts) = router.into_parts();
+        let (included, mounts, invalid) = router.into_parts();
+        if let Some(error) = invalid {
+            return Err(error);
+        }
         mounts
             .into_iter()
             .try_fold(self.routes(included)?, |app, mount| match mount.invalid {

@@ -72,7 +72,11 @@ impl Driver {
             }
             let open = !self.socket.is_closed();
             let reading = open && self.room.is_some();
-            let due = self.clock.next();
+            let due = if reading {
+                self.clock.next()
+            } else {
+                self.clock.unread_due()
+            };
             tokio::select! {
                 code = &mut handler, if finished.is_none() => finished = Some(code),
                 command = self.commands.recv(), if !released => match command {
@@ -88,7 +92,7 @@ impl Driver {
                     None => self.messages = None,
                 },
                 event = self.socket.next(), if reading => self.read(event),
-                due = sleep_until(due), if reading => self.on_due(due).await,
+                due = sleep_until(due), if open => self.on_due(due).await,
                 () = self.shutdown.requested(), if open => {
                     // like uvicorn, which closes every WebSocket when it shuts down, whatever its handler is doing
                     self.socket.close(CloseCode::SERVICE_RESTART, "").await;
@@ -119,6 +123,7 @@ impl Driver {
             Event::Message(message) => {
                 if let Some(room) = self.room.take() {
                     room.send(message);
+                    self.clock.waiting(Instant::now());
                 }
             }
             Event::Pong => self.clock.answered(),
@@ -135,6 +140,10 @@ impl Driver {
             Due::Quiet => {
                 self.socket.close(CloseCode::GOING_AWAY, "").await;
             }
+            Due::Unread => {
+                tracing::debug!("closing a WebSocket whose handler did not take a message");
+                self.socket.close(CloseCode::INTERNAL_ERROR, "").await;
+            }
             Due::Ping => {
                 self.clock.pinged(Instant::now());
                 let _ = self.write(Write::Ping).await;
@@ -144,17 +153,21 @@ impl Driver {
 
     // a client that doesn't take what is written within the ping timeout is taken to be gone, as one that doesn't answer a ping is
     async fn write(&mut self, write: Write) -> Result<(), WebSocketDisconnect> {
-        let deadline = self.clock.write_deadline(Instant::now());
-        let writing = async {
+        let started = Instant::now();
+        let socket = &mut self.socket;
+        let writing = async move {
             match write {
-                Write::Message(message) => self.socket.send(message).await,
-                Write::Ping => self.socket.ping().await,
+                Write::Message(message) => socket.send(message).await,
+                Write::Ping => socket.ping().await,
             }
         };
-        let Some(deadline) = deadline else {
-            return writing.await;
+        let written = match self.clock.write_deadline(started) {
+            Some(deadline) => timeout_at(deadline, writing).await.ok(),
+            None => Some(writing.await),
         };
-        if let Ok(written) = timeout_at(deadline, writing).await {
+        // nothing the client sent is read meanwhile, so an answer or a message waiting unread counts as on time
+        self.clock.unread_for(started.elapsed());
+        if let Some(written) = written {
             return written;
         }
         tracing::debug!("dropping a WebSocket whose client stopped reading");
@@ -191,17 +204,21 @@ enum Due {
     Gone,
     // no message in time
     Quiet,
+    // the handler left a message untaken
+    Unread,
 }
 
-// when the client is next pinged, has to answer by, and has to send a message by
+// when the client is next pinged, has to answer by and has to send a message by, and when the handler has to take one
 #[derive(Debug)]
 struct Clock {
     ping_interval: Option<Duration>,
     ping_timeout: Option<Duration>,
     idle_timeout: Option<Duration>,
+    unread_timeout: Option<Duration>,
     next_ping: Option<Instant>,
     answer_by: Option<Instant>,
     quiet_until: Option<Instant>,
+    taken_by: Option<Instant>,
 }
 
 impl Clock {
@@ -210,9 +227,11 @@ impl Clock {
             ping_interval: limits.ping_interval(),
             ping_timeout: limits.ping_timeout(),
             idle_timeout: limits.idle_timeout(),
+            unread_timeout: limits.unread_timeout(),
             next_ping: None,
             answer_by: None,
             quiet_until: None,
+            taken_by: None,
         };
         clock.restart(Instant::now());
         clock
@@ -223,6 +242,17 @@ impl Clock {
         self.next_ping = self.ping_interval.map(|interval| now + interval);
         self.answer_by = None;
         self.quiet_until = self.idle_timeout.map(|timeout| now + timeout);
+        self.taken_by = None;
+    }
+
+    // a message read from the client now waits for the handler
+    fn waiting(&mut self, now: Instant) {
+        self.taken_by = self.unread_timeout.map(|timeout| now + timeout);
+    }
+
+    // the one thing timed while a message waits for the handler
+    fn unread_due(&self) -> Option<(Instant, Due)> {
+        Some((self.taken_by?, Due::Unread))
     }
 
     fn pinged(&mut self, now: Instant) {
@@ -232,6 +262,16 @@ impl Clock {
 
     fn answered(&mut self) {
         self.answer_by = None;
+    }
+
+    // the client was not read for `elapsed`, which is not held against it
+    fn unread_for(&mut self, elapsed: Duration) {
+        for deadline in [&mut self.answer_by, &mut self.quiet_until]
+            .into_iter()
+            .flatten()
+        {
+            *deadline += elapsed;
+        }
     }
 
     // one ping waits for its answer before the next is sent
@@ -324,6 +364,55 @@ mod tests {
             .with_ping_timeout(None)
             .with_idle_timeout(None);
         let clock = Clock::new(&limits);
+
+        assert_eq!(clock.next(), None);
+    }
+
+    #[test]
+    fn time_the_client_is_not_read_moves_its_answer_and_idle_deadlines_but_not_the_next_ping() {
+        let (mut clock, start) = clock(20, 20, 30);
+        clock.pinged(start + SECOND * 20);
+
+        clock.unread_for(SECOND * 15);
+
+        assert_eq!(clock.next(), Some((start + SECOND * 45, Due::Quiet)));
+        clock.answered();
+        assert_eq!(clock.next(), Some((start + SECOND * 40, Due::Ping)));
+    }
+
+    #[test]
+    fn a_waiting_message_is_due_at_the_unread_timeout_until_the_handler_takes_it() {
+        let limits = WebSocketLimits::default().with_unread_timeout(SECOND * 7);
+        let mut clock = Clock::new(&limits);
+        let start = Instant::now();
+        assert_eq!(clock.unread_due(), None);
+
+        clock.waiting(start);
+        assert_eq!(clock.unread_due(), Some((start + SECOND * 7, Due::Unread)));
+
+        clock.restart(start + SECOND);
+        assert_eq!(clock.unread_due(), None);
+    }
+
+    #[test]
+    fn without_an_unread_timeout_a_waiting_message_is_never_due() {
+        let limits = WebSocketLimits::default().with_unread_timeout(None);
+        let mut clock = Clock::new(&limits);
+
+        clock.waiting(Instant::now());
+
+        assert_eq!(clock.unread_due(), None);
+    }
+
+    #[test]
+    fn time_not_read_leaves_timers_that_are_off_off() {
+        let limits = WebSocketLimits::default()
+            .with_ping_interval(None)
+            .with_ping_timeout(None)
+            .with_idle_timeout(None);
+        let mut clock = Clock::new(&limits);
+
+        clock.unread_for(SECOND);
 
         assert_eq!(clock.next(), None);
     }

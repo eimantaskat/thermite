@@ -268,6 +268,73 @@ async fn a_message_waiting_for_the_handler_holds_off_the_timeouts() -> TestResul
 }
 
 #[tokio::test]
+async fn a_message_the_handler_leaves_past_the_unread_timeout_closes_with_1011() -> TestResult {
+    let (report, mut codes) = mpsc::unbounded_channel();
+    let limits = WebSocketLimits::default()
+        .with_ping_interval(None)
+        .with_idle_timeout(None)
+        .with_unread_timeout(SHORT);
+    let router = limited(
+        limits,
+        move |_: Request, _: Arguments, socket: WebSocket| {
+            let report = report.clone();
+            async move {
+                let Ok(mut connection) = socket.accept().await else {
+                    return;
+                };
+                // only sends, so a message from the client is never taken
+                sleep(SHORT * 6).await;
+                if let Err(ended) = connection.send_text("late").await {
+                    let _ = report.send(ended.code());
+                }
+            }
+        },
+    )?;
+    let mut socket = connect(router).await?;
+
+    socket.send(Message::Text("unwanted".to_owned())).await?;
+    let closed = timeout(TEST_TIMEOUT, socket.receive())
+        .await?
+        .err()
+        .ok_or("still open")?;
+
+    assert_eq!(closed.code(), CloseCode::INTERNAL_ERROR);
+    assert_eq!(reported(&mut codes).await?, CloseCode::INTERNAL_ERROR);
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_an_unread_timeout_a_message_waits_for_the_handler() -> TestResult {
+    let (report, mut received) = mpsc::unbounded_channel();
+    let limits = WebSocketLimits::default()
+        .with_ping_interval(None)
+        .with_idle_timeout(None)
+        .with_unread_timeout(None);
+    let router = limited(
+        limits,
+        move |_: Request, _: Arguments, socket: WebSocket| {
+            let report = report.clone();
+            async move {
+                let Ok(mut connection) = socket.accept().await else {
+                    return;
+                };
+                sleep(SHORT * 6).await;
+                let _ = report.send(connection.receive().await);
+            }
+        },
+    )?;
+    let mut socket = connect(router).await?;
+
+    socket.send(Message::Text("first".to_owned())).await?;
+    let first = timeout(TEST_TIMEOUT, received.recv())
+        .await?
+        .ok_or("nothing received")?;
+
+    assert_eq!(first, Ok(Message::Text("first".to_owned())));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_receive_dropped_by_select_loses_no_message() -> TestResult {
     let router = limited(
         WebSocketLimits::default(),
