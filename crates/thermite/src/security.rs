@@ -27,20 +27,19 @@ pub trait SecurityScheme: Sized + Send {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidCredentials`] for basic credentials that do not decode.
+    /// Returns [`InvalidCredentials`] for basic credentials that do not decode, or credentials
+    /// sent more than once.
     fn authenticate(request: &Request) -> Result<Option<Self>, InvalidCredentials>;
 
     /// The credentials the request carries for this scheme.
     ///
     /// # Errors
     ///
-    /// Returns [`NotAuthenticated`], FastAPI's 401, when there are none or they do not decode.
+    /// Returns [`NotAuthenticated`], FastAPI's 401, when there are none or they are invalid.
     fn require(request: &Request) -> Result<Self, NotAuthenticated> {
         match Self::authenticate(request) {
             Ok(Some(credentials)) => Ok(credentials),
-            Ok(None) | Err(InvalidCredentials) => {
-                Err(NotAuthenticated(Self::scheme().not_authenticated()))
-            }
+            Ok(None) | Err(_) => Err(NotAuthenticated(Self::scheme().not_authenticated())),
         }
     }
 }
@@ -59,7 +58,7 @@ impl IntoResponse for NotAuthenticated {
     }
 }
 
-// like `auto_error=False`, missing credentials are none, while basic credentials that do not decode are still refused
+// like `auto_error=False`, missing credentials are none, while invalid ones are still refused
 impl<Scheme: SecurityScheme> FromRequest for Option<Scheme> {
     type Rejection = HttpError;
 
@@ -73,7 +72,7 @@ impl<Scheme: SecurityScheme> FromRequest for Option<Scheme> {
     ) -> impl Future<Output = Result<Self, HttpError>> + Send {
         ready(
             Scheme::authenticate(request)
-                .map_err(|InvalidCredentials| Scheme::scheme().not_authenticated()),
+                .map_err(|_: InvalidCredentials| Scheme::scheme().not_authenticated()),
         )
     }
 }

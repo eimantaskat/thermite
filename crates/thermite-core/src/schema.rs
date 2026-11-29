@@ -73,9 +73,10 @@ pub enum UnknownFields {
     /// The key fails as with `Forbid`, and the route's [`BodyDecoder`](crate::BodyDecoder) refuses it too.
     ///
     /// A JSON body then keeps its decoder, which `Forbid` alone gives up so that validation can
-    /// refuse the key. Set it only when the decoder refuses every key such an object does not
-    /// declare, as serde does with `#[serde(deny_unknown_fields)]`; otherwise a decoded body lets
-    /// them through.
+    /// refuse the key, and `Ignore` gives up so that validation can refuse a repeated one. Set it
+    /// only when the decoder refuses every key such an object does not declare, and a field
+    /// sent twice, as serde does with `#[serde(deny_unknown_fields)]`; otherwise a decoded body
+    /// lets them through.
     DecoderForbids,
 }
 
@@ -482,19 +483,18 @@ impl Schema {
         }
     }
 
-    // what a decoder can't vouch for: constraints, and dates and times, which serde's date types read more loosely than RFC 3339
+    // what a decoder can't vouch for: constraints; dates and times, which serde's date types read more loosely than RFC 3339; and keys serde doesn't check for repeats, those of a map or any value, and those an object ignores
     pub(crate) fn needs_validation(&self) -> bool {
         self.constraints
             .as_deref()
             .is_some_and(Constraints::need_validation)
             || match &self.kind {
-                Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
-                    items.needs_validation()
-                }
+                Kind::Array(items) | Kind::Set(items) => items.needs_validation(),
                 Kind::Object { fields, .. } => {
-                    fields.iter().any(|field| field.schema.needs_validation())
+                    self.on_unknown_fields() != UnknownFields::DecoderForbids
+                        || fields.iter().any(|field| field.schema.needs_validation())
                 }
-                Kind::Date | Kind::Time | Kind::DateTime(_) => true,
+                Kind::Date | Kind::Time | Kind::DateTime(_) | Kind::Map(_) | Kind::Any => true,
                 _ => false,
             }
     }

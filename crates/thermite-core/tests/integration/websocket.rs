@@ -1169,10 +1169,45 @@ async fn a_websocket_route_reads_its_handshake_query_under_its_own_input_limits(
         Ok(router)
     };
 
-    let past_limit = denied(limited()?, handshake("/ws?q=a&q=b&q=c")).await?;
-    let at_limit = connect(limited()?, handshake("/ws?q=a&q=b")).await;
+    let past_limit = denied(limited()?, handshake("/ws?q=a&r=b&s=c")).await?;
+    let at_limit = connect(limited()?, handshake("/ws?q=a&r=b")).await;
 
     assert_eq!(past_limit.status(), StatusCode::FORBIDDEN);
     assert!(at_limit.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_handshake_with_a_second_cookie_header_answers_400() -> TestResult {
+    let mut request = handshake("/ws");
+    for cookie in ["a=1", "b=2"] {
+        request
+            .headers_mut()
+            .append("cookie", http::HeaderValue::from_static(cookie));
+    }
+
+    let response = denied(router(echo)?, request).await?;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_handshake_repeating_a_single_query_parameter_answers_403() -> TestResult {
+    let route = || -> Result<Router, RouteError> {
+        let mut router = Router::new();
+        router.websocket(
+            RouteDescription::new(Method::GET, "/ws")
+                .parameter(Parameter::query("q", Schema::string())),
+            echo,
+        )?;
+        Ok(router)
+    };
+
+    let repeated = denied(route()?, handshake("/ws?q=a&q=b")).await?;
+    let once = connect(route()?, handshake("/ws?q=a")).await;
+
+    assert_eq!(repeated.status(), StatusCode::FORBIDDEN);
+    assert!(once.is_ok());
     Ok(())
 }

@@ -18,7 +18,8 @@ use crate::arguments::Arguments;
 use crate::description::{BodyEncoding, Parameter, ParameterLocation};
 use crate::handler::Request;
 use crate::parse::{
-    InputError, InputLimits, Pairs, TooManyPairs, decode_latin1, parse_cookies, parse_query,
+    InputError, InputLimits, Pairs, TooManyPairs, decode_latin1, parse_cookies, parse_json,
+    parse_query,
 };
 use crate::schema::{Field, Source};
 use crate::upload::{UploadedFile, UploadedFiles};
@@ -126,7 +127,7 @@ pub(super) fn extract_arguments(
         .parameters
         .iter()
         .any(|parameter| parameter.location() == ParameterLocation::Cookie);
-    // like Starlette, only the first Cookie header is read
+    // the router refuses a second Cookie header before this
     let cookie_header = request
         .headers()
         .get(COOKIE)
@@ -145,11 +146,11 @@ pub(super) fn extract_arguments(
                 ParameterLocation::Header => parameter
                     .header_name()
                     .and_then(|header_name| header_input(parameter, header_name, request)),
-                ParameterLocation::Cookie => cookies
-                    .iter()
-                    .rev()
-                    .find(|(found, _)| *found == name)
-                    .map(|(_, value)| Value::from(value.as_ref())),
+                ParameterLocation::Cookie => once_or_repeated(
+                    cookies.iter().filter(|(found, _)| *found == name),
+                    |_| true,
+                    |(_, value)| Value::from(value.as_ref()),
+                ),
             };
             validate_parameter(parameter, input)
         }))
@@ -283,7 +284,7 @@ fn query_input(parameter: &Parameter, query: &[(Cow<'_, str>, Cow<'_, str>)]) ->
     )
 }
 
-// a list collects every value of a repeated name that `keep_item` keeps, a single value the last one like Starlette, if `keep_single` keeps it
+// a list collects every value of a repeated name that `keep_item` keeps, a single value is the one sent if `keep_single` keeps it
 fn named_values<V>(
     pairs: &[(Cow<'_, str>, V)],
     field: &Field,
@@ -291,27 +292,43 @@ fn named_values<V>(
     keep_single: impl Fn(&V) -> bool,
     keep_item: impl Fn(&V) -> bool,
 ) -> Option<Value> {
-    let mut values = pairs
+    let values = pairs
         .iter()
         .filter(|(found, _)| found == field.name())
         .map(|(_, value)| value);
     if field.schema().is_array() {
         list(values.filter(|value| keep_item(value)).map(to_value))
     } else {
-        values
-            .next_back()
-            .filter(|value| keep_single(value))
-            .map(to_value)
+        once_or_repeated(values, |value| keep_single(value), to_value)
     }
 }
 
-// a list collects every header of the name, a single value takes the first one like Starlette
+// a single value sent once, if `keep` keeps it; sent more than once, every value, as a list that validation refuses where one value is expected
+fn once_or_repeated<V>(
+    mut values: impl Iterator<Item = V>,
+    keep: impl Fn(&V) -> bool,
+    to_value: impl Fn(V) -> Value,
+) -> Option<Value> {
+    let first = values.next()?;
+    match values.next() {
+        None => keep(&first).then(|| to_value(first)),
+        Some(second) => Some(Value::Array(
+            [first, second]
+                .into_iter()
+                .chain(values)
+                .map(to_value)
+                .collect(),
+        )),
+    }
+}
+
+// a list collects every header of the name, as does a single value sent more than once
 fn header_input(
     parameter: &Parameter,
     header_name: &HeaderName,
     request: &Request,
 ) -> Option<Value> {
-    let mut values = request
+    let values = request
         .headers()
         .get_all(header_name)
         .iter()
@@ -319,7 +336,7 @@ fn header_input(
     if parameter.field().schema().is_array() {
         list(values)
     } else {
-        values.next()
+        once_or_repeated(values, |_| true, |value| value)
     }
 }
 
@@ -342,7 +359,7 @@ fn parse_body(body: &[u8], is_json: bool) -> Result<Option<Value>, Vec<Validatio
             String::from_utf8_lossy(body).into_owned(),
         )));
     }
-    serde_json::from_slice(body)
+    parse_json(body)
         .map(Some)
         .map_err(|error| vec![json_invalid(body, &error)])
 }
@@ -675,18 +692,58 @@ mod tests {
         );
     }
 
+    fn repeated(location: Value, values: Value) -> ValidationError {
+        ValidationError::at(ErrorKind::MultipleValues, location, values)
+    }
+
     #[test]
-    fn a_repeated_form_field_takes_the_last_value_like_starlette() {
-        let description = with_form([Field::new("name", Schema::string())]);
+    fn refuses_a_single_form_field_sent_twice_even_empty() {
+        let description = with_form([
+            Field::new("name", Schema::string()),
+            Field::new("count", Schema::integer()).optional(),
+            Field::new("tags", Schema::array(Schema::string())),
+        ]);
         let request = request(
             "/login",
             Some("Application/X-WWW-Form-Urlencoded; x=y"),
-            "name=a&name=b",
+            "name=a&count=x&tags=t&name=b&count=&tags=u",
         );
 
-        let arguments = extract(&description, &request).unwrap();
+        let errors = extract(&description, &request);
 
-        assert_eq!(arguments.body(), Some(&json!({"name": "b"})));
+        assert_eq!(
+            errors.err(),
+            Some(vec![
+                repeated(json!(["body", "name"]), json!(["a", "b"])),
+                repeated(json!(["body", "count"]), json!(["x", ""])),
+            ])
+        );
+    }
+
+    #[test]
+    fn refuses_a_single_multipart_field_or_file_sent_twice() {
+        let request = multipart(&[
+            (r#"name="title""#, b"a"),
+            (r#"name="title""#, b"b"),
+            (r#"name="file"; filename="a.txt""#, b"a"),
+            (r#"name="file"; filename="""#, b""),
+        ]);
+
+        let errors = extract(&with_upload(), &request).err().unwrap();
+
+        assert_eq!(
+            errors,
+            vec![
+                repeated(json!(["body", "title"]), json!(["a", "b"])),
+                repeated(
+                    json!(["body", "file"]),
+                    json!([
+                        {"filename": "a.txt", "content_type": null, "size": 1},
+                        {"filename": "", "content_type": null, "size": 0}
+                    ])
+                ),
+            ]
+        );
     }
 
     #[test]
@@ -758,7 +815,7 @@ mod tests {
                 (r#"name="upload"; filename="a.txt""#, b"hi"),
             ]),
         );
-        let declared_only = extract(&description, &request("/login", FORM, "name=a&name=b"));
+        let declared_only = extract(&description, &request("/login", FORM, "name=a"));
 
         assert_eq!(
             urlencoded.err(),
@@ -777,7 +834,7 @@ mod tests {
                 ),
             ])
         );
-        assert_eq!(declared_only.unwrap().body(), Some(&json!({"name": "b"})));
+        assert_eq!(declared_only.unwrap().body(), Some(&json!({"name": "a"})));
     }
 
     #[test]
@@ -836,7 +893,6 @@ mod tests {
         let request = multipart_with(
             "Multipart/Form-Data; boundary=\"XyZ\"",
             &[
-                (r#"name="name""#, b"a"),
                 (r#"name="name""#, b"b"),
                 (r#"name="tags""#, b"x"),
                 (r#"name="tags""#, b""),
@@ -1035,6 +1091,32 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_repeated_key_in_a_json_body_where_it_repeats() {
+        let description = with_body(Schema::map(Schema::integer()))
+            .parameter(Parameter::query("limit", Schema::integer()));
+
+        let errors = extract(
+            &description,
+            &request("/items?limit=x", None, "{\"a\": 1,\n \"a\": 2}"),
+        );
+
+        assert_eq!(errors.err(), Some(json_invalid_at(12, "duplicate key `a`")));
+    }
+
+    #[test]
+    fn refuses_a_repeated_key_the_decoder_would_take() {
+        let description = RouteDescription::new(Method::POST, "/items")
+            .body_with_decoder(Schema::map(Schema::integer()), Anything);
+
+        let errors = extract(
+            &description,
+            &request("/items", None, r#"{"a": 1, "a": 2}"#),
+        );
+
+        assert_eq!(errors.err(), Some(json_invalid_at(11, "duplicate key `a`")));
+    }
+
+    #[test]
     fn computes_offsets_across_lines() {
         assert_eq!(byte_offset(b"abc", 1, 2), 1);
         assert_eq!(byte_offset(b"ab\ncd\nef", 3, 1), 6);
@@ -1066,19 +1148,31 @@ mod tests {
     }
 
     #[test]
-    fn collects_repeated_query_values_for_a_list_and_takes_the_last_otherwise() {
+    fn collects_repeated_query_values_for_a_list_and_refuses_them_otherwise() {
         let description = RouteDescription::new(Method::GET, "/items")
             .parameter(Parameter::query("tag", Schema::array(Schema::string())))
-            .parameter(Parameter::query("limit", Schema::integer()));
+            .parameter(Parameter::query("limit", Schema::integer()))
+            .parameter(Parameter::query("q", Schema::any()).optional());
 
         let arguments = extract(
             &description,
-            &request("/items?tag=a&limit=1&tag=b&limit=2", None, ""),
+            &request("/items?tag=a&limit=1&tag=b", None, ""),
         )
         .unwrap();
+        let refused = extract(
+            &description,
+            &request("/items?tag=a&limit=1&q=&limit=x&q=s", None, ""),
+        );
 
         assert_eq!(arguments.query("tag"), Some(&json!(["a", "b"])));
-        assert_eq!(arguments.query("limit"), Some(&json!(2)));
+        assert_eq!(arguments.query("limit"), Some(&json!(1)));
+        assert_eq!(
+            refused.err(),
+            Some(vec![
+                repeated(json!(["query", "limit"]), json!(["1", "x"])),
+                repeated(json!(["query", "q"]), json!(["", "s"])),
+            ])
+        );
     }
 
     #[test]
@@ -1092,12 +1186,7 @@ mod tests {
             &description,
             &with_headers(
                 "/items",
-                &[
-                    ("x-token", b"caf\xe9"),
-                    ("x-token", b"second"),
-                    ("x-tag", b"a, b"),
-                    ("x-tag", b"c"),
-                ],
+                &[("x-token", b"caf\xe9"), ("x-tag", b"a, b"), ("x-tag", b"c")],
             ),
         )
         .unwrap();
@@ -1108,25 +1197,43 @@ mod tests {
     }
 
     #[test]
-    fn reads_cookies_from_the_first_cookie_header_and_takes_the_last_of_a_name() {
+    fn refuses_a_single_header_sent_twice() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::header("x-token", Schema::string()));
+
+        let refused = extract(
+            &description,
+            &with_headers("/items", &[("x-token", b"a"), ("X-Token", b"")]),
+        );
+
+        assert_eq!(
+            refused.err(),
+            Some(vec![repeated(
+                json!(["header", "x-token"]),
+                json!(["a", ""])
+            )])
+        );
+    }
+
+    #[test]
+    fn reads_cookies_and_refuses_one_set_twice() {
         let description = RouteDescription::new(Method::GET, "/items")
             .parameter(Parameter::cookie("session", Schema::string()))
             .parameter(Parameter::cookie("theme", Schema::string()).with_default("light"));
+        let cookies = |header: &'static [u8]| with_headers("/items", &[("cookie", header)]);
 
-        let arguments = extract(
-            &description,
-            &with_headers(
-                "/items",
-                &[
-                    ("cookie", b"session=a; session=\"b c\""),
-                    ("cookie", b"theme=dark"),
-                ],
-            ),
-        )
-        .unwrap();
+        let arguments = extract(&description, &cookies(b"session=\"b c\"; other=1")).unwrap();
+        let refused = extract(&description, &cookies(b"session=a; theme=dark; session="));
 
         assert_eq!(arguments.cookie("session"), Some(&json!("b c")));
         assert_eq!(arguments.cookie("theme"), Some(&json!("light")));
+        assert_eq!(
+            refused.err(),
+            Some(vec![repeated(
+                json!(["cookie", "session"]),
+                json!(["a", ""])
+            )])
+        );
     }
 
     #[test]

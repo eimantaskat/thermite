@@ -36,31 +36,15 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     // spanned to the field, so credentials of the wrong type are reported there
     let wrap = quote_spanned!(field_type.span()=> Self(credentials));
     let authenticate = match &kind {
-        Kind::ApiKey { location, name } => quote! {
-            ::std::result::Result::Ok(
-                ::thermite::read_api_key(request, #location, #name).map(|credentials| #wrap)
-            )
-        },
-        Kind::HttpBasic { .. } => quote! {
-            ::thermite::read_basic_credentials(request)
-                .map(|found| found.map(|credentials| #wrap))
-        },
-        Kind::HttpBearer { .. } => quote! {
-            ::std::result::Result::Ok(
-                ::thermite::read_bearer_credentials(request).map(|credentials| #wrap)
-            )
-        },
-        Kind::OAuth2 { .. } => quote! {
-            ::std::result::Result::Ok(
-                ::thermite::read_bearer_token(request).map(|credentials| #wrap)
-            )
-        },
-        Kind::OpenIdConnect { .. } => quote! {
-            ::std::result::Result::Ok(
-                ::thermite::read_authorization(request).map(|credentials| #wrap)
-            )
-        },
+        Kind::ApiKey { location, name } => {
+            quote!(::thermite::read_api_key(request, #location, #name))
+        }
+        Kind::HttpBasic { .. } => quote!(::thermite::read_basic_credentials(request)),
+        Kind::HttpBearer { .. } => quote!(::thermite::read_bearer_credentials(request)),
+        Kind::OAuth2 { .. } => quote!(::thermite::read_bearer_token(request)),
+        Kind::OpenIdConnect { .. } => quote!(::thermite::read_authorization(request)),
     };
+    let authenticate = quote!(#authenticate.map(|found| found.map(|credentials| #wrap)));
     Ok(quote! {
         #[automatically_derived]
         impl ::thermite::SecurityScheme for #name {

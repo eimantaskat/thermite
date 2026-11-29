@@ -18,6 +18,8 @@ hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 multer.workspace = true
 regex.workspace = true
+# the Deserialize traits for reading JSON that refuses repeated keys, already built for serde_json
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }

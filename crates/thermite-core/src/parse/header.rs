@@ -1,5 +1,10 @@
 use std::borrow::Cow;
 
+use http::HeaderMap;
+use http::header::{AUTHORIZATION, COOKIE};
+
+use super::InputError;
+
 // Starlette decodes header values as latin-1, so every byte is one character and nothing fails
 pub(crate) fn decode_latin1(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
@@ -8,11 +13,58 @@ pub(crate) fn decode_latin1(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
+// HTTP/1.1 sends each of these once, so a second one is refused rather than one picked
+pub(crate) fn check_single_headers(headers: &HeaderMap) -> Result<(), InputError> {
+    for (name, shown) in [(COOKIE, "Cookie"), (AUTHORIZATION, "Authorization")] {
+        if headers.get_all(name).iter().nth(1).is_some() {
+            return Err(InputError::RepeatedHeader(shown));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use http::HeaderValue;
     use proptest::prelude::*;
 
     use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.append(*name, HeaderValue::from_static(value));
+        }
+        headers
+    }
+
+    #[test]
+    fn refuses_a_second_cookie_or_authorization_header() {
+        assert_eq!(
+            check_single_headers(&headers(&[("cookie", "a=1"), ("cookie", "b=2")])),
+            Err(InputError::RepeatedHeader("Cookie"))
+        );
+        assert_eq!(
+            check_single_headers(&headers(&[
+                ("authorization", "Bearer a"),
+                ("authorization", "")
+            ])),
+            Err(InputError::RepeatedHeader("Authorization"))
+        );
+    }
+
+    #[test]
+    fn passes_each_sent_once_and_other_headers_repeated() {
+        let once = headers(&[
+            ("cookie", "a=1; a=2"),
+            ("authorization", "Bearer a"),
+            ("accept", "text/html"),
+            ("accept", "application/json"),
+        ]);
+
+        assert_eq!(check_single_headers(&once), Ok(()));
+        assert_eq!(check_single_headers(&HeaderMap::new()), Ok(()));
+    }
 
     #[test]
     fn borrows_ascii_and_maps_other_bytes_to_their_code_points() {

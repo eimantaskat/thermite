@@ -1655,6 +1655,7 @@ dependencies = [
  "proptest",
  "regex",
  "reqwest",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",

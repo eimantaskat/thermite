@@ -74,6 +74,7 @@ A field with neither a default nor `Option` is required:
 ## Lists
 
 A `Vec<String>` field reads every value of a repeated parameter, and `#[model(default)]` makes it `[]` when there is none.
+A field of one value sent twice, `/search?needy=x&needy=y`, answers 422 with `"type": "multiple_values"` and both values as its `input`, where FastAPI takes the last one ([differences](../learn/differences.md#values-given-twice)).
 `/search?needy=x&tags=a&tags=b` answers:
 
 ```json

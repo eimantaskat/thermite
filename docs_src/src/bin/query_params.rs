@@ -209,4 +209,22 @@ mod shown_tests {
         client.stop().await;
         Ok(())
     }
+
+    #[tokio::test]
+    async fn a_single_parameter_sent_twice_answers_422() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let repeated = client.get("/search?needy=x&needy=y").send().await?;
+
+        assert_eq!(repeated.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            repeated.text()?,
+            concat!(
+                r#"{"detail":[{"type":"multiple_values","loc":["query","needy"],"#,
+                r#""msg":"Input should be a single value","input":["x","y"]}]}"#
+            )
+        );
+        client.stop().await;
+        Ok(())
+    }
 }

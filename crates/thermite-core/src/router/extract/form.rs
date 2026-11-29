@@ -105,6 +105,16 @@ pub(super) fn form_input(
     }
 }
 
+// the values of a single field sent more than once are refused as they were sent, so their files' markers lose the index only the core reads
+fn repeats_without_index(field: &Field, value: Value) -> Value {
+    match value {
+        Value::Array(values) if !field.schema().is_array() => {
+            Value::Array(values.into_iter().map(without_index).collect())
+        }
+        value => value,
+    }
+}
+
 // how one kind of form value reads: as JSON, whether it counts as sent alone, and whether a list keeps it, given whether the field takes files
 struct Reading<ToValue, IsSent, IsKept> {
     to_value: ToValue,
@@ -127,7 +137,7 @@ fn object<V>(
             |value| (reading.is_sent)(value, takes_files),
             |value| (reading.is_kept)(value, takes_files),
         )
-        .map(|value| (field.name().to_owned(), value))
+        .map(|value| (field.name().to_owned(), repeats_without_index(field, value)))
     });
     let mut object: Map<String, Value> = members.collect();
     if unknown_fields.forbids() {

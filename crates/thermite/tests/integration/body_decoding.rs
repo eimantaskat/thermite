@@ -198,7 +198,7 @@ fn a_decoded_body_answers_as_the_validated_one_does() -> TestResult {
         })
         .map_err(|error| error.to_string())?;
 
-    // raw bodies serde_json cannot write: a repeated key, which pydantic and the core read as the last one
+    // raw bodies serde_json cannot write: a repeated key, refused whether or not the route decodes, and a body cut short
     for body in [
         r#"[{"name": "a", "name": "b", "price": 1, "quantity": 1, "active": true, "tags": [], "owner": {"name": "o"}, "extra": 1}]"#,
         r#"[{"name": "a", "price": 1, "quantity": 1, "active": true, "tags": [], "owner": {"name": "o", "name": 2}, "extra": 1}]"#,

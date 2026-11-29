@@ -321,22 +321,41 @@ mod tests {
         }
     }
 
+    fn keeps_decoder(body: Schema) -> bool {
+        let description =
+            RouteDescription::new(Method::POST, "/login").body_with_decoder(body, Anything);
+        matches!(
+            flattened(&description).unwrap().encoding,
+            BodyEncoding::Json(Some(_))
+        )
+    }
+
+    // serde refuses a repeated field of a struct, but skips an unknown key without looking for a repeat
     #[test]
     fn keeps_the_decoder_only_when_it_refuses_unknown_fields_too() {
         let login = |unknown_fields| {
             let schema = Schema::object([Field::new("name", Schema::string())])
                 .unknown_fields(unknown_fields);
-            let description = RouteDescription::new(Method::POST, "/login")
-                .body_with_decoder(Schema::array(schema), Anything);
-            matches!(
-                flattened(&description).unwrap().encoding,
-                BodyEncoding::Json(Some(_))
-            )
+            keeps_decoder(Schema::array(schema))
         };
 
-        assert!(login(UnknownFields::Ignore));
         assert!(login(UnknownFields::DecoderForbids));
+        assert!(!login(UnknownFields::Ignore));
         assert!(!login(UnknownFields::Forbid));
+    }
+
+    // serde's maps and `Value` take the last of a repeated key
+    #[test]
+    fn drops_the_decoder_for_a_map_or_any_value_anywhere() {
+        let within = |schema: Schema| {
+            Schema::object([Field::new("inner", Schema::array(schema))])
+                .unknown_fields(UnknownFields::DecoderForbids)
+        };
+
+        assert!(keeps_decoder(within(Schema::integer())));
+        assert!(!keeps_decoder(within(Schema::map(Schema::integer()))));
+        assert!(!keeps_decoder(within(Schema::any())));
+        assert!(!keeps_decoder(Schema::any()));
     }
 
     #[test]

@@ -77,6 +77,7 @@ A body that doesn't fit is answered with every problem at once:
 
 A JSON value keeps its type: a number sent as a string, such as `"45.2"`, answers 422 with `"type": "float_type"`, where Pydantic's default mode would read it as a number ([differences](../learn/differences.md#strict-input)).
 With `deny_unknown_fields`, a field the model doesn't have answers 422 with `"type": "extra_forbidden"`, one error for each after the errors of the model's own fields, as [Form data](request-forms.md#forbid-extra-form-fields) shows for a form.
+An object that repeats a key, such as `{"name": "Foo", "name": "Bar"}`, answers 422 with `"type": "json_invalid"` and `duplicate key` as its `error`, where Python's JSON parser keeps the last one.
 
 A body that isn't valid JSON is reported with the position where it breaks:
 

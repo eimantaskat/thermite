@@ -29,6 +29,12 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 - Dates and times are read as RFC 3339 writes them: a `T` between the date and the time, seconds always, a fraction after `.`, an offset of `Z` or `+02:00`. Pydantic also reads a space or `_` for the `T`, a time without seconds, a `,` before the fraction, an offset without its colon, a date alone as a datetime, and a number of seconds since 1970 as a timestamp. `-00:00`, RFC 3339's unknown offset, is refused, where Pydantic reads it as UTC. [Extra data types](../tutorial/extra-data-types.md)
 - No setting brings the lax mode back.
 
+## Values given twice
+
+- A single value sent more than once answers 422 `multiple_values`, a type Pydantic doesn't have, for a query, header or cookie parameter or a form field, where Starlette takes the last value, or the first header. Picking one hides a client's mistake, and two parts of a stack picking differently can be used to slip one value past a check. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
+- A JSON body whose object repeats a key answers 422 `json_invalid`, where Python's JSON parser takes the last one. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
+- A second `Cookie` or `Authorization` header answers 400, where Starlette reads only the first, and a security scheme whose API key is sent twice answers 401, even an optional one. A client sends each of these headers once. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
+
 ## Responses
 
 - A handler returning a `String` sends it as plain text, and the docs list it as `text/plain`, where FastAPI's `return "x"` sends the JSON string `"x"`. [Response models and status codes](../tutorial/response-model.md)

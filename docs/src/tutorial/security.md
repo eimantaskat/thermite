@@ -45,6 +45,7 @@ The other schemes are written the same way:
 Both OAuth2 schemes also take `refresh_url = "..."` and `scopes("me" = "Read information about the current user.", ...)`, the scopes a client can ask for, which [OAuth2 scopes](../advanced/oauth2-scopes.md) puts to use.
 
 Taking `Option<Token>` in place of `Token` makes the credentials optional, as `auto_error=False` does in FastAPI: a request without them gets `None` instead of a 401.
+Credentials that are there but invalid still answer 401: basic credentials that don't decode, and an API key sent twice. A second `Authorization` or `Cookie` header answers 400 before any scheme reads it ([defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)).
 
 ## The users
 

@@ -20,7 +20,7 @@ use crate::description::{
 };
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::http_error::HttpError;
-use crate::parse::{InputError, InputLimits};
+use crate::parse::{InputError, InputLimits, check_single_headers};
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
 use crate::schema::Schema;
@@ -353,6 +353,9 @@ impl Router {
     }
 
     async fn dispatch(&self, request: &Request) -> Dispatch<'_> {
+        if let Err(error) = check_single_headers(request.headers()) {
+            return Dispatch::Respond(malformed(error));
+        }
         if is_handshake(request) {
             return self.dispatch_websocket(request);
         }

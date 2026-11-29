@@ -81,6 +81,10 @@ impl Schema {
     ) -> Validated {
         let constraints = self.constraints.as_deref();
         let source = context.source;
+        // text holds a list only where a name was sent more than once
+        if source == Source::Text && value.is_array() && !self.is_array() {
+            return Err(failure(ErrorKind::MultipleValues, location, value));
+        }
         let coerced = match &self.kind {
             Kind::String(_) => string(&value, constraints),
             Kind::Integer(range) => integer(&value, source, *range, constraints),
@@ -637,6 +641,34 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_list_of_text_where_one_value_is_expected_as_sent_more_than_once() {
+        let sent_twice = json!(["1", "2"]);
+
+        for schema in [Schema::integer(), Schema::string(), Schema::any()] {
+            assert_eq!(
+                check_text(&schema, sent_twice.clone()),
+                failed(
+                    ErrorKind::MultipleValues,
+                    json!(["query"]),
+                    sent_twice.clone()
+                )
+            );
+        }
+        assert_eq!(
+            check_text(&Schema::array(Schema::integer()), sent_twice.clone()),
+            Ok(json!([1, 2]))
+        );
+        assert_eq!(
+            check_text(&Schema::set(Schema::string()), sent_twice.clone()),
+            Ok(sent_twice.clone())
+        );
+        assert_eq!(
+            check(&Schema::integer(), sent_twice.clone()),
+            failed(ErrorKind::IntType, json!(["body"]), sent_twice)
+        );
+    }
+
+    #[test]
     fn accepts_only_strings_as_strings() {
         assert_eq!(check(&Schema::string(), json!(" hot ")), Ok(json!(" hot ")));
         assert_eq!(
@@ -926,11 +958,6 @@ mod tests {
                 .unknown_fields(UnknownFields::Forbid)
                 .unknown_fields(UnknownFields::Ignore),
             plain
-        );
-        assert!(
-            !plain
-                .unknown_fields(UnknownFields::Ignore)
-                .needs_validation()
         );
         assert_eq!(
             limited.clone().unknown_fields(UnknownFields::Ignore),

@@ -31,6 +31,7 @@ Cookies keep their names as written: `ads_id` reads the cookie `ads_id`.
 ## Repeated headers
 
 A `Vec<String>` field reads every value of a header sent more than once.
+A field of one value refuses a header sent twice, and a cookie set twice in the `Cookie` header, with a 422 `multiple_values`, where FastAPI takes the first header and the last cookie.
 A request with
 
 ```text

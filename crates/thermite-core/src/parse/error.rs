@@ -2,7 +2,7 @@ use std::fmt;
 
 use http::StatusCode;
 
-// a query string or form body refused before its values can be validated
+// a request's head or body refused before its values can be validated
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum InputError {
     #[error("Missing boundary in multipart.")]
@@ -21,6 +21,8 @@ pub(crate) enum InputError {
     FieldTooLarge(usize),
     #[error("File exceeded maximum size of {}.", Size(*.0))]
     FileTooLarge(usize),
+    #[error("The {0} header must be sent only once.")]
+    RepeatedHeader(&'static str),
 }
 
 impl InputError {

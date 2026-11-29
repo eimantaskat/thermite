@@ -430,9 +430,9 @@ async fn a_route_reads_its_query_under_its_own_input_limits() -> TestResult {
     let server = InProcessServer::start(router).await?;
     let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
 
-    let own_at_limit = server.send(get("/own?q=a&q=b")?).await?;
-    let own_past_limit = server.send(get("/own?q=a&q=b&q=c")?).await?;
-    let router_past_limit = server.send(get("/router?q=a&q=b")?).await?;
+    let own_at_limit = server.send(get("/own?q=a&r=b")?).await?;
+    let own_past_limit = server.send(get("/own?q=a&r=b&s=c")?).await?;
+    let router_past_limit = server.send(get("/router?q=a&r=b")?).await?;
 
     assert_eq!(own_at_limit.body(), "own");
     assert_eq!(own_past_limit.status(), StatusCode::BAD_REQUEST);
@@ -463,9 +463,61 @@ async fn a_route_takes_the_input_limits_it_leaves_unset_from_the_router_set_afte
     let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
 
     let at_router_limit = server.send(get("/own?q=a")?).await?;
-    let past_router_limit = server.send(get("/own?q=a&q=b")?).await?;
+    let past_router_limit = server.send(get("/own?q=a&r=b")?).await?;
 
     assert_eq!(at_router_limit.body(), "own");
     assert_eq!(past_router_limit.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+// written whole and read until the server closes, as `connection: close` asks
+async fn exchange(
+    server: &RunningServer,
+    head: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut stream = TcpStream::connect(server.address).await?;
+    stream
+        .write_all(format!("{head}connection: close\r\n\r\n").as_bytes())
+        .await?;
+    let mut response = String::new();
+    timeout(TEST_TIMEOUT, stream.read_to_string(&mut response)).await??;
+    Ok(response)
+}
+
+#[tokio::test]
+async fn answers_400_on_the_wire_to_a_second_cookie_or_authorization_header() -> TestResult {
+    let server = RunningServer::start(one_route(
+        described(Method::GET, "/items"),
+        answering("items"),
+    )?)
+    .await?;
+
+    let cookies = exchange(
+        &server,
+        "GET /items HTTP/1.1\r\nhost: x\r\ncookie: a=1\r\ncookie: b=2\r\n",
+    )
+    .await?;
+    let authorizations = exchange(
+        &server,
+        "GET /missing HTTP/1.1\r\nhost: x\r\nauthorization: Bearer a\r\nAuthorization: Bearer a\r\n",
+    )
+    .await?;
+    let once = exchange(
+        &server,
+        "GET /items HTTP/1.1\r\nhost: x\r\ncookie: a=1; a=2\r\nauthorization: Bearer a\r\n",
+    )
+    .await?;
+
+    assert!(
+        cookies.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+        "{cookies}"
+    );
+    assert!(cookies.ends_with(r#"{"detail":"The Cookie header must be sent only once."}"#));
+    assert!(authorizations.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    assert!(
+        authorizations
+            .ends_with(r#"{"detail":"The Authorization header must be sent only once."}"#)
+    );
+    assert!(once.starts_with("HTTP/1.1 200 OK\r\n"), "{once}");
     Ok(())
 }

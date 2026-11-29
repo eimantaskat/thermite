@@ -9,10 +9,12 @@ use std::sync::Arc;
 /// types but not constraints, nor the RFC 3339 grammar validation reads dates and times with,
 /// so a route whose body schema holds a constraint, such as
 /// [`Schema::max_length`](crate::Schema::max_length), or a date or time anywhere, always
-/// validates instead. So does one with an object that forbids unknown fields through
-/// [`UnknownFields::Forbid`](crate::UnknownFields::Forbid), while
-/// [`UnknownFields::DecoderForbids`](crate::UnknownFields::DecoderForbids) keeps the decoder,
-/// which then refuses such keys itself.
+/// validates instead. Validation also refuses an object that repeats a key, which a decoder
+/// may miss, so the decoder is kept only where every object is one whose fields it refuses to
+/// see twice: a body holding a [map](crate::Schema::map) or [any value](crate::Schema::any)
+/// anywhere is validated, and so is one with an object that doesn't forbid unknown fields
+/// through [`UnknownFields::DecoderForbids`](crate::UnknownFields::DecoderForbids), which
+/// tells the core that the decoder refuses such keys, and so their repeats, itself.
 pub trait BodyDecoder: Any + Send + Sync {
     /// Decodes `body`, or returns `None` to hand it to validation, which coerces it or answers 422.
     ///

@@ -25,6 +25,7 @@ pub(crate) enum ErrorKind {
     DictType,
     ModelAttributesType,
     ExtraForbidden,
+    MultipleValues,
     JsonInvalid,
     UploadFileType,
     GreaterThanEqual,
@@ -84,6 +85,8 @@ impl ErrorKind {
                 "Input should be a valid dictionary or object to extract fields from",
             ),
             Self::ExtraForbidden => ("extra_forbidden", "Extra inputs are not permitted"),
+            // Thermite's own, for a single value sent more than once, which pydantic never sees
+            Self::MultipleValues => ("multiple_values", "Input should be a single value"),
             Self::JsonInvalid => ("json_invalid", "JSON decode error"),
             Self::UploadFileType => (
                 "value_error",
