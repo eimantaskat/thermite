@@ -82,6 +82,8 @@ What changes on the way:
 | FastAPI | Thermite |
 | --- | --- |
 | `class Item(BaseModel)` | `#[derive(Deserialize, Serialize, Model)] struct Item`, [Request body](../tutorial/body.md) |
+| `model_config = {"extra": "forbid"}` | `#[serde(deny_unknown_fields)]` on the struct, [Request body](../tutorial/body.md) |
+| `extra="ignore"`, the default | `#[model(unknown_fields = "ignore")]` on the struct, which a model needs if it has no `deny_unknown_fields` |
 | `tags: list[str] = []` | `#[model(default)] tags: Vec<String>` |
 | `q: str \| None = None` | `q: Option<String>` |
 | `item_id: int` in the path | `Path<T>`, [Path parameters](../tutorial/path-params.md) |

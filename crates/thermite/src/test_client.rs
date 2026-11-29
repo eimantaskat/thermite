@@ -41,6 +41,7 @@ pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest
 /// use thermite::{App, Json, Model, RouteError, StatusCode, TestClient, Value, post, routes};
 ///
 /// #[derive(Deserialize, Serialize, Model)]
+/// #[serde(deny_unknown_fields)]
 /// struct Item {
 ///     name: String,
 /// }

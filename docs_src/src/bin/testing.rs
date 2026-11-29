@@ -9,16 +9,19 @@ use thermite::{
 
 // ANCHOR: app
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct TokenHeader {
     x_token: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     id: String,
     title: String,

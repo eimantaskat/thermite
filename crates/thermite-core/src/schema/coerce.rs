@@ -546,7 +546,7 @@ fn object(
     // like pydantic, each unknown key is reported after the fields' errors, in the order sent
     let unknown: Vec<ValidationError> = match unknown_fields {
         UnknownFields::Ignore => Vec::new(),
-        UnknownFields::Forbid => members
+        UnknownFields::Forbid | UnknownFields::DecoderForbids => members
             .iter()
             .filter(|(name, _)| !fields.iter().any(|field| field.name() == name.as_str()))
             .map(|(name, member)| {
@@ -935,6 +935,38 @@ mod tests {
         assert_eq!(
             limited.clone().unknown_fields(UnknownFields::Ignore),
             limited
+        );
+        assert_eq!(
+            limited
+                .clone()
+                .unknown_fields(UnknownFields::DecoderForbids)
+                .unknown_fields(UnknownFields::Ignore),
+            limited
+        );
+    }
+
+    #[test]
+    fn refuses_unknown_fields_the_decoder_refuses_too_without_needing_validation() {
+        let login = Schema::object([Field::new("name", Schema::string())])
+            .unknown_fields(UnknownFields::DecoderForbids);
+        let limited = Schema::object([Field::new("name", Schema::string().max_length(3))])
+            .unknown_fields(UnknownFields::DecoderForbids);
+
+        let refused = login.validate(
+            json!({"name": "ada", "admin": true}),
+            Source::Json,
+            &Location::root("body"),
+        );
+
+        assert!(!login.needs_validation());
+        assert!(limited.needs_validation());
+        assert_eq!(
+            refused,
+            Err(vec![ValidationError::at(
+                ErrorKind::ExtraForbidden,
+                json!(["body", "admin"]),
+                json!(true)
+            )])
         );
     }
 

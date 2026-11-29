@@ -7,11 +7,13 @@ use thermite::{App, Method, Model, Path, RouteError, Router, Server, ServerError
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct UserItemPath {
     user_id: String,
     item_id: i64,

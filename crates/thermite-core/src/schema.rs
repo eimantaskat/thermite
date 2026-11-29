@@ -70,6 +70,22 @@ pub enum UnknownFields {
     Ignore,
     /// The key fails with `extra_forbidden`, like pydantic's `extra="forbid"`.
     Forbid,
+    /// The key fails as with `Forbid`, and the route's [`BodyDecoder`](crate::BodyDecoder) refuses it too.
+    ///
+    /// A JSON body then keeps its decoder, which `Forbid` alone gives up so that validation can
+    /// refuse the key. Set it only when the decoder refuses every key such an object does not
+    /// declare, as serde does with `#[serde(deny_unknown_fields)]`; otherwise a decoded body lets
+    /// them through.
+    DecoderForbids,
+}
+
+impl UnknownFields {
+    pub(crate) fn forbids(self) -> bool {
+        match self {
+            Self::Ignore => false,
+            Self::Forbid | Self::DecoderForbids => true,
+        }
+    }
 }
 
 // what the docs say a string holds; validation treats them alike
@@ -331,10 +347,11 @@ impl Schema {
 
     /// What an object does with a key none of its fields has, like pydantic's `extra`: ignored unless set.
     ///
-    /// With [`UnknownFields::Forbid`] each such key fails with `extra_forbidden`, after the
-    /// fields' own errors, and the docs show the object with `"additionalProperties": false`.
-    /// [`UnknownFields::Ignore`] is the default, so setting it leaves the schema as it was. `Forbid`
-    /// applies to objects and models only; on another schema adding the route fails with
+    /// With [`UnknownFields::Forbid`] or [`UnknownFields::DecoderForbids`] each such key fails
+    /// with `extra_forbidden`, after the fields' own errors, and the docs show the object with
+    /// `"additionalProperties": false`. [`UnknownFields::Ignore`] is the default, so setting it
+    /// leaves the schema as it was. Forbidding applies to objects and models only; on another
+    /// schema adding the route fails with
     /// [`RouteError::InvalidConstraint`](crate::RouteError::InvalidConstraint).
     ///
     /// ```
@@ -355,7 +372,9 @@ impl Schema {
                     }
                 }
             }
-            UnknownFields::Forbid => self.constraints_mut().unknown_fields = Some(unknown_fields),
+            UnknownFields::Forbid | UnknownFields::DecoderForbids => {
+                self.constraints_mut().unknown_fields = Some(unknown_fields);
+            }
         }
         self
     }
@@ -465,7 +484,9 @@ impl Schema {
 
     // what a decoder can't vouch for: constraints, and dates and times, which serde's date types read more loosely than RFC 3339
     pub(crate) fn needs_validation(&self) -> bool {
-        self.constraints.is_some()
+        self.constraints
+            .as_deref()
+            .is_some_and(Constraints::need_validation)
             || match &self.kind {
                 Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
                     items.needs_validation()

@@ -19,6 +19,7 @@ fn puts_the_user(app: App) -> App {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
@@ -111,6 +112,7 @@ async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<S
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct UserPath {
     user_id: String,
 }
@@ -216,6 +218,7 @@ async fn an_exception_handler_gets_the_request() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Limit {
     limit: i64,
 }

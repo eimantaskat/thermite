@@ -168,6 +168,7 @@ impl Router {
     /// # use serde::Deserialize;
     ///
     /// #[derive(Deserialize, Model)]
+    /// #[model(unknown_fields = "ignore")]
     /// struct TokenHeader {
     ///     x_token: String,
     /// }

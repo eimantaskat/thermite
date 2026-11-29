@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::support::TestResult;
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Booking {
     id: Uuid,
     day: NaiveDate,
@@ -115,6 +116,7 @@ async fn refuses_dates_chrono_reads_but_rfc_3339_does_not() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Since {
     since: DateTime<Utc>,
 }
@@ -203,6 +205,7 @@ async fn documents_dates_and_uuids_with_their_formats() -> TestResult {
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Tagged {
     id: Uuid,
 }

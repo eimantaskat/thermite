@@ -16,11 +16,13 @@ use tokio::runtime::Builder;
 use crate::support::TestResult;
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Owner {
     name: String,
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,

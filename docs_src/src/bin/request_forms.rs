@@ -7,6 +7,7 @@ use thermite::{App, Form, HttpError, Json, Model, RouteError, Server, StatusCode
 
 // ANCHOR: login
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Login {
     username: String,
     password: String,
@@ -15,6 +16,7 @@ struct Login {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Welcome {
     username: String,
     remember: bool,

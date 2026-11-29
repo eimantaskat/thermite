@@ -35,6 +35,7 @@ use crate::websocket::WebSocketHandler;
 /// use thermite::{App, Json, Model, RouteError, StatusCode, TestClient, get, routes};
 ///
 /// #[derive(Serialize, Model)]
+/// #[model(unknown_fields = "ignore")]
 /// struct Message {
 ///     message: String,
 /// }
@@ -369,6 +370,7 @@ impl App {
     /// # use serde::Deserialize;
     ///
     /// #[derive(Deserialize, Model)]
+    /// #[model(unknown_fields = "ignore")]
     /// struct KeyHeader {
     ///     x_key: String,
     /// }

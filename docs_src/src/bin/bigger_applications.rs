@@ -13,6 +13,7 @@ mod dependencies {
     use thermite::{Dependency, Header, HttpError, Model, StatusCode};
 
     #[derive(Deserialize, Model)]
+    #[model(unknown_fields = "ignore")]
     pub struct TokenHeader {
         x_token: String,
     }
@@ -44,11 +45,13 @@ mod users {
     use thermite::{Json, Model, Path, Router, get, routes};
 
     #[derive(Serialize, Model)]
+    #[model(unknown_fields = "ignore")]
     struct User {
         username: String,
     }
 
     #[derive(Deserialize, Model)]
+    #[serde(deny_unknown_fields)]
     struct UserPath {
         username: String,
     }
@@ -93,12 +96,14 @@ mod items {
     use crate::dependencies::VerifiedToken;
 
     #[derive(Serialize, Model)]
+    #[model(unknown_fields = "ignore")]
     struct Item {
         item_id: String,
         name: String,
     }
 
     #[derive(Deserialize, Model)]
+    #[serde(deny_unknown_fields)]
     struct ItemPath {
         item_id: String,
     }

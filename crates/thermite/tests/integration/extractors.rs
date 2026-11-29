@@ -5,11 +5,13 @@ use thermite::{App, Cookie, Field, Header, Json, Model, Path, Query, StatusCode,
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     #[model(default = 10)]
     limit: i64,
@@ -19,6 +21,7 @@ struct Paging {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Client {
     x_token: String,
     #[model(default = Vec::<String>::new())]
@@ -26,17 +29,20 @@ struct Client {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Session {
     session_id: String,
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Updated {
     item_id: i64,
     limit: i64,

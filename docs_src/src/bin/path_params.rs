@@ -7,11 +7,13 @@ use thermite::{App, Json, Model, Path, RouteError, Server, get, routes};
 
 // ANCHOR: item
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     item_id: i64,
 }
@@ -24,11 +26,13 @@ async fn read_item(Path(ItemPath { item_id }): Path<ItemPath>) -> Json<Item> {
 
 // ANCHOR: users
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct UserPath {
     user_id: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct User {
     user_id: String,
 }
@@ -56,11 +60,13 @@ enum ModelName {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ModelPath {
     model_name: ModelName,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ModelMessage {
     model_name: ModelName,
     message: String,
@@ -213,6 +219,7 @@ mod shown_tests {
     #[test]
     fn a_field_without_a_segment_is_refused() {
         #[derive(Deserialize, Model)]
+        #[serde(deny_unknown_fields)]
         struct FilePath {
             id: i64,
         }

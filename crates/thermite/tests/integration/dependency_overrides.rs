@@ -171,6 +171,7 @@ async fn still_needs_a_state_taken_outside_the_overridden_dependency() -> TestRe
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct TokenQuery {
     token: String,
 }

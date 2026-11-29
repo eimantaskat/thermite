@@ -15,7 +15,9 @@ Each item links to the page that explains it.
 - A map's keys are always text; Pydantic's `dict[int, float]` has no counterpart. [Extra data types](../tutorial/extra-data-types.md#sets-and-maps)
 - An enum is a string enum of plain variants; Pydantic's `IntEnum` and enums holding data have no counterpart. [Path parameters](../tutorial/path-params.md#predefined-values)
 - Each form field is part of a `Form<T>` model; FastAPI also takes them one by one, `username: str = Form()`. [Form data](../tutorial/request-forms.md)
-- `extra="forbid"` is serde's `#[serde(deny_unknown_fields)]`, and applies to a body only: a model with it read as `Query`, `Header`, `Cookie` or `Path` stops the app starting, where FastAPI refuses the unknown parameters. [Request body](../tutorial/body.md#what-thermite-does-with-it), [Form data](../tutorial/request-forms.md#forbid-extra-form-fields)
+- A model has no default for fields it doesn't have: it refuses them with serde's `#[serde(deny_unknown_fields)]`, Pydantic's `extra="forbid"`, or drops them with `#[model(unknown_fields = "ignore")]`, Pydantic's default, and one that says neither doesn't compile. Dropping them hides a client's misspelt field, so the choice is written down; serde refuses them as validation does, so a body is still read by serde alone. [Request body](../tutorial/body.md), [Form data](../tutorial/request-forms.md#forbid-extra-form-fields)
+- A query model that forbids unknown fields refuses a parameter nothing on the route declares, its dependencies and an API key in the query included, where FastAPI's query model takes the whole query and refuses a parameter a dependency declares. The errors for unknown parameters come after those of the route's last query parameter, wherever the model that forbids them is declared. [Query parameters](../tutorial/query-params.md#unknown-parameters)
+- A header or cookie model always ignores unknown fields, and one that forbids them stops the app starting, as requests carry headers and cookies no route declares. [Header and cookie parameters](../tutorial/header-cookie-params.md)
 
 ## Strict input
 

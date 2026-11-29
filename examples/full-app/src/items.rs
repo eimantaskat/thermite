@@ -7,6 +7,7 @@ use crate::error::AppError;
 use crate::message::Message;
 
 #[derive(Serialize, Model, sqlx::FromRow)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     id: i64,
     owner_id: i64,
@@ -15,18 +16,21 @@ struct Item {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemInput {
     title: String,
     description: Option<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     id: i64,
 }
 
 // SQLite reads a negative limit as no limit at all
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     #[model(default = 0, ge = 0)]
     skip: i64,

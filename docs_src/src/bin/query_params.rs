@@ -7,6 +7,7 @@ use thermite::{App, Json, Model, Path, Query, RouteError, Server, get, routes};
 
 // ANCHOR: paging
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     #[model(default = 0)]
     skip: i64,
@@ -22,11 +23,13 @@ async fn read_items(Query(paging): Query<Paging>) -> Json<Paging> {
 
 // ANCHOR: optional
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemQuery {
     q: Option<String>,
     #[model(default)]
@@ -34,6 +37,7 @@ struct ItemQuery {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ItemDetails {
     item_id: String,
     q: Option<String>,
@@ -60,6 +64,7 @@ async fn read_item(
 
 // ANCHOR: required
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     needy: String,
     #[model(default)]
@@ -163,6 +168,24 @@ mod shown_tests {
                 .await?;
             assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{word}");
         }
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_parameter_nothing_declares_answers_422() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let response = client.get("/items?skip=20&limt=5").send().await?;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            response.text()?,
+            concat!(
+                r#"{"detail":[{"type":"extra_forbidden","loc":["query","limt"],"#,
+                r#""msg":"Extra inputs are not permitted","input":"5"}]}"#
+            )
+        );
         client.stop().await;
         Ok(())
     }

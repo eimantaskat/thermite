@@ -9,6 +9,7 @@ use thermite::{
 use tokio::runtime::Runtime;
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     q: String,
     tags: Vec<String>,
@@ -16,6 +17,7 @@ struct Search {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     id: u64,
     name: String,
@@ -25,30 +27,35 @@ struct Item {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Owner {
     name: String,
     admin: bool,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Ids {
     id: u64,
     name: String,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Tokens {
     x_token: String,
     x_tags: Vec<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Session {
     session: String,
     theme: Option<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Signup {
     name: String,
     age: u32,
@@ -56,6 +63,7 @@ struct Signup {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Upload {
     name: String,
     file: UploadFile,

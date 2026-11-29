@@ -22,8 +22,15 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// may be missing or null; `#[model(default = ...)]` gives a field a default, and
 /// `#[model(default)]` the type's plain default, such as `0` or an empty string. Serde's
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
-/// with type parameters that implement `ToSchema`. With serde's `deny_unknown_fields`, a body
-/// with a key no field has fails with `extra_forbidden`, like pydantic's `extra="forbid"`.
+/// with type parameters that implement `ToSchema`.
+///
+/// A struct says what happens to a key none of its fields has, and one that says nothing does
+/// not compile. With serde's `#[serde(deny_unknown_fields)]` each such key in a body or query
+/// fails with `extra_forbidden`, like pydantic's `extra="forbid"`, and serde refuses it too, so
+/// a JSON body is still read by serde without validation when it has no constraints. With
+/// `#[model(unknown_fields = "ignore")]` such keys are dropped, like pydantic's default; a
+/// model read from headers or cookies takes this one, since requests carry many that no route
+/// declares.
 ///
 /// `#[model(...)]` also takes pydantic's `Field` constraints: `gt`, `ge`, `lt`, `le` and
 /// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,
@@ -40,6 +47,7 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// use thermite::{Json, Model, post};
 ///
 /// #[derive(Deserialize, Model)]
+/// #[serde(deny_unknown_fields)]
 /// struct Item {
 ///     #[model(min_length = 1, max_length = 50)]
 ///     name: String,

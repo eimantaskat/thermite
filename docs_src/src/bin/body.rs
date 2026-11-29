@@ -7,6 +7,7 @@ use thermite::{App, Json, Model, Path, Query, RouteError, Server, post, put, rou
 
 // ANCHOR: model
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     description: Option<String>,
@@ -24,16 +25,19 @@ async fn create_item(Json(item): Json<Item>) -> Json<Item> {
 
 // ANCHOR: update
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct UpdateQuery {
     q: Option<String>,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Updated {
     item_id: i64,
     q: Option<String>,
@@ -211,6 +215,7 @@ mod shown_tests {
         assert_eq!(
             openapi["components"]["schemas"]["Item"],
             json!({
+              "additionalProperties": false,
               "properties": {
                 "name": {"title": "Name", "type": "string"},
                 "description": {

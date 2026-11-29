@@ -14,6 +14,7 @@ A model for what comes in and another for what goes out keep a password from eve
 ```
 
 `UserOut` has no `password` field, so no handler returning it can leak one.
+It is only ever sent, so there are no unknown fields to refuse: it takes `#[model(unknown_fields = "ignore")]`, which also keeps `"additionalProperties": false` out of its schema in the docs, as in FastAPI's.
 The handler reads the password to check its length, answering 400 with an [`HttpError`](handling-errors.md) when it is too short, and then moves the other fields into a `UserOut`.
 
 `user.username` moves the `String` out of `user` rather than copying it.

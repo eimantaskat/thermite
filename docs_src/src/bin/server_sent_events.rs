@@ -11,6 +11,7 @@ use thermite::{
 
 // ANCHOR: items
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     name: String,
     price: f64,
@@ -51,6 +52,7 @@ async fn stream_items() -> EventSourceResponse {
 
 // ANCHOR: resume
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Resume {
     last_event_id: Option<i64>,
 }

@@ -7,6 +7,7 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct Search {
@@ -33,12 +34,14 @@ fn derives_the_fields_serde_reads() {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct Tag {
     label: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct Plain {
     #[model(default)]
@@ -69,6 +72,7 @@ fn a_plain_default_is_the_empty_value_of_the_type() {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct Page<T> {
     items: Vec<T>,
@@ -95,6 +99,7 @@ fn a_generic_model_declares_its_parameters_schemas() {
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 struct Order {
     item_name: String,
@@ -104,6 +109,7 @@ struct Order {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "kebab-case")]
 struct Options {
     #[model(default = false)]
@@ -137,6 +143,7 @@ async fn a_derived_model_reads_what_serde_deserializes() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct WrongDefault {
     #[model(default = "ten")]
@@ -158,6 +165,7 @@ fn a_default_that_does_not_fit_its_type_fails_when_the_route_is_registered() {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 #[allow(dead_code, reason = "only the derived fields and the replies are read")]
 struct Comment {
     text: String,
@@ -171,6 +179,7 @@ impl Comment {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct Author {
     name: String,
@@ -178,6 +187,7 @@ struct Author {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 #[allow(dead_code, reason = "only the derived fields are read")]
 struct Post {
     title: String,
@@ -257,6 +267,7 @@ mod first {
     use thermite::Model;
 
     #[derive(Deserialize, Model)]
+    #[serde(deny_unknown_fields)]
     #[allow(dead_code, reason = "only the derived fields are read")]
     pub struct Item {
         inner: super::second::Item,
@@ -269,6 +280,7 @@ mod second {
     use thermite::Model;
 
     #[derive(Deserialize, Model)]
+    #[serde(deny_unknown_fields)]
     #[allow(dead_code, reason = "only the derived fields are read")]
     pub struct Item {
         label: String,

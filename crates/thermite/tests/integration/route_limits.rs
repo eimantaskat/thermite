@@ -10,12 +10,14 @@ use crate::support::{RunningServer, TestResult};
 const MIB: usize = 1024 * 1024;
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     #[model(default)]
     tag: Vec<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Fields {
     #[model(default)]
     name: Vec<String>,

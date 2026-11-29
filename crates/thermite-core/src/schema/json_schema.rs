@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Field, IntegerRange, Kind, Presence, Schema, Text, UnknownFields, json_integer};
+use super::{Field, IntegerRange, Kind, Presence, Schema, Text, json_integer};
 
 pub(crate) type JsonSchema = Map<String, Value>;
 
@@ -174,7 +174,7 @@ fn object<'schema>(
         .map(|field| field.name().into())
         .collect();
     let mut object = JsonSchema::new();
-    if schema.on_unknown_fields() == UnknownFields::Forbid {
+    if schema.on_unknown_fields().forbids() {
         object.insert("additionalProperties".to_owned(), false.into());
     }
     object.insert("properties".to_owned(), Value::Object(properties));
@@ -211,6 +211,7 @@ pub(crate) fn entries<const N: usize>(pairs: [(&str, Value); N]) -> JsonSchema {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::schema::UnknownFields;
 
     fn document(schema: &Schema) -> (Value, Value) {
         let mut components = Components::default();
@@ -289,7 +290,7 @@ mod tests {
     fn describes_an_object_forbidding_unknown_fields_as_pydantic_does() {
         let fields = [Field::new("name", Schema::string())];
         let inline = Schema::object(fields.clone()).unknown_fields(UnknownFields::Forbid);
-        let model = Schema::model("Login", fields).unknown_fields(UnknownFields::Forbid);
+        let model = Schema::model("Login", fields.clone()).unknown_fields(UnknownFields::Forbid);
 
         let (schema, _) = document(&inline);
         let (reference, components) = document(&model);
@@ -300,6 +301,10 @@ mod tests {
         );
         assert_eq!(reference, json!({"$ref": "#/components/schemas/Login"}));
         assert_eq!(components["Login"]["additionalProperties"], false);
+        assert_eq!(
+            document(&Schema::object(fields).unknown_fields(UnknownFields::DecoderForbids)).0,
+            document(&inline).0
+        );
     }
 
     #[test]

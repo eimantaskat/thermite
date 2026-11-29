@@ -26,6 +26,7 @@ use crate::response::{DefaultStatus, ReturnedError};
 /// use serde::Serialize;
 ///
 /// #[derive(Serialize, Model)]
+/// #[model(unknown_fields = "ignore")]
 /// struct Session {
 ///     user: String,
 /// }

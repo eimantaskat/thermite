@@ -2,6 +2,8 @@ mod form;
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::mem;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -10,7 +12,7 @@ use http::header::{CONTENT_TYPE, COOKIE};
 use serde_json::error::Category;
 use serde_json::{Value, json};
 
-use super::check::Inputs;
+use super::check::{Inputs, UnknownQuery};
 use super::path::PathParameters;
 use crate::arguments::Arguments;
 use crate::description::{BodyEncoding, Parameter, ParameterLocation};
@@ -152,31 +154,118 @@ pub(super) fn extract_arguments(
             validate_parameter(parameter, input)
         }))
     };
-    let (before_body, after_body) = inputs.parameters.split_at(inputs.body_position);
-    let before_body = validate(before_body);
-    let validated = body.validated.transpose();
-    let after_body = validate(after_body);
-
-    match (before_body, validated, after_body) {
-        (Ok(mut parameters), Ok(validated), Ok(after_body)) => {
-            parameters.extend(after_body);
-            Ok(Arguments::new(parameters, validated, body.decoded)
-                .with_files(UploadedFiles::new(body.files)))
+    let parameters = inputs.parameters.as_slice();
+    let (unknown_position, mut unknown) = match &inputs.unknown_query {
+        Some(unknown) => (
+            unknown.position,
+            unknown_query_errors(unknown, parameters, query),
+        ),
+        None => (parameters.len(), Vec::new()),
+    };
+    // the parameters are validated in three runs, with the body and the unknown query parameters between them
+    let body_first = inputs.body_position < unknown_position;
+    let first_cut = inputs.body_position.min(unknown_position);
+    let second_cut = inputs.body_position.max(unknown_position);
+    let mut validated = body.validated;
+    let mut between = |collected: &mut Collected, body_turn: bool| {
+        if body_turn {
+            collected.add_body(validated.take())
+        } else {
+            collected.errors.append(&mut unknown);
+            None
         }
-        (before_body, body, after_body) => Err(before_body
-            .err()
-            .into_iter()
-            .chain(body.err())
-            .chain(after_body.err())
-            .flatten()
-            .collect()),
+    };
+    let mut collected = Collected::default();
+    collected.add(validate(&parameters[..first_cut]));
+    let first = between(&mut collected, body_first);
+    collected.add(validate(&parameters[first_cut..second_cut]));
+    let second = between(&mut collected, !body_first);
+    collected.add(validate(&parameters[second_cut..]));
+    collected.finish(first.or(second), body.decoded, body.files)
+}
+
+type ParameterValue = (ParameterLocation, Arc<str>, Value);
+
+// the values and errors of a request's inputs, in the order FastAPI reports them
+#[derive(Default)]
+struct Collected {
+    values: Vec<ParameterValue>,
+    errors: Vec<ValidationError>,
+}
+
+impl Collected {
+    fn add(&mut self, result: Result<Vec<ParameterValue>, Vec<ValidationError>>) {
+        match result {
+            Ok(values) => self.values.extend(values),
+            Err(errors) => self.errors.extend(errors),
+        }
     }
+
+    fn add_body(
+        &mut self,
+        validated: Option<Result<Value, Vec<ValidationError>>>,
+    ) -> Option<Value> {
+        match validated {
+            Some(Ok(value)) => Some(value),
+            Some(Err(errors)) => {
+                self.errors.extend(errors);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn finish(
+        self,
+        validated: Option<Value>,
+        decoded: Option<Box<dyn Any + Send>>,
+        files: Vec<UploadedFile>,
+    ) -> Result<Arguments, Vec<ValidationError>> {
+        if self.errors.is_empty() {
+            Ok(Arguments::new(self.values, validated, decoded)
+                .with_files(UploadedFiles::new(files)))
+        } else {
+            Err(self.errors)
+        }
+    }
+}
+
+// like a form's, each once in the order sent, with its value as sent or, repeated, the list of its values
+fn unknown_query_errors(
+    unknown: &UnknownQuery,
+    parameters: &[Parameter],
+    query: &[(Cow<'_, str>, Cow<'_, str>)],
+) -> Vec<ValidationError> {
+    let mut positions: HashMap<&str, usize> = HashMap::new();
+    let mut found: Vec<(&str, Value)> = Vec::new();
+    for (name, value) in query {
+        if unknown.knows(parameters, name) {
+            continue;
+        }
+        let value = Value::from(value.as_ref());
+        if let Some(&position) = positions.get(name.as_ref()) {
+            match &mut found[position].1 {
+                Value::Array(values) => values.push(value),
+                first => *first = Value::Array(vec![mem::take(first), value]),
+            }
+        } else {
+            positions.insert(name, found.len());
+            found.push((name, value));
+        }
+    }
+    let root = Location::root(ParameterLocation::Query.as_str());
+    found
+        .into_iter()
+        .map(|(name, value)| {
+            ValidationError::new(ErrorKind::ExtraForbidden, &root.member(name), value)
+        })
+        .collect()
 }
 
 fn validate_parameter(
     parameter: &Parameter,
     input: Option<Value>,
-) -> Result<(ParameterLocation, Arc<str>, Value), Vec<ValidationError>> {
+) -> Result<ParameterValue, Vec<ValidationError>> {
     let field = parameter.field();
     let root = Location::root(parameter.location().as_str());
     field
@@ -329,6 +418,7 @@ mod tests {
     use crate::router::check::check_description;
     use crate::router::path::PathPattern;
     use crate::schema::{Field, Schema, UnknownFields};
+    use crate::security::{ApiKeyLocation, SecuritySchemeDescription};
 
     fn with_headers(uri: &str, headers: &[(&'static str, &'static [u8])]) -> Request {
         let mut request = request(uri, None, "");
@@ -1095,5 +1185,173 @@ mod tests {
                 ValidationError::at(ErrorKind::Missing, json!(["body"]), json!(null)),
             ])
         );
+    }
+
+    fn extra_query(name: &str, input: Value) -> ValidationError {
+        ValidationError::at(ErrorKind::ExtraForbidden, json!(["query", name]), input)
+    }
+
+    fn not_an_integer(location: Value, input: &str) -> ValidationError {
+        ValidationError::at(ErrorKind::IntParsing, location, json!(input))
+    }
+
+    #[test]
+    fn refuses_query_parameters_nothing_declares_as_fastapi_does() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::query("limit", Schema::integer()).with_default(10))
+            .parameter(Parameter::query("tag", Schema::array(Schema::string())).optional())
+            .forbid_unknown_query_parameters();
+
+        let refused = extract(
+            &description,
+            &request("/items?limit=x&b=1&a=&b=2&tag=t&c&=v&b=3", None, ""),
+        );
+        let declared_only = extract(&description, &request("/items?tag=a&tag=b", None, ""));
+
+        assert_eq!(
+            refused.err(),
+            Some(vec![
+                not_an_integer(json!(["query", "limit"]), "x"),
+                extra_query("b", json!(["1", "2", "3"])),
+                extra_query("a", json!("")),
+                extra_query("c", json!("")),
+                extra_query("", json!("v")),
+            ])
+        );
+        assert!(declared_only.is_ok());
+    }
+
+    #[test]
+    fn unknown_query_parameters_follow_the_last_query_parameter_and_come_before_the_body() {
+        let description = RouteDescription::new(Method::POST, "/items")
+            .parameter(Parameter::header("x-token", Schema::string()))
+            .parameter(Parameter::query("limit", Schema::integer()))
+            .body(Schema::object([Field::new("name", Schema::string())]))
+            .forbid_unknown_query_parameters();
+
+        let refused = extract(
+            &description,
+            &request("/items?limit=x&zz=1", None, r#"{"nope": 1}"#),
+        );
+
+        assert_eq!(
+            refused.err(),
+            Some(vec![
+                not_an_integer(json!(["query", "limit"]), "x"),
+                extra_query("zz", json!("1")),
+                ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["header", "x-token"]),
+                    json!(null)
+                ),
+                ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["body", "name"]),
+                    json!({"nope": 1})
+                ),
+            ])
+        );
+    }
+
+    #[test]
+    fn unknown_query_parameters_follow_a_query_parameter_declared_after_the_body() {
+        let description = RouteDescription::new(Method::POST, "/items")
+            .dependency(|dependency| dependency.body(Schema::integer()))
+            .parameter(Parameter::query("limit", Schema::integer()))
+            .parameter(Parameter::header("x-token", Schema::string()))
+            .forbid_unknown_query_parameters();
+
+        let refused = extract(&description, &request("/items?limit=x&zz=1", None, "true"));
+
+        assert_eq!(
+            refused.err(),
+            Some(vec![
+                ValidationError::at(ErrorKind::IntType, json!(["body"]), json!(true)),
+                not_an_integer(json!(["query", "limit"]), "x"),
+                extra_query("zz", json!("1")),
+                ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["header", "x-token"]),
+                    json!(null)
+                ),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_route_without_query_parameters_puts_unknown_ones_before_the_body_or_last() {
+        let with_body = RouteDescription::new(Method::POST, "/items")
+            .parameter(Parameter::header("x-token", Schema::string()).optional())
+            .body(Schema::integer())
+            .forbid_unknown_query_parameters();
+        let without_body = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::header("x-token", Schema::string()))
+            .forbid_unknown_query_parameters();
+
+        let refused_with_body = extract(&with_body, &request("/items?a=1", None, "true"));
+        let refused_without_body = extract(&without_body, &request("/items?a=1", None, ""));
+
+        assert_eq!(
+            refused_with_body.err(),
+            Some(vec![
+                extra_query("a", json!("1")),
+                ValidationError::at(ErrorKind::IntType, json!(["body"]), json!(true)),
+            ])
+        );
+        assert_eq!(
+            refused_without_body.err(),
+            Some(vec![
+                ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["header", "x-token"]),
+                    json!(null)
+                ),
+                extra_query("a", json!("1")),
+            ])
+        );
+    }
+
+    #[test]
+    fn knows_the_query_parameters_of_dependencies_and_api_keys_of_the_route() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .dependency(|dependency| {
+                dependency
+                    .parameter(Parameter::query("page", Schema::integer()).optional())
+                    .forbid_unknown_query_parameters()
+            })
+            .parameter(Parameter::query("q", Schema::string()).optional())
+            .security(SecuritySchemeDescription::api_key(
+                ApiKeyLocation::Query,
+                "key",
+            ));
+
+        let known = extract(&description, &request("/items?page=2&key=k&q=s", None, ""));
+        let refused = extract(&description, &request("/items?q=s&Key=k", None, ""));
+
+        assert!(known.is_ok());
+        assert_eq!(refused.err(), Some(vec![extra_query("Key", json!("k"))]));
+    }
+
+    #[test]
+    fn a_dependency_of_a_dependency_forbidding_makes_the_route_forbid() {
+        let description = RouteDescription::new(Method::GET, "/items").dependency(|outer| {
+            outer.dependency(|inner| {
+                inner
+                    .parameter(Parameter::query("page", Schema::integer()).optional())
+                    .forbid_unknown_query_parameters()
+            })
+        });
+
+        let refused = extract(&description, &request("/items?page=2&other=1", None, ""));
+
+        assert_eq!(refused.err(), Some(vec![extra_query("other", json!("1"))]));
+    }
+
+    #[test]
+    fn a_route_not_forbidding_unknown_query_parameters_ignores_them() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::query("q", Schema::string()).optional());
+
+        assert!(extract(&description, &request("/items?other=1", None, "")).is_ok());
     }
 }

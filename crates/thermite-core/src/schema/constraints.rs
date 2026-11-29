@@ -140,6 +140,32 @@ pub(super) struct Constraints {
     pub(super) unknown_fields: Option<UnknownFields>,
 }
 
+impl Constraints {
+    // all but a forbidding of unknown fields that the decoder refuses too
+    pub(super) fn need_validation(&self) -> bool {
+        let Self {
+            greater_than,
+            greater_than_or_equal,
+            less_than,
+            less_than_or_equal,
+            multiple_of,
+            min_length,
+            max_length,
+            pattern,
+            unknown_fields,
+        } = self;
+        greater_than.is_some()
+            || greater_than_or_equal.is_some()
+            || less_than.is_some()
+            || less_than_or_equal.is_some()
+            || multiple_of.is_some()
+            || min_length.is_some()
+            || max_length.is_some()
+            || pattern.is_some()
+            || !matches!(unknown_fields, None | Some(UnknownFields::DecoderForbids))
+    }
+}
+
 // one of the four comparisons: its limit, its error, its key in the context, and what passes
 type Bound = (Option<Limit>, ErrorKind, &'static str, fn(Ordering) -> bool);
 

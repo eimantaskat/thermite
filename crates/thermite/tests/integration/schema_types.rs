@@ -16,6 +16,7 @@ enum ModelName {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ModelPath {
     model_name: ModelName,
 }
@@ -56,6 +57,7 @@ async fn reads_an_enum_from_the_path_and_lists_its_values_when_it_fails() -> Tes
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Order {
     quantity: u8,
     #[model(default)]
@@ -98,6 +100,7 @@ async fn keeps_an_integer_to_its_width_and_collects_a_set_from_the_query() -> Te
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Inventory {
     counts: BTreeMap<String, u32>,
     labels: HashSet<String>,

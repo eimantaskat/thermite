@@ -34,6 +34,7 @@ pub(crate) use route_dependencies::{RouteDependencies, RouteDependency};
 /// use thermite::{Dependency, Depends, HttpError, Model, Query, StatusCode, get};
 ///
 /// #[derive(Deserialize, Model)]
+/// #[serde(deny_unknown_fields)]
 /// struct PageQuery {
 ///     #[model(default = 1)]
 ///     page: i64,

@@ -12,6 +12,7 @@ use thermite::{
 
 // ANCHOR: store
 #[derive(Clone, Deserialize, Serialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
@@ -71,6 +72,7 @@ impl From<StoreError> for HttpError {
 
 // ANCHOR: handlers
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }
@@ -86,6 +88,7 @@ async fn create_item(
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     name: String,
 }

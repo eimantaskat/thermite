@@ -6,6 +6,7 @@ use thermite::{App, Json, Model, RouteError, Server, get, routes};
 
 // ANCHOR: model
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

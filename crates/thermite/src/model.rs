@@ -37,13 +37,20 @@ pub trait Model {
         schema_name(type_name::<Self>())
     }
 
-    /// What a body read into the model does with a key none of its fields has; ignored by default.
+    /// What a body or query read into the model does with a key none of its fields has; ignored by default.
     ///
-    /// `#[derive(Model)]` forbids them when the struct has `#[serde(deny_unknown_fields)]`. A
-    /// model that forbids them can only be a body: read with [`Query`](crate::Query),
-    /// [`Header`](crate::Header), [`Cookie`](crate::Cookie) or [`Path`](crate::Path), the app
-    /// refuses to start with
-    /// [`StartupError::UnknownFieldsInParameters`](crate::StartupError::UnknownFieldsInParameters).
+    /// `#[derive(Model)]` gives [`UnknownFields::DecoderForbids`] for a struct with
+    /// `#[serde(deny_unknown_fields)]`, so a JSON body keeps serde's fast path, and
+    /// [`UnknownFields::Ignore`] for one with `#[model(unknown_fields = "ignore")]`. A model
+    /// written by hand returns `DecoderForbids` only when its `Deserialize` refuses such keys too;
+    /// [`UnknownFields::Forbid`] refuses them through validation alone.
+    ///
+    /// Read with [`Query`](crate::Query), a forbidding model refuses a query parameter nothing the
+    /// route reads declares. Read with [`Header`](crate::Header) or [`Cookie`](crate::Cookie),
+    /// it makes the app refuse to start with
+    /// [`StartupError::UnknownFieldsInHeadersOrCookies`](crate::StartupError::UnknownFieldsInHeadersOrCookies),
+    /// as those ignore them. A [`Path`](crate::Path) model may do either, as every path
+    /// parameter is declared.
     #[must_use]
     fn unknown_fields() -> UnknownFields {
         UnknownFields::Ignore

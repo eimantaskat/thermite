@@ -22,6 +22,7 @@ fn plain_text_error(_: &RequestInfo, error: &HttpError) -> Response {
 
 // ANCHOR: app
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }

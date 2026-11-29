@@ -82,6 +82,18 @@ A `Vec<String>` field reads every value of a repeated parameter, and `#[model(de
 
 A `Vec` is a growable list, like Python's `list`, holding values of one type.
 
+## Unknown parameters
+
+`Paging` has `#[serde(deny_unknown_fields)]`, which refuses a query parameter that nothing on the route declares, as a FastAPI query model with `extra="forbid"` does.
+`/items?skip=20&limt=5` answers 422, one error for each such parameter after the errors of the declared ones:
+
+```json
+{"detail":[{"type":"extra_forbidden","loc":["query","limt"],"msg":"Extra inputs are not permitted","input":"5"}]}
+```
+
+A parameter is known when any query model the route reads declares it, a dependency's included, or when a security scheme reads an API key under that name.
+With `#[model(unknown_fields = "ignore")]` on every query model of a route, unknown parameters are dropped, FastAPI's default.
+
 ## The app
 
 The routes are listed in `app()`, and `main` is the same as in [First steps](first-steps.md):

@@ -111,7 +111,7 @@ The same kind of refusal answers the same status wherever it happens:
 | 413 | The body, a multipart field or a file is larger than its limit |
 | 414 | The request target is longer than the limit |
 | 416 | A range starts past the end of a static file |
-| 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON included |
+| 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON and a field or query parameter its model doesn't have included |
 | 431 | The headers are more or larger than the limit |
 | 503 | The app is slower to answer than the request timeout |
 

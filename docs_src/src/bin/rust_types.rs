@@ -55,6 +55,7 @@ impl Person {
 
 // ANCHOR: model
 #[derive(Deserialize, Serialize, Model)]
+#[serde(deny_unknown_fields)]
 struct User {
     id: i64,
     #[model(default = "John Doe")]

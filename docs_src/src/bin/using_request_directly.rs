@@ -16,11 +16,13 @@ use thermite::{
 
 // ANCHOR: request_info
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Seen {
     item_id: String,
     method: String,
@@ -51,6 +53,7 @@ async fn read_request_id(Extension(RequestId(id)): Extension<RequestId>) -> Stri
 
 // ANCHOR: url_for
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Link {
     href: String,
 }

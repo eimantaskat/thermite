@@ -50,6 +50,7 @@ fn invalid_token() -> AppError {
 // ANCHOR_END: current_user
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct AccessToken {
     access_token: String,
     token_type: String,

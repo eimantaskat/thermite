@@ -12,11 +12,13 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     #[model(default = 10)]
     limit: i64,
@@ -24,6 +26,7 @@ struct Paging {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Client {
     x_token: String,
 }
@@ -43,11 +46,13 @@ impl Dependency for Authorized {
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Tag {
     label: String,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     name: String,
     #[model(default = json!([]))]
@@ -618,6 +623,7 @@ async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult 
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Problem {
     message: String,
 }

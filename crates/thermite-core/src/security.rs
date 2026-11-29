@@ -226,6 +226,18 @@ impl SecuritySchemeDescription {
         }
     }
 
+    // the name of an API key read from the query
+    pub(crate) fn query_api_key(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::ApiKey(ApiKey {
+                location: ApiKeyLocation::Query,
+                name,
+                ..
+            }) => Some(name),
+            _ => None,
+        }
+    }
+
     // the realm of basic authentication, when it can't go in a header
     pub(crate) fn invalid_realm(&self) -> Option<&str> {
         match &self.kind {

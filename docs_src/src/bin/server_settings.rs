@@ -9,6 +9,7 @@ use thermite::{App, Json, Model, RouteError, Server, get, post, routes};
 
 // ANCHOR: app
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
 }

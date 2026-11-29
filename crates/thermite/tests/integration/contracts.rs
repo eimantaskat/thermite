@@ -20,26 +20,31 @@ const OK: StatusCode = StatusCode::OK;
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     q: String,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Token {
     x_token: String,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Session {
     session: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Id {
     id: u32,
 }

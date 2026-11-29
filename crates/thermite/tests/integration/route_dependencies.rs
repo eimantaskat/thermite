@@ -79,6 +79,7 @@ async fn runs_the_app_then_each_router_outermost_first_then_the_route_then_the_h
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct TokenHeader {
     x_token: String,
 }
@@ -106,6 +107,7 @@ impl Dependency for VerifiedToken {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct AgentHeader {
     user_agent: String,
 }

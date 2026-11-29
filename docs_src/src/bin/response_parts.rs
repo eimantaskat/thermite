@@ -16,6 +16,7 @@ use thermite::{
 
 // ANCHOR: cookies
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }
@@ -78,6 +79,7 @@ async fn visit(_: Depends<Visit>) -> Json<Message> {
 struct Tasks(Mutex<HashMap<String, String>>);
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct TaskPath {
     task_id: String,
 }

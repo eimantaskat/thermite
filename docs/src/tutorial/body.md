@@ -21,6 +21,11 @@ class Item(BaseModel):
 
 `name` and `price` are required; `description` and `tax` may be left out, and are then `None`.
 
+`#[serde(deny_unknown_fields)]` refuses a field the model doesn't have, like Pydantic's `extra="forbid"`.
+Every model says what it does with such fields: this attribute refuses them, and `#[model(unknown_fields = "ignore")]` drops them, Pydantic's default.
+A model that says neither doesn't compile.
+Refusing is the closed choice, so a misspelt field answers 422 instead of being dropped without a word, and serde refuses the field too, so the body is still read straight into the struct.
+
 The handler asks for it wrapped in `Json`:
 
 ```rust
@@ -71,7 +76,7 @@ A body that doesn't fit is answered with every problem at once:
 ```
 
 A JSON value keeps its type: a number sent as a string, such as `"45.2"`, answers 422 with `"type": "float_type"`, where Pydantic's default mode would read it as a number ([differences](../learn/differences.md#strict-input)).
-A field the model doesn't have is dropped, unless the model has serde's `#[serde(deny_unknown_fields)]`, Pydantic's `extra="forbid"`: then each one answers 422 with `"type": "extra_forbidden"`, as [Form data](request-forms.md#forbid-extra-form-fields) shows for a form.
+With `deny_unknown_fields`, a field the model doesn't have answers 422 with `"type": "extra_forbidden"`, one error for each after the errors of the model's own fields, as [Form data](request-forms.md#forbid-extra-form-fields) shows for a form.
 
 A body that isn't valid JSON is reported with the position where it breaks:
 
@@ -101,6 +106,7 @@ The model is listed once under `components.schemas`, and every route that uses i
 
 ```json
 "Item": {
+  "additionalProperties": false,
   "properties": {
     "name": {"title": "Name", "type": "string"},
     "description": {
@@ -120,7 +126,7 @@ The model is listed once under `components.schemas`, and every route that uses i
 ```
 
 It has the shape FastAPI writes for the same Pydantic model, so tools that read FastAPI's docs read these too.
-Two details differ: FastAPI adds `"default": null` to the optional fields, and since `Item` is both read and returned here, it lists the model twice, as `Item-Input` and `Item-Output`.
+Three details differ: Thermite adds `"additionalProperties": false`, since the model refuses fields it doesn't have; FastAPI adds `"default": null` to the optional fields, and since `Item` is both read and returned here, it lists the model twice, as `Item-Input` and `Item-Output`.
 
 ## Path, query and body together
 

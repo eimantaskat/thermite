@@ -1,7 +1,7 @@
 error[E0277]: `Color` has no schema, so it cannot be validated or documented
- --> tests/derive_errors/field_type_without_a_schema.rs:8:12
+ --> tests/derive_errors/field_type_without_a_schema.rs:9:12
   |
-8 |     color: Color,
+9 |     color: Color,
   |            ^^^^^ no schema for this type
   |
 help: the trait `Model` is not implemented for `Color`

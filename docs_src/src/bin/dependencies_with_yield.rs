@@ -68,6 +68,7 @@ impl Dependency for Transaction {
 
 // ANCHOR: routes
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct NewItems {
     names: Vec<String>,
 }

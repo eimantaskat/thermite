@@ -10,11 +10,13 @@ use thermite::{
 
 // ANCHOR: app
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Login {
     username: String,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Session {
     session: String,
 }

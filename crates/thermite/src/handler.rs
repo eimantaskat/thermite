@@ -95,6 +95,7 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
     /// # use serde::Deserialize;
     ///
     /// #[derive(Deserialize, Model)]
+    /// #[model(unknown_fields = "ignore")]
     /// struct KeyHeader {
     ///     x_key: String,
     /// }

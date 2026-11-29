@@ -7,17 +7,20 @@ use thermite::{App, Json, Model, Path, Query, RouteError, Server, get, put, rout
 
 // ANCHOR: query
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     #[model(min_length = 3, max_length = 50, pattern = "^fixedquery$")]
     q: Option<String>,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Listed {
     item_id: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Results {
     items: Vec<Listed>,
     q: Option<String>,
@@ -37,18 +40,21 @@ async fn read_items(Query(search): Query<Search>) -> Json<Results> {
 
 // ANCHOR: numbers
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     #[model(gt = 0, le = 1000)]
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Size {
     #[model(gt = 0.0, lt = 10.5)]
     size: f64,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Measured {
     item_id: i64,
     size: f64,
@@ -65,6 +71,7 @@ async fn read_item(
 
 // ANCHOR: body
 #[derive(Deserialize, Serialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     #[model(max_length = 300)]
@@ -77,6 +84,7 @@ struct Item {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Updated {
     item_id: i64,
     item: Item,

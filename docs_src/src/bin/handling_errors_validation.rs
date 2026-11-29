@@ -9,11 +9,13 @@ use thermite::{
 // ANCHOR_END: imports
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     item_id: i64,
 }

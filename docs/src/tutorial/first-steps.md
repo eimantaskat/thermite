@@ -67,6 +67,7 @@ A `///` doc comment on the function would add a description, as [Route settings 
 `#[derive(...)]` asks the compiler to write code for a type.
 `Serialize`, from [serde](https://serde.rs/), turns a `Message` into JSON; `Model`, from Thermite, describes its fields as a JSON schema for the docs.
 Together they do what subclassing `pydantic.BaseModel` does in FastAPI.
+`#[model(unknown_fields = "ignore")]` says what a request holding a field the model doesn't have would do with it; a model only ever sent has none to refuse, and [Request body](body.md) shows the other choice.
 
 ### The handler
 

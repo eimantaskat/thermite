@@ -8,6 +8,7 @@ use thermite::{
 use crate::support::TestResult;
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
@@ -205,11 +206,13 @@ fn reports_a_path_the_core_rejects_when_the_routes_are_added() {
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Conflict {
     detail: String,
 }

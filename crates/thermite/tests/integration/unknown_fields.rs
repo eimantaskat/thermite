@@ -4,7 +4,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thermite::{
     App, Cookie, Dependency, Depends, Field, Form, Header, Json, Model, ParameterLocation, Path,
-    Query, Schema, ServerError, StartupError, StatusCode, TestClient, ToSchema, UnknownFields,
+    Query, Schema, SecurityScheme, ServerError, StartupError, StatusCode, TestClient, ToSchema,
+    UnknownFields,
 };
 
 use crate::support::TestResult;
@@ -178,10 +179,10 @@ struct Search {
 struct Searched;
 
 impl Dependency for Searched {
-    type Needs = Query<Search>;
+    type Needs = Header<Search>;
     type Rejection = StatusCode;
 
-    fn resolve(_: Query<Search>) -> impl Future<Output = Result<Self, StatusCode>> + Send {
+    fn resolve(_: Header<Search>) -> impl Future<Output = Result<Self, StatusCode>> + Send {
         ready(Ok(Self))
     }
 }
@@ -191,7 +192,7 @@ async fn refused(app: App) -> Result<(String, ParameterLocation, String), String
         return Err("the app started".to_owned());
     };
     match error.downcast_ref::<StartupError>() {
-        Some(StartupError::UnknownFieldsInParameters {
+        Some(StartupError::UnknownFieldsInHeadersOrCookies {
             model,
             location,
             needed_by,
@@ -201,8 +202,8 @@ async fn refused(app: App) -> Result<(String, ParameterLocation, String), String
 }
 
 #[tokio::test]
-async fn the_app_refuses_to_start_when_such_a_model_is_read_as_parameters() -> TestResult {
-    let query = App::new().get("/q", |Query(search): Query<Search>| async move { search.q })?;
+async fn the_app_refuses_to_start_when_headers_or_cookies_are_read_into_a_forbidding_model()
+-> TestResult {
     let header = App::new().get(
         "/h",
         |Header(search): Header<Search>| async move { search.q },
@@ -211,34 +212,31 @@ async fn the_app_refuses_to_start_when_such_a_model_is_read_as_parameters() -> T
         "/c",
         |Cookie(search): Cookie<Search>| async move { search.q },
     )?;
-    let path = App::new().get(
-        "/p/{q}",
-        |Path(search): Path<Search>| async move { search.q },
-    )?;
     let in_dependency = App::new().get("/d", |_: Depends<Searched>| async { "found" })?;
     let search = std::any::type_name::<Search>().to_owned();
 
     assert_eq!(
-        refused(query).await?,
+        refused(header).await?,
         (
             search.clone(),
-            ParameterLocation::Query,
-            "GET /q".to_owned()
+            ParameterLocation::Header,
+            "GET /h".to_owned()
         )
     );
-    assert_eq!(refused(header).await?.1, ParameterLocation::Header);
     assert_eq!(refused(cookie).await?.1, ParameterLocation::Cookie);
-    assert_eq!(refused(path).await?.1, ParameterLocation::Path);
     assert_eq!(
         refused(in_dependency).await?,
-        (search, ParameterLocation::Query, "GET /d".to_owned())
+        (search, ParameterLocation::Header, "GET /d".to_owned())
     );
     Ok(())
 }
 
 #[tokio::test]
 async fn names_the_model_and_where_it_is_read_when_refusing_to_start() -> TestResult {
-    let app = App::new().get("/q", |Query(search): Query<Search>| async move { search.q })?;
+    let app = App::new().get(
+        "/h",
+        |Header(search): Header<Search>| async move { search.q },
+    )?;
 
     let Some(ServerError::Startup(error)) = TestClient::start(app).await.err() else {
         return Err("the app started".into());
@@ -247,9 +245,267 @@ async fn names_the_model_and_where_it_is_read_when_refusing_to_start() -> TestRe
     assert_eq!(
         error.to_string(),
         format!(
-            "GET /q reads {} from the query parameters, but a model that forbids unknown fields can only be read from a body",
+            "GET /h reads {} from the header parameters, which always ignore unknown fields, \
+             but the model forbids them; give it #[model(unknown_fields = \"ignore\")]",
             std::any::type_name::<Search>()
         )
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_path_model_may_forbid_unknown_fields_since_every_path_parameter_is_declared()
+-> TestResult {
+    let app = App::new().get(
+        "/p/{q}",
+        |Path(search): Path<Search>| async move { search.q },
+    )?;
+    let client = TestClient::start(app).await?;
+
+    assert_eq!(
+        client.get("/p/anvil?other=1").send().await?.text()?,
+        "anvil"
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Filter {
+    #[model(default = 10)]
+    limit: i64,
+    #[model(default)]
+    tag: Vec<String>,
+}
+
+#[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
+struct Page {
+    page: Option<i64>,
+}
+
+#[derive(Clone)]
+struct Paged;
+
+impl Dependency for Paged {
+    type Needs = Query<Page>;
+    type Rejection = StatusCode;
+
+    fn resolve(_: Query<Page>) -> impl Future<Output = Result<Self, StatusCode>> + Send {
+        ready(Ok(Self))
+    }
+}
+
+#[derive(SecurityScheme)]
+#[security(api_key, query = "key")]
+struct QueryKey(String);
+
+async fn query_client() -> Result<TestClient, Box<dyn std::error::Error>> {
+    let app = App::new()
+        .get("/items", |Query(filter): Query<Filter>| async move {
+            format!("{} {:?}", filter.limit, filter.tag)
+        })?
+        .post(
+            "/items",
+            |Query(filter): Query<Filter>, Json(owner): Json<Owner>| async move {
+                format!("{} {}", filter.limit, owner.name)
+            },
+        )?
+        .get(
+            "/paged",
+            |Query(filter): Query<Filter>, _: Depends<Paged>, QueryKey(key): QueryKey| async move {
+                format!("{} {key}", filter.limit)
+            },
+        )?
+        .get("/ignored", |Query(page): Query<Page>| async move {
+            format!("{:?}", page.page)
+        })?;
+    Ok(TestClient::start(app).await?)
+}
+
+#[tokio::test]
+async fn a_query_parameter_the_model_does_not_have_answers_422_as_fastapi_does() -> TestResult {
+    let client = query_client().await?;
+
+    let response = client
+        .get("/items?limit=x&b=1&a=&b=2&tag=t&c")
+        .send()
+        .await?;
+    let known = client.get("/items?limit=3&tag=a&tag=b").send().await?;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        response.json::<Value>()?["detail"],
+        json!([
+            {
+                "type": "int_parsing",
+                "loc": ["query", "limit"],
+                "msg": "Input should be a valid integer, unable to parse string as an integer",
+                "input": "x"
+            },
+            extra(&["query", "b"], &json!(["1", "2"])),
+            extra(&["query", "a"], &json!("")),
+            extra(&["query", "c"], &json!("")),
+        ])
+    );
+    assert_eq!(known.text()?, r#"3 ["a", "b"]"#);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reports_unknown_query_parameters_before_the_body_as_fastapi_does() -> TestResult {
+    let client = query_client().await?;
+
+    let response = client
+        .post("/items?limit=x&zz=1")
+        .json(&json!({"nope": 1}))
+        .send()
+        .await?;
+
+    assert_eq!(
+        response.json::<Value>()?["detail"],
+        json!([
+            {
+                "type": "int_parsing",
+                "loc": ["query", "limit"],
+                "msg": "Input should be a valid integer, unable to parse string as an integer",
+                "input": "x"
+            },
+            extra(&["query", "zz"], &json!("1")),
+            {"type": "missing", "loc": ["body", "name"], "msg": "Field required", "input": {"nope": 1}},
+            extra(&["body", "nope"], &json!(1)),
+        ])
+    );
+    client.stop().await;
+    Ok(())
+}
+
+// FastAPI refuses `page` here too, as a query model takes the whole query
+#[tokio::test]
+async fn knows_the_query_parameters_of_dependencies_and_api_keys_on_the_route() -> TestResult {
+    let client = query_client().await?;
+
+    let known = client.get("/paged?page=2&limit=3&key=k").send().await?;
+    let unknown = client.get("/paged?page=2&key=k&other=3").send().await?;
+
+    assert_eq!(known.text()?, "3 k");
+    assert_eq!(
+        unknown.json::<Value>()?["detail"],
+        json!([extra(&["query", "other"], &json!("3"))])
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_model_ignoring_unknown_fields_leaves_them_alone() -> TestResult {
+    let client = query_client().await?;
+
+    let response = client.get("/ignored?page=2&other=3").send().await?;
+
+    assert_eq!(response.text()?, "Some(2)");
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
+struct Note {
+    text: String,
+}
+
+#[tokio::test]
+async fn a_body_model_ignoring_unknown_fields_drops_them() -> TestResult {
+    let app = App::new()
+        .post("/notes", |Json(note): Json<Note>| async move { note.text })?
+        .post("/forms", |Form(note): Form<Note>| async move { note.text })?;
+    let client = TestClient::start(app).await?;
+
+    let json = client
+        .post("/notes")
+        .json(&json!({"text": "hi", "colour": "black"}))
+        .send()
+        .await?;
+    let form = client
+        .post("/forms")
+        .form([("text", "hi"), ("colour", "black")])
+        .send()
+        .await?;
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+
+    assert_eq!(json.text()?, "hi");
+    assert_eq!(form.text()?, "hi");
+    assert_eq!(
+        document["components"]["schemas"]["Note"].get("additionalProperties"),
+        None
+    );
+    client.stop().await;
+    Ok(())
+}
+
+// read as an integer by validation, but as anything by serde, so the answer tells which of them read the body
+struct Lax;
+
+impl ToSchema for Lax {
+    fn schema() -> Schema {
+        Schema::integer()
+    }
+}
+
+impl<'de> Deserialize<'de> for Lax {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}
+
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "only how the body is read matters")]
+struct Derived {
+    value: Lax,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "only how the body is read matters")]
+struct ByHand {
+    value: Lax,
+}
+
+impl Model for ByHand {
+    fn fields() -> Vec<Field> {
+        vec![Field::new("value", Lax::schema())]
+    }
+
+    fn unknown_fields() -> UnknownFields {
+        UnknownFields::Forbid
+    }
+}
+
+#[tokio::test]
+async fn a_derived_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> TestResult {
+    let app = App::new()
+        .post("/derived", |_: Json<Derived>| async { "decoded" })?
+        .post("/by-hand", |_: Json<ByHand>| async { "decoded" })?;
+    let client = TestClient::start(app).await?;
+    let body = json!({"value": "not an integer"});
+
+    let derived = client.post("/derived").json(&body).send().await?;
+    let by_hand = client.post("/by-hand").json(&body).send().await?;
+    let unknown = client
+        .post("/derived")
+        .json(&json!({"value": 1, "admin": true}))
+        .send()
+        .await?;
+
+    assert_eq!(derived.text()?, "decoded");
+    assert_eq!(by_hand.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        unknown.json::<Value>()?,
+        json!({"detail": [extra(&["body", "admin"], &json!(true))]})
+    );
+    client.stop().await;
     Ok(())
 }

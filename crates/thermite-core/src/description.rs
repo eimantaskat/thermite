@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::decoder::{BodyDecoder, Decoder};
 use crate::parse::InputLimits;
 use crate::response::allows_body;
-use crate::schema::{Field, Schema};
+use crate::schema::{Field, Schema, UnknownFields};
 use crate::security::SecuritySchemeDescription;
 use crate::websocket::WebSocketLimits;
 pub use response::ResponseDescription;
@@ -83,6 +83,7 @@ pub(crate) struct Declarations {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) body: Body,
     pub(crate) dependencies: Vec<Declarations>,
+    pub(crate) unknown_query_parameters: UnknownFields,
 }
 
 // where dependency groups go among those already declared
@@ -265,6 +266,18 @@ impl RouteDescription {
     #[must_use]
     pub fn parameter(mut self, parameter: Parameter) -> Self {
         self.declarations.parameters.push(parameter);
+        self
+    }
+
+    /// Refuses a query parameter that nothing the route reads declares, each with `extra_forbidden`, like a query model with pydantic's `extra="forbid"`.
+    ///
+    /// Declared by the route or any of its dependencies, it holds for the whole route: a query
+    /// parameter is known when the route, a dependency or an API key read from the query declares
+    /// its name. Each unknown one fails after the errors of the route's last query parameter, in
+    /// the order sent, with its value as sent or, when repeated, the list of its values.
+    #[must_use]
+    pub fn forbid_unknown_query_parameters(mut self) -> Self {
+        self.declarations.unknown_query_parameters = UnknownFields::Forbid;
         self
     }
 

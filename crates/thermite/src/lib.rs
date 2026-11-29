@@ -10,6 +10,7 @@
 //! use thermite::{App, Json, Model, Server, get, routes};
 //!
 //! #[derive(Serialize, Model)]
+//! #[model(unknown_fields = "ignore")]
 //! struct Message {
 //!     message: String,
 //! }

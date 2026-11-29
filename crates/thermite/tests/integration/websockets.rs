@@ -23,16 +23,19 @@ use tokio::time::timeout;
 use crate::support::TestResult;
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Room {
     room: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     limit: i64,
 }
 
 #[derive(Serialize, Deserialize, Model, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
@@ -221,11 +224,17 @@ async fn refuses_what_fastapi_refuses_with_403_and_plain_requests_with_404() -> 
     let client = TestClient::start(App::new().websocket("/rooms/{room}", chat)?).await?;
 
     let invalid = denied(client.websocket("/rooms/lobby?limit=x").connect().await)?;
+    let unknown = denied(
+        client
+            .websocket("/rooms/lobby?limit=3&other=1")
+            .connect()
+            .await,
+    )?;
     let missing = denied(client.websocket("/missing").connect().await)?;
     let docs = denied(client.websocket("/docs").connect().await)?;
     let plain = client.get("/rooms/lobby?limit=3").send().await?;
 
-    for response in [&invalid, &missing, &docs] {
+    for response in [&invalid, &unknown, &missing, &docs] {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert_eq!(
             response.headers()[CONTENT_TYPE],

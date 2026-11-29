@@ -46,8 +46,9 @@ answers:
 {"user_agent":"curl/8.5.0","x_token":["foo","bar"],"ads_id":"abc"}
 ```
 
-The `theme` cookie isn't a field, so it's ignored, as an unknown query parameter is.
-A model with `#[serde(deny_unknown_fields)]` can't be read as headers, cookies or query parameters yet: the app refuses to start rather than ignore it.
+The `theme` cookie isn't a field, so it's ignored.
+Header and cookie models take `#[model(unknown_fields = "ignore")]`, since browsers, proxies and other sites' scripts add headers and cookies that no route declares.
+A model with `#[serde(deny_unknown_fields)]` read as headers or cookies stops the app starting, rather than have its setting ignored.
 A request with none of them answers:
 
 ```json

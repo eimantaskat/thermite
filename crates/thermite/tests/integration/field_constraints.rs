@@ -9,6 +9,7 @@ use thermite::{
 use crate::support::TestResult;
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     #[model(min_length = 1, max_length = 20)]
     name: String,
@@ -97,12 +98,14 @@ async fn reports_every_broken_constraint_of_a_body_as_pydantic_does() -> TestRes
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     #[model(gt = 0, le = 1000)]
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     #[model(min_length = 3, pattern = "^[a-z]+$")]
     q: Option<String>,
@@ -111,6 +114,7 @@ struct Search {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Client {
     #[model(min_length = 8)]
     x_token: String,
@@ -243,6 +247,7 @@ async fn documents_the_constraints_beside_each_type() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Flag {
     #[model(max_length = 3)]
     active: bool,
@@ -268,6 +273,7 @@ fn refuses_a_constraint_on_a_type_it_does_not_apply_to() {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Upload {
     #[model(gt = -3_000_000_000, le = 5_000_000_000)]
     size: i64,

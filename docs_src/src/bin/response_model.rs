@@ -9,6 +9,7 @@ use thermite::{
 
 // ANCHOR: users
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct UserIn {
     username: String,
     password: String,
@@ -17,6 +18,7 @@ struct UserIn {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct UserOut {
     username: String,
     email: String,
@@ -41,6 +43,7 @@ async fn create_user(Json(user): Json<UserIn>) -> Result<Json<UserOut>, HttpErro
 
 // ANCHOR: status
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
@@ -54,11 +57,13 @@ async fn create_item(Json(item): Json<Item>) -> Json<Item> {
 
 // ANCHOR: responses
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }

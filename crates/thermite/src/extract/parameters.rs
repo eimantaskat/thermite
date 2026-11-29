@@ -3,7 +3,9 @@ use std::future::{Future, ready};
 
 use serde::de::DeserializeOwned;
 use serde::de::value::MapDeserializer;
-use thermite_core::{Arguments, Parameter, ParameterLocation, Request, RouteDescription};
+use thermite_core::{
+    Arguments, Parameter, ParameterLocation, Request, RouteDescription, UnknownFields,
+};
 
 use crate::extract::FromRequest;
 use crate::model::Model;
@@ -47,6 +49,7 @@ parameter_extractors!(
     /// use thermite::{Model, Path, get};
     ///
     /// #[derive(Deserialize, Model)]
+    /// #[serde(deny_unknown_fields)]
     /// struct ItemPath {
     ///     item_id: i64,
     /// }
@@ -60,12 +63,15 @@ parameter_extractors!(
     /// The extractor of query parameters, a model whose fields are the parameters, like FastAPI's query parameters.
     ///
     /// A field that is an `Option` is optional, and `#[model(default = ...)]` gives a default.
+    /// A model with `#[serde(deny_unknown_fields)]` refuses a query parameter nothing the route
+    /// reads declares, as [`RouteDescription::forbid_unknown_query_parameters`] describes.
     ///
     /// ```
     /// use serde::Deserialize;
     /// use thermite::{Model, Query, get};
     ///
     /// #[derive(Deserialize, Model)]
+    /// #[serde(deny_unknown_fields)]
     /// struct Search {
     ///     q: Option<String>,
     ///     #[model(default = 10)]
@@ -81,9 +87,13 @@ parameter_extractors!(
     /// The extractor of header parameters, a model whose fields are the headers.
     ///
     /// As in FastAPI, an underscore in a field's name reads a hyphen, so `user_agent` reads
-    /// `User-Agent`, and names match without regard to case.
+    /// `User-Agent`, and names match without regard to case. The model takes
+    /// `#[model(unknown_fields = "ignore")]`, since requests carry headers no route declares.
     Header,
     /// The extractor of cookie parameters, a model whose fields are the cookies.
+    ///
+    /// The model takes `#[model(unknown_fields = "ignore")]`, since browsers send cookies no
+    /// route declares.
     Cookie
 );
 
@@ -99,12 +109,17 @@ fn describe_fields<T: Model>(
     description: RouteDescription,
     location: ParameterLocation,
 ) -> RouteDescription {
-    T::fields()
+    let description = T::fields()
         .into_iter()
         .fold(description, |description, field| {
             let name = name_in_request(location, field.name()).into_owned();
             description.parameter(Parameter::new(location, field.with_name(name)))
-        })
+        });
+    if location == ParameterLocation::Query && T::unknown_fields() != UnknownFields::Ignore {
+        description.forbid_unknown_query_parameters()
+    } else {
+        description
+    }
 }
 
 fn read_fields<T: Model + DeserializeOwned>(

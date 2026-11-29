@@ -7,6 +7,7 @@ use thermite::{App, Cookie, Header, Json, Model, RouteError, Server, get, routes
 
 // ANCHOR: models
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Client {
     user_agent: Option<String>,
     #[model(default)]
@@ -14,6 +15,7 @@ struct Client {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Session {
     ads_id: Option<String>,
 }
@@ -21,6 +23,7 @@ struct Session {
 
 // ANCHOR: handler
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Seen {
     user_agent: Option<String>,
     x_token: Vec<String>,

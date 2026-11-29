@@ -22,6 +22,7 @@ use crate::extract::FromRequest;
 /// use thermite::{App, Error, Model, Path, RequestInfo, TestClient, get, routes};
 ///
 /// #[derive(Deserialize, Model)]
+/// #[serde(deny_unknown_fields)]
 /// struct ItemPath {
 ///     item_id: String,
 /// }

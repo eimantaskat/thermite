@@ -20,6 +20,25 @@ pub(super) struct Inputs {
     pub(super) body_position: usize,
     // worked out once, so a route without a query parameter never reads the query
     pub(super) reads_query: bool,
+    pub(super) unknown_query: Option<UnknownQuery>,
+}
+
+// how a route refusing query parameters it doesn't declare tells them apart
+#[derive(Debug)]
+pub(super) struct UnknownQuery {
+    // read from the query by a security scheme, though no parameter declares them
+    pub(super) api_keys: Vec<String>,
+    // their errors follow those of the parameters before this index
+    pub(super) position: usize,
+}
+
+impl UnknownQuery {
+    pub(super) fn knows(&self, parameters: &[Parameter], name: &str) -> bool {
+        self.api_keys.iter().any(|key| key == name)
+            || parameters.iter().any(|parameter| {
+                parameter.location() == ParameterLocation::Query && parameter.field().name() == name
+            })
+    }
 }
 
 // what a route keeps of its description once it is checked
@@ -42,11 +61,16 @@ pub(super) fn check_description(
         scopes,
     } = description.into_parts();
     let mut inputs = Inputs::default();
+    let forbids_unknown_query = forbids_unknown_query(&declarations);
     flatten(declarations, &path, &mut inputs)?;
-    inputs.reads_query = inputs
-        .parameters
-        .iter()
-        .any(|parameter| parameter.location() == ParameterLocation::Query);
+    if forbids_unknown_query {
+        inputs.unknown_query = Some(unknown_query(&inputs, &security));
+    }
+    inputs.reads_query = inputs.unknown_query.is_some()
+        || inputs
+            .parameters
+            .iter()
+            .any(|parameter| parameter.location() == ParameterLocation::Query);
     for parameter in &inputs.parameters {
         check_parameter(parameter, pattern, &path)?;
     }
@@ -114,12 +138,39 @@ fn check_schema(schema: &Schema, location: SchemaLocation, path: &str) -> Result
     }
 }
 
+fn forbids_unknown_query(declarations: &Declarations) -> bool {
+    declarations.unknown_query_parameters.forbids()
+        || declarations.dependencies.iter().any(forbids_unknown_query)
+}
+
+// like FastAPI, unknown ones follow the errors of the last query parameter, or come before the body's
+fn unknown_query(inputs: &Inputs, security: &[SecuritySchemeDescription]) -> UnknownQuery {
+    let last_query = inputs
+        .parameters
+        .iter()
+        .rposition(|parameter| parameter.location() == ParameterLocation::Query);
+    let position = match (last_query, &inputs.body) {
+        (Some(last), _) => last + 1,
+        (None, Some(_)) => inputs.body_position,
+        (None, None) => inputs.parameters.len(),
+    };
+    UnknownQuery {
+        api_keys: security
+            .iter()
+            .filter_map(SecuritySchemeDescription::query_api_key)
+            .map(str::to_owned)
+            .collect(),
+        position,
+    }
+}
+
 // like FastAPI, a group's dependencies come before its own values, depth first
 fn flatten(declarations: Declarations, path: &str, inputs: &mut Inputs) -> Result<(), RouteError> {
     let Declarations {
         mut parameters,
         body,
         dependencies,
+        unknown_query_parameters: _,
     } = declarations;
     for dependency in dependencies {
         flatten(dependency, path, inputs)?;
@@ -260,6 +311,32 @@ mod tests {
 
     fn items(path: &str) -> RouteDescription {
         RouteDescription::new(Method::GET, path)
+    }
+
+    struct Anything;
+
+    impl crate::BodyDecoder for Anything {
+        fn decode(&self, _: &[u8]) -> Option<Box<dyn std::any::Any + Send>> {
+            Some(Box::new(()))
+        }
+    }
+
+    #[test]
+    fn keeps_the_decoder_only_when_it_refuses_unknown_fields_too() {
+        let login = |unknown_fields| {
+            let schema = Schema::object([Field::new("name", Schema::string())])
+                .unknown_fields(unknown_fields);
+            let description = RouteDescription::new(Method::POST, "/login")
+                .body_with_decoder(Schema::array(schema), Anything);
+            matches!(
+                flattened(&description).unwrap().encoding,
+                BodyEncoding::Json(Some(_))
+            )
+        };
+
+        assert!(login(UnknownFields::Ignore));
+        assert!(login(UnknownFields::DecoderForbids));
+        assert!(!login(UnknownFields::Forbid));
     }
 
     #[test]

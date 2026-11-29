@@ -9,7 +9,10 @@ use std::sync::Arc;
 /// types but not constraints, nor the RFC 3339 grammar validation reads dates and times with,
 /// so a route whose body schema holds a constraint, such as
 /// [`Schema::max_length`](crate::Schema::max_length), or a date or time anywhere, always
-/// validates instead.
+/// validates instead. So does one with an object that forbids unknown fields through
+/// [`UnknownFields::Forbid`](crate::UnknownFields::Forbid), while
+/// [`UnknownFields::DecoderForbids`](crate::UnknownFields::DecoderForbids) keeps the decoder,
+/// which then refuses such keys itself.
 pub trait BodyDecoder: Any + Send + Sync {
     /// Decodes `body`, or returns `None` to hand it to validation, which coerces it or answers 422.
     ///

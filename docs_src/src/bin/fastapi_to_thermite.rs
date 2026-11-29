@@ -7,6 +7,7 @@ use thermite::{
 };
 
 #[derive(Deserialize, Serialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
@@ -15,16 +16,19 @@ struct Item {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemQuery {
     q: Option<String>,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ItemRead {
     item_id: i64,
     q: Option<String>,

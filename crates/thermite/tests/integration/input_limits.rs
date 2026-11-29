@@ -14,18 +14,21 @@ use thermite::{
 use crate::support::TestResult;
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     #[model(default)]
     tag: Vec<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Fields {
     #[model(default)]
     name: Vec<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Files {
     #[model(default)]
     name: Vec<String>,

@@ -10,11 +10,13 @@ use uuid::Uuid;
 
 // ANCHOR: schedule
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: Uuid,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Schedule {
     start_datetime: DateTime<Utc>,
     end_datetime: DateTime<Utc>,
@@ -23,6 +25,7 @@ struct Schedule {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Planned {
     item_id: Uuid,
     start_process: DateTime<Utc>,
@@ -49,6 +52,7 @@ async fn schedule_item(
 
 // ANCHOR: collections
 #[derive(Deserialize, Serialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Image {
     url: String,
     #[model(default)]

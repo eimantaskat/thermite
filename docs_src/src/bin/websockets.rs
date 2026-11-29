@@ -27,11 +27,13 @@ async fn websocket_endpoint(socket: WebSocket) -> Result<(), WebSocketDisconnect
 
 // ANCHOR: dependency
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Session {
     session: Option<String>,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Token {
     token: Option<String>,
 }
@@ -53,11 +55,13 @@ impl Dependency for CookieOrToken {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     q: Option<i64>,
 }
@@ -115,6 +119,7 @@ async fn chat_log(State(log): State<ChatLog>) -> Json<Vec<String>> {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Client {
     client_id: i64,
 }

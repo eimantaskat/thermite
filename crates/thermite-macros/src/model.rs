@@ -7,27 +7,33 @@ use syn::{
 };
 
 use crate::enumeration;
-use crate::model_attributes::DefaultSetting;
+use crate::model_attributes::{DefaultSetting, ModelContainer};
 use crate::serde_attributes::{self, SerdeContainer};
 use crate::{attributes_named, model_attributes};
 
 const NAMED_FIELDS_ONLY: &str =
     "`Model` can only be derived for structs with named fields and enums with unit variants";
 
+pub(crate) const CHOOSE_UNKNOWN_FIELDS: &str = "a model refuses or accepts fields it does not \
+     have: add `#[serde(deny_unknown_fields)]` to refuse them, or \
+     `#[model(unknown_fields = \"ignore\")]` to accept them";
+
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
-    if let Some(attribute) = attributes_named(&input.attrs, "model").next() {
-        return Err(Error::new_spanned(
-            attribute,
-            "`#[model(...)]` goes on the fields, not on the struct",
-        ));
-    }
     let container = serde_attributes::container(&input.attrs)?;
     let named = match &input.data {
         Data::Struct(data) => match &data.fields {
             Fields::Named(named) => named,
             _ => return Err(Error::new(input.ident.span(), NAMED_FIELDS_ONLY)),
         },
-        Data::Enum(data) => return enumeration::expand(input, data, &container),
+        Data::Enum(data) => {
+            if let Some(attribute) = attributes_named(&input.attrs, "model").next() {
+                return Err(Error::new_spanned(
+                    attribute,
+                    "`#[model(...)]` goes on a struct and its fields, not on an enum",
+                ));
+            }
+            return enumeration::expand(input, data, &container);
+        }
         Data::Union(_) => return Err(Error::new(input.ident.span(), NAMED_FIELDS_ONLY)),
     };
     let declarations = named
@@ -35,6 +41,8 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         .iter()
         .map(|field| declare(field, &container))
         .collect::<syn::Result<Vec<_>>>()?;
+    let model = model_attributes::container(&input.attrs)?;
+    let unknown_fields = unknown_fields(input, &container, &model)?;
     // a bound on each type parameter, as serde does, so private field types stay out of the impl
     let mut generics = input.generics.clone();
     for parameter in generics.type_params_mut() {
@@ -42,13 +50,6 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
-    let unknown_fields = container.deny_unknown_fields.then(|| {
-        quote! {
-            fn unknown_fields() -> ::thermite::UnknownFields {
-                ::thermite::UnknownFields::Forbid
-            }
-        }
-    });
     Ok(quote! {
         #[automatically_derived]
         impl #impl_generics ::thermite::Model for #name #type_generics #where_clause {
@@ -58,6 +59,27 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             #unknown_fields
         }
     })
+}
+
+// serde and validation agree on each struct, so a body serde decodes needs no validation for unknown fields
+fn unknown_fields(
+    input: &DeriveInput,
+    serde: &SerdeContainer,
+    model: &ModelContainer,
+) -> syn::Result<Option<TokenStream>> {
+    match (serde.deny_unknown_fields, model.ignores_unknown_fields) {
+        (true, None) => Ok(Some(quote! {
+            fn unknown_fields() -> ::thermite::UnknownFields {
+                ::thermite::UnknownFields::DecoderForbids
+            }
+        })),
+        (false, Some(_)) => Ok(None),
+        (true, Some(span)) => Err(Error::new(
+            span,
+            "`unknown_fields = \"ignore\"` contradicts `#[serde(deny_unknown_fields)]`",
+        )),
+        (false, None) => Err(Error::new(input.ident.span(), CHOOSE_UNKNOWN_FIELDS)),
+    }
 }
 
 fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream> {
@@ -143,6 +165,7 @@ mod tests {
     #[test]
     fn declares_each_field_with_its_schema_and_presence() {
         let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Filter {
                 r#type: String,
                 done: Option<bool>,
@@ -170,6 +193,7 @@ mod tests {
     fn names_fields_as_serde_does() {
         let input = parse_quote! {
             #[serde(rename_all = "camelCase")]
+            #[model(unknown_fields = "ignore")]
             struct Item {
                 item_id: i64,
                 #[serde(rename = "Label")]
@@ -191,20 +215,45 @@ mod tests {
                 username: String,
             }
         };
-        let plain = parse_quote! {
+        let ignored = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Login {
                 username: String,
             }
         };
-        let forbid = "fn unknown_fields () -> :: thermite :: UnknownFields { :: thermite :: UnknownFields :: Forbid }";
+        let forbid = "fn unknown_fields () -> :: thermite :: UnknownFields { \
+             :: thermite :: UnknownFields :: DecoderForbids }";
 
         assert!(expanded(&denied).contains(forbid), "{}", expanded(&denied));
-        assert!(!expanded(&plain).contains("unknown_fields"));
+        assert!(!expanded(&ignored).contains("unknown_fields"));
+    }
+
+    #[test]
+    fn a_struct_must_refuse_or_accept_unknown_fields() {
+        let neither = parse_quote! {
+            struct Login {
+                username: String,
+            }
+        };
+        let both = parse_quote! {
+            #[serde(deny_unknown_fields)]
+            #[model(unknown_fields = "ignore")]
+            struct Login {
+                username: String,
+            }
+        };
+
+        assert_eq!(error(&neither), CHOOSE_UNKNOWN_FIELDS);
+        assert_eq!(
+            error(&both),
+            "`unknown_fields = \"ignore\"` contradicts `#[serde(deny_unknown_fields)]`"
+        );
     }
 
     #[test]
     fn bounds_each_type_parameter_of_a_generic_model() {
         let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Page<'a, T, U: Copy> where T: Clone {
                 items: Vec<T>,
                 next: Option<&'a U>,
@@ -225,6 +274,7 @@ mod tests {
     #[test]
     fn only_a_single_argument_option_by_that_name_is_optional() {
         let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Odd {
                 vector: Vec<i64>,
                 qualified: <Self as Trait>::Option<i64>,
@@ -258,21 +308,30 @@ mod tests {
     }
 
     #[test]
-    fn rejects_model_attributes_on_the_struct() {
-        let input = parse_quote! {
+    fn rejects_field_settings_on_the_struct_and_any_on_an_enum() {
+        let on_struct = parse_quote! {
             #[model(default = 1)]
             struct Item {}
         };
+        let on_enum = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            enum Colour { Red }
+        };
 
         assert_eq!(
-            error(&input),
-            "`#[model(...)]` goes on the fields, not on the struct"
+            error(&on_struct),
+            model_attributes::EXPECTED_CONTAINER_SETTING
+        );
+        assert_eq!(
+            error(&on_enum),
+            "`#[model(...)]` goes on a struct and its fields, not on an enum"
         );
     }
 
     #[test]
     fn declares_a_plain_default_as_the_type_default() {
         let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Filter {
                 #[model(default)]
                 tags: Vec<String>,
@@ -291,6 +350,7 @@ mod tests {
     #[test]
     fn applies_constraints_to_the_schema_inside_an_option() {
         let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Item {
                 #[model(max_length = 50)]
                 description: Option<String>,
@@ -319,12 +379,14 @@ mod tests {
     #[test]
     fn rejects_a_default_on_an_option_field() {
         let valued = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Item {
                 #[model(default = 1)]
                 count: Option<i64>,
             }
         };
         let plain = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Item {
                 #[model(default)]
                 count: Option<i64>,
@@ -343,15 +405,18 @@ mod tests {
     fn passes_on_attribute_errors() {
         let container = parse_quote! {
             #[serde(transparent)]
+            #[model(unknown_fields = "ignore")]
             struct Item {}
         };
         let serde_field = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Item {
                 #[serde(skip)]
                 count: i64,
             }
         };
         let model_field = parse_quote! {
+            #[model(unknown_fields = "ignore")]
             struct Item {
                 #[model(optional)]
                 count: i64,

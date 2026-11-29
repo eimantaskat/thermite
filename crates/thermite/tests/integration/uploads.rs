@@ -10,6 +10,7 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Upload {
     title: String,
     file: UploadFile,
@@ -137,6 +138,7 @@ async fn answers_a_malformed_multipart_body_with_starlette_400() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Login {
     username: String,
 }
@@ -209,6 +211,7 @@ async fn a_browser_upload_reaches_the_handler_over_the_wire() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Avatar {
     image: UploadFile,
 }

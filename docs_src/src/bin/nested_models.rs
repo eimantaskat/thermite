@@ -7,12 +7,14 @@ use thermite::{App, Json, Model, RouteError, Server, post, routes};
 
 // ANCHOR: models
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Image {
     url: String,
     name: String,
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
@@ -22,6 +24,7 @@ struct Item {
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Offer {
     name: String,
     items: Vec<Item>,
@@ -42,6 +45,7 @@ async fn create_images(Json(images): Json<Vec<Image>>) -> Json<Vec<Image>> {
 
 // ANCHOR: comment
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Comment {
     text: String,
     replies: Vec<Comment>,
@@ -179,6 +183,7 @@ mod shown_tests {
         assert_eq!(
             openapi["components"]["schemas"]["Item"],
             json!({
+              "additionalProperties": false,
               "properties": {
                 "name": {"title": "Name", "type": "string"},
                 "price": {"title": "Price", "type": "number"},

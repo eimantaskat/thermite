@@ -12,6 +12,7 @@ use thermite::{
 
 // the same dependencies as route_dependencies.rs
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct TokenHeader {
     x_token: String,
 }
@@ -36,6 +37,7 @@ impl Dependency for VerifiedToken {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct KeyHeader {
     x_key: String,
 }
@@ -61,6 +63,7 @@ impl Dependency for VerifiedKey {
 
 // ANCHOR: app
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct User {
     username: String,
 }

@@ -130,7 +130,7 @@ fn object<V>(
         .map(|value| (field.name().to_owned(), value))
     });
     let mut object: Map<String, Value> = members.collect();
-    if unknown_fields == UnknownFields::Forbid {
+    if unknown_fields.forbids() {
         // kept for validation to refuse, as FastAPI reports them: one value as sent, even empty, a repeated one as a list
         let undeclared = pairs
             .iter()

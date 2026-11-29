@@ -6,27 +6,32 @@ use thermite::{App, Bytes, Json, Model, Path, Query, StatusCode};
 use crate::support::{bench_send, request, runtime, start};
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Greeting {
     message: String,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Search {
     q: Option<String>,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Found {
     item_id: i64,
     q: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
     price: f64,
@@ -36,6 +41,7 @@ struct Item {
 }
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Order {
     id: i64,
     items: Vec<Item>,

@@ -11,11 +11,13 @@ use thermite::{
 
 // ANCHOR: not_found
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     item: String,
 }
@@ -70,11 +72,13 @@ impl fmt::Display for UnicornError {
 impl Error for UnicornError {}
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct UnicornPath {
     name: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

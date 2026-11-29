@@ -31,11 +31,13 @@ impl Outbox {
 
 // ANCHOR: handler
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct EmailPath {
     email: String,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

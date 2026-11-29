@@ -1,6 +1,6 @@
-use proc_macro2::Ident;
+use proc_macro2::{Ident, Span};
 use syn::spanned::Spanned;
-use syn::{Attribute, Expr, ExprLit, ExprUnary, Lit, LitInt, Token, UnOp};
+use syn::{Attribute, Expr, ExprLit, ExprUnary, Lit, LitInt, LitStr, Token, UnOp};
 
 use crate::attributes_named;
 
@@ -18,6 +18,40 @@ const CONSTRAINTS: [(&str, &str); 8] = [
     ("max_length", "max_length"),
     ("pattern", "pattern"),
 ];
+
+pub(crate) const EXPECTED_CONTAINER_SETTING: &str =
+    "expected `unknown_fields = \"ignore\"`; defaults and constraints go on the fields";
+
+const FORBID_THROUGH_SERDE: &str = "`unknown_fields` takes only \"ignore\"; to forbid them, \
+     use `#[serde(deny_unknown_fields)]`, so serde refuses them too";
+
+// what `#[model(...)]` on the struct itself sets
+#[derive(Default)]
+pub(crate) struct ModelContainer {
+    // where `unknown_fields = "ignore"` is written
+    pub(crate) ignores_unknown_fields: Option<Span>,
+}
+
+pub(crate) fn container(attributes: &[Attribute]) -> syn::Result<ModelContainer> {
+    let mut container = ModelContainer::default();
+    for attribute in attributes_named(attributes, "model") {
+        attribute.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("unknown_fields") {
+                return Err(meta.error(EXPECTED_CONTAINER_SETTING));
+            }
+            if container.ignores_unknown_fields.is_some() {
+                return Err(meta.error("`unknown_fields` is already set"));
+            }
+            let value: LitStr = meta.value()?.parse()?;
+            if value.value() != "ignore" {
+                return Err(syn::Error::new(value.span(), FORBID_THROUGH_SERDE));
+            }
+            container.ignores_unknown_fields = Some(meta.path.span());
+            Ok(())
+        })?;
+    }
+    Ok(container)
+}
 
 #[derive(Default)]
 pub(crate) struct ModelField {
@@ -246,6 +280,35 @@ mod tests {
         assert_eq!(error(&unknown), EXPECTED_SETTING);
         assert_eq!(error(&repeated_default), "the default is already set");
         assert_eq!(error(&repeated_constraint), "`ge` is already set");
+    }
+
+    #[test]
+    fn reads_unknown_fields_ignored_on_the_struct() {
+        let ignored: [Attribute; 1] = [parse_quote!(#[model(unknown_fields = "ignore")])];
+        let plain: [Attribute; 1] = [parse_quote!(#[serde(rename_all = "camelCase")])];
+
+        assert!(
+            container(&ignored)
+                .unwrap()
+                .ignores_unknown_fields
+                .is_some()
+        );
+        assert!(container(&plain).unwrap().ignores_unknown_fields.is_none());
+    }
+
+    #[test]
+    fn rejects_other_settings_on_the_struct() {
+        let error = |attributes: &[Attribute]| container(attributes).err().unwrap().to_string();
+        let forbid: [Attribute; 1] = [parse_quote!(#[model(unknown_fields = "forbid")])];
+        let repeated: [Attribute; 2] = [
+            parse_quote!(#[model(unknown_fields = "ignore")]),
+            parse_quote!(#[model(unknown_fields = "ignore")]),
+        ];
+        let field_setting: [Attribute; 1] = [parse_quote!(#[model(default = 1)])];
+
+        assert_eq!(error(&forbid), FORBID_THROUGH_SERDE);
+        assert_eq!(error(&repeated), "`unknown_fields` is already set");
+        assert_eq!(error(&field_setting), EXPECTED_CONTAINER_SETTING);
     }
 
     #[test]

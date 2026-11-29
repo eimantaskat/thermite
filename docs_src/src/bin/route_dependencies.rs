@@ -13,6 +13,7 @@ use thermite::{
 
 // ANCHOR: dependencies
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct TokenHeader {
     x_token: String,
 }
@@ -37,6 +38,7 @@ impl Dependency for VerifiedToken {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct KeyHeader {
     x_key: String,
 }
@@ -63,6 +65,7 @@ impl Dependency for VerifiedKey {
 
 // ANCHOR: route
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     item: String,
 }

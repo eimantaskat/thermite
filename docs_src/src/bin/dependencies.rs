@@ -14,6 +14,7 @@ use thermite::{
 
 // ANCHOR: pagination
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct PageQuery {
     #[model(default = 1)]
     page: i64,
@@ -22,6 +23,7 @@ struct PageQuery {
 }
 
 #[derive(Clone, Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Pagination {
     skip: i64,
     limit: i64,
@@ -58,6 +60,7 @@ async fn read_users(Depends(pagination): Depends<Pagination>) -> Json<Pagination
 
 // ANCHOR: sub_dependencies
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct SearchQuery {
     q: Option<String>,
 }
@@ -75,6 +78,7 @@ impl Dependency for SearchTerm {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct LastSearch {
     last_query: Option<String>,
 }
@@ -94,6 +98,7 @@ impl Dependency for TermOrCookie {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Searched {
     q_or_cookie: Option<String>,
 }
@@ -106,6 +111,7 @@ async fn search(Depends(TermOrCookie(term)): Depends<TermOrCookie>) -> Json<Sear
 
 // ANCHOR: guard
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct KeyHeader {
     x_key: String,
 }

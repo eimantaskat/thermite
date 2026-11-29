@@ -14,6 +14,7 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     #[model(default = 10)]
     limit: i64,
@@ -68,6 +69,7 @@ impl Dependency for Settings {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ApiKey {
     x_api_key: String,
 }
@@ -194,6 +196,7 @@ async fn runs_a_dependency_once_per_request_however_many_need_it() -> TestResult
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: i64,
 }
@@ -224,6 +227,7 @@ async fn validates_what_dependencies_declare_before_any_of_them_runs() -> TestRe
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Item {
     name: String,
 }

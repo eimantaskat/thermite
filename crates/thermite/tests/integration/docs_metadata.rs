@@ -9,6 +9,7 @@ use thermite::{
 use crate::support::TestResult;
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     name: String,
 }

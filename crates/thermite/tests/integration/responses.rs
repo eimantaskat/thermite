@@ -12,6 +12,7 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Created {
     id: i64,
 }

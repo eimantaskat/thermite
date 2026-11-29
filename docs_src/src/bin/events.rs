@@ -40,11 +40,13 @@ impl Resource for MlModel {
 
 // ANCHOR: app
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Input {
     x: f64,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Prediction {
     result: f64,
 }

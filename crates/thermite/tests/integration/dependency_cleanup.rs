@@ -204,6 +204,7 @@ impl Dependency for Refusal {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Paging {
     limit: i64,
 }

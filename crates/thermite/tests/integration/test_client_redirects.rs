@@ -210,6 +210,7 @@ async fn gives_up_after_twenty_redirects() -> TestResult {
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Hops {
     left: u32,
 }

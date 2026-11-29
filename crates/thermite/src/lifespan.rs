@@ -41,14 +41,16 @@ pub enum StartupError {
         /// The route that takes it.
         needed_by: String,
     },
-    /// A model that forbids unknown fields, read as parameters, where unknown ones are not refused yet.
+    /// A model that forbids unknown fields, read from headers or cookies, which always ignore them.
     ///
-    /// Refusing them is only done for a body; rather than ignore the model's setting, the app
-    /// does not start.
+    /// Requests carry headers and cookies the app never declares, from browsers, proxies and
+    /// other sites' scripts, so refusing them would refuse ordinary requests; rather than ignore
+    /// the model's setting, the app does not start. Such a model takes
+    /// `#[model(unknown_fields = "ignore")]`.
     #[error(
-        "{needed_by} reads {model} from the {location} parameters, but a model that forbids unknown fields can only be read from a body"
+        "{needed_by} reads {model} from the {location} parameters, which always ignore unknown fields, but the model forbids them; give it #[model(unknown_fields = \"ignore\")]"
     )]
-    UnknownFieldsInParameters {
+    UnknownFieldsInHeadersOrCookies {
         /// The model's type.
         model: &'static str,
         /// Where it is read from.
@@ -271,8 +273,8 @@ impl Lifespan {
                     needed_by: needed_by.clone(),
                 });
             }
-            if let Some(parameters) = requirements.parameter_model_forbidding_unknown() {
-                return Err(StartupError::UnknownFieldsInParameters {
+            if let Some(parameters) = requirements.header_or_cookie_model_forbidding_unknown() {
+                return Err(StartupError::UnknownFieldsInHeadersOrCookies {
                     model: parameters.model,
                     location: parameters.location,
                     needed_by: needed_by.clone(),

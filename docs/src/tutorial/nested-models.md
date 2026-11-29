@@ -64,6 +64,7 @@ Each model is listed once under `components.schemas`, and the models that hold i
 
 ```json
 "Item": {
+  "additionalProperties": false,
   "properties": {
     "name": {"title": "Name", "type": "string"},
     "price": {"title": "Price", "type": "number"},

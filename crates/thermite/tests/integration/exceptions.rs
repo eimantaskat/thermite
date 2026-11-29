@@ -12,6 +12,7 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Lookup {
     id: String,
 }

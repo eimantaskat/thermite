@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use thermite::{App, Json, Model, Path, Query, Server, get, post, routes};
 
 #[derive(Serialize, Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Item {
     name: String,
     price: f64,
@@ -13,11 +14,13 @@ struct Item {
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ItemPath {
     item_id: i64,
 }
 
 #[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ItemQuery {
     q: Option<String>,
     #[model(default = 10)]
@@ -25,6 +28,7 @@ struct ItemQuery {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct ItemView {
     item_id: i64,
     q: Option<String>,
@@ -32,11 +36,13 @@ struct ItemView {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Count {
     count: usize,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

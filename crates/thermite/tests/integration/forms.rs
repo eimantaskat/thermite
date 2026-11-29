@@ -8,6 +8,7 @@ use thermite::{App, Form, Json, Model, StatusCode, TestClient};
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Login {
     username: String,
     password: String,

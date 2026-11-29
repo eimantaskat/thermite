@@ -20,8 +20,8 @@ pub struct Requirements {
     scope_conflicts: Vec<Through<ScopeConflict>>,
     // those of the app, then of each router outermost first, then of the route, in the order added
     route_dependencies: Vec<RouteDependency>,
-    // models forbidding unknown fields read as parameters, where an unknown one is never seen
-    parameter_models_forbidding_unknown: Vec<ParameterModel>,
+    // models forbidding unknown fields read from headers or cookies, which always ignore them
+    header_or_cookie_models_forbidding_unknown: Vec<ParameterModel>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -125,8 +125,12 @@ impl Requirements {
     }
 
     pub(crate) fn read_parameter_model<T: Model>(&mut self, location: ParameterLocation) {
-        if T::unknown_fields() != UnknownFields::Ignore {
-            self.parameter_models_forbidding_unknown
+        let ignores_unknown = matches!(
+            location,
+            ParameterLocation::Header | ParameterLocation::Cookie
+        );
+        if ignores_unknown && T::unknown_fields() != UnknownFields::Ignore {
+            self.header_or_cookie_models_forbidding_unknown
                 .push(ParameterModel {
                     model: type_name::<T>(),
                     location,
@@ -134,8 +138,10 @@ impl Requirements {
         }
     }
 
-    pub(crate) fn parameter_model_forbidding_unknown(&self) -> Option<ParameterModel> {
-        self.parameter_models_forbidding_unknown.first().copied()
+    pub(crate) fn header_or_cookie_model_forbidding_unknown(&self) -> Option<ParameterModel> {
+        self.header_or_cookie_models_forbidding_unknown
+            .first()
+            .copied()
     }
 
     pub(crate) fn collect_background_tasks(&mut self) {

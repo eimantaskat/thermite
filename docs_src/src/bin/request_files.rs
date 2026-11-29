@@ -7,11 +7,13 @@ use thermite::{App, Form, InputLimits, Json, Model, RouteError, Server, UploadFi
 
 // ANCHOR: upload
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Upload {
     file: UploadFile,
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Uploaded {
     filename: String,
     content_type: Option<String>,
@@ -36,6 +38,7 @@ async fn upload(Form(upload): Form<Upload>) -> Json<Uploaded> {
 
 // ANCHOR: many
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct Report {
     title: String,
     #[model(default)]
@@ -44,6 +47,7 @@ struct Report {
 }
 
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct Received {
     title: String,
     attachments: Vec<Uploaded>,

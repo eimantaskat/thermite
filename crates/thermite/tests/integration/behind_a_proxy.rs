@@ -9,6 +9,7 @@ use thermite::{
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct ItemPath {
     item_id: String,
 }
@@ -30,6 +31,7 @@ async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<S
 }
 
 #[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
 struct RoomPath {
     room: String,
 }

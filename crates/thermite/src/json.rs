@@ -21,6 +21,7 @@ use crate::response::{IntoResponse, internal_server_error, returned_data, with_c
 /// use thermite::{Json, Model, post};
 ///
 /// #[derive(Deserialize, Serialize, Model)]
+/// #[serde(deny_unknown_fields)]
 /// struct Item {
 ///     name: String,
 ///     price: f64,

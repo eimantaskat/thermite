@@ -49,6 +49,7 @@ fn find_user(username: &str) -> Option<&'static StoredUser> {
 
 // ANCHOR: login
 #[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct AccessToken {
     access_token: String,
     token_type: String,
@@ -73,6 +74,7 @@ async fn login(
 
 // ANCHOR: current_user
 #[derive(Clone, Serialize, Model)]
+#[model(unknown_fields = "ignore")]
 struct User {
     username: String,
     full_name: String,
