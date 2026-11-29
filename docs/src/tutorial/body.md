@@ -61,16 +61,16 @@ A body that doesn't fit is answered with every problem at once:
       "input": {"description": "A very nice Item", "price": "cheap"}
     },
     {
-      "type": "float_parsing",
+      "type": "float_type",
       "loc": ["body", "price"],
-      "msg": "Input should be a valid number, unable to parse string as a number",
+      "msg": "Input should be a valid number",
       "input": "cheap"
     }
   ]
 }
 ```
 
-Like Pydantic in its default mode, a number sent as a string, such as `"45.2"`, is accepted.
+A JSON value keeps its type: a number sent as a string, such as `"45.2"`, answers 422 with `"type": "float_type"`, where Pydantic's default mode would read it as a number ([differences](../learn/differences.md#strict-input)).
 A field the model doesn't have is dropped, unless the model has serde's `#[serde(deny_unknown_fields)]`, Pydantic's `extra="forbid"`: then each one answers 422 with `"type": "extra_forbidden"`, as [Form data](request-forms.md#forbid-extra-form-fields) shows for a form.
 
 A body that isn't valid JSON is reported with the position where it breaks:

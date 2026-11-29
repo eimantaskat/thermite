@@ -1,12 +1,15 @@
 # the FastAPI side of the comparison; thermite.rs and axum/ beside it are the same app
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 app = FastAPI()
 
 
+# strict, as Thermite reads a JSON body, so the three servers give the same 422
 class Item(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     name: str
     price: float
     tags: list[str]

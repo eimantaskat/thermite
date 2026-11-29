@@ -17,7 +17,7 @@ The routes are listed in `app()`, and `main` is the same as in [First steps](fir
 
 `cargo run -p docs_src --bin request_forms` runs this page's app.
 
-Sending `username=ada&password=secret&remember=on` answers:
+Sending `username=ada&password=secret&remember=true` answers:
 
 ```json
 {"username":"ada","remember":true}
@@ -30,7 +30,8 @@ A wrong password answers 400:
 ```
 
 Each field of the model is a field of the form.
-The values arrive as text and are read as query parameters are, so `remember=on` is `true`, and a `Vec` field takes every value of a repeated field.
+The values arrive as text and are read as query parameters are, so `remember=true` is `true`, and a `Vec` field takes every value of a repeated field.
+A browser sends a checked checkbox as `on` unless it has a `value`, so a checkbox read into a `bool` is written `<input type="checkbox" name="remember" value="true">`; `on` answers 422.
 A field left out, or sent empty, is missing, and a field the model doesn't have is ignored, unless the model [refuses it](#forbid-extra-form-fields).
 
 A missing field is a 422 at `["body", "password"]`, whose `input` is what the form did send:

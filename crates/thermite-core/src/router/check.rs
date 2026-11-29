@@ -66,8 +66,7 @@ pub(super) fn check_description(
             check_form_fields(body, &path)?;
         } else if body.contains_file() {
             return Err(RouteError::FileInJsonBody { path });
-        } else if body.has_constraints() {
-            // a decoder checks types but not constraints, so such a body is always validated
+        } else if body.needs_validation() {
             inputs.encoding = BodyEncoding::Json(None);
         }
     }
@@ -686,7 +685,7 @@ mod tests {
     fn rejects_a_default_that_validation_would_not_return_unchanged() {
         let parameter = items("/items")
             .parameter(Parameter::query("limit", Schema::integer()).with_default("ten"));
-        let coercible = items("/items")
+        let as_text = items("/items")
             .parameter(Parameter::query("limit", Schema::integer()).with_default("20"));
         let nested = items("/items").body(Schema::object([Field::new(
             "tags",
@@ -702,7 +701,7 @@ mod tests {
         );
         for (description, location, name) in [
             (parameter, query, "limit"),
-            (coercible, query, "limit"),
+            (as_text, query, "limit"),
             (nested, SchemaLocation::Body, "label"),
         ] {
             assert_eq!(

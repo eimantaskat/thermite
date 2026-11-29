@@ -50,10 +50,12 @@ and `/items/foo?q=bar&short=true` answers:
 
 `#[model(default)]`, without a value, uses the type's empty value: `false`, `0`, `""` or an empty list.
 
-## Booleans
+## Booleans and numbers
 
-As in FastAPI, a `bool` is read, in any case, from `1`, `true`, `t`, `yes`, `y` or `on`, and from `0`, `false`, `f`, `no`, `n` or `off`.
-Anything else is a 422.
+A `bool` is read from `true` or `1`, and from `false` or `0`.
+Anything else is a 422 with `"type": "bool_parsing"`, including `True`, `yes` and `on`, which FastAPI also reads ([differences](../learn/differences.md#strict-input)).
+
+A number is read as JSON writes it: `?limit=10` and `?price=2.5e1` work, while `+10`, `010`, ` 10` and, for an integer, `10.0` answer 422.
 
 ## Required parameters
 

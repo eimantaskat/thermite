@@ -111,6 +111,12 @@ mod tests {
 
         let response = client
             .post("/users")
+            .body(r#"{"id": 123, "signup_ts": "2017-06-01T12:22:00", "friends": [1, 2, 3]}"#)
+            .header("content-type", "application/json")
+            .send()
+            .await?;
+        let converted = client
+            .post("/users")
             .body(r#"{"id": "123", "signup_ts": "2017-06-01 12:22", "friends": [1, "2", 3]}"#)
             .header("content-type", "application/json")
             .send()
@@ -120,6 +126,7 @@ mod tests {
             response.text()?,
             r#"{"id":123,"name":"John Doe","signup_ts":"2017-06-01T12:22:00","friends":[1,2,3]}"#
         );
+        assert_eq!(converted.status(), 422);
         client.stop().await;
         Ok(())
     }

@@ -413,11 +413,12 @@ mod tests {
 
     use super::*;
     use crate::schema::coerce::Validated;
-    use crate::schema::{Components, Field, Schema};
+    use crate::schema::{Components, Field, Schema, Source};
     use crate::validation::{Location, ValidationError};
 
+    // as a form body is read, so a number can be written as text
     fn check(schema: &Schema, value: Value) -> Validated {
-        schema.validate(value, &Location::root("body"))
+        schema.validate(value, Source::Text, &Location::root("body"))
     }
 
     fn refused(kind: ErrorKind, context: Value, input: Value) -> Validated {

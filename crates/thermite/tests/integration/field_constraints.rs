@@ -32,7 +32,7 @@ async fn reports_every_broken_constraint_of_a_body_as_pydantic_does() -> TestRes
 
     let created = client
         .post("/items")
-        .json(&json!({"name": "Bolt", "price": "0.25", "tags": ["a", "a"]}))
+        .json(&json!({"name": "Bolt", "price": 0.25, "tags": ["a", "a"]}))
         .send()
         .await?;
     let invalid = client

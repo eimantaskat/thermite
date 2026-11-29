@@ -105,10 +105,10 @@ A model only reading requests needs `Deserialize` and `Model`, and one only answ
 `Option<String>` makes a field optional, and `#[model(default = "John Doe")]` gives a missing field a value, Pydantic's `name: str = "John Doe"`.
 `#[model(default)]` without a value gives an empty list, Pydantic's `friends: list[int] = []`.
 
-As in Pydantic, a value that is close enough is converted: a request to `POST /users` with
+A request to `POST /users` with
 
 ```json
-{"id": "123", "signup_ts": "2017-06-01 12:22", "friends": [1, "2", 3]}
+{"id": 123, "signup_ts": "2017-06-01T12:22:00", "friends": [1, 2, 3]}
 ```
 
 answers
@@ -117,7 +117,8 @@ answers
 {"id":123,"name":"John Doe","signup_ts":"2017-06-01T12:22:00","friends":[1,2,3]}
 ```
 
-The text `"123"` became the number `123`, and one that can't be read as a number answers 422, as [Request body](../tutorial/body.md) shows.
+Each JSON value must already have its type.
+Pydantic's default mode converts a value that is close enough, so its version of this example also takes `"123"` for `id` and `"2017-06-01 12:22"` for `signup_ts`; here each answers 422, as [Request body](../tutorial/body.md) shows.
 `signup_ts` is a `NaiveDateTime` from the [chrono](https://docs.rs/chrono) crate, a date and time without a time zone, which [Extra data types](../tutorial/extra-data-types.md) covers.
 
 ```rust

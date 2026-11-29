@@ -33,7 +33,7 @@ async fn reads_a_model_from_a_form_body() -> TestResult {
         .form([
             ("username", "ada lovelace"),
             ("password", "p&ss=word"),
-            ("remember", "on"),
+            ("remember", "true"),
             ("scopes", "1"),
             ("scopes", "2"),
         ])

@@ -18,7 +18,7 @@ use crate::handler::Request;
 use crate::parse::{
     InputError, InputLimits, Pairs, TooManyPairs, decode_latin1, parse_cookies, parse_query,
 };
-use crate::schema::Field;
+use crate::schema::{Field, Source};
 use crate::upload::{UploadedFile, UploadedFiles};
 use crate::validation::{ErrorKind, Location, ValidationError, collect_all};
 use form::form_input;
@@ -79,7 +79,7 @@ pub(super) fn read_body(
                 form_input(schema, body, content, limits).map_err(BodyRejection::Malformed)?;
             return Ok(ReadBody {
                 decoded: None,
-                validated: Some(schema.validate(input, &location)),
+                validated: Some(schema.validate(input, Source::Text, &location)),
                 files,
             });
         }
@@ -96,7 +96,7 @@ pub(super) fn read_body(
     }
     // like FastAPI, a body that is not JSON fails on its own, before any parameter is checked
     let validated = match parse_body(body, is_json).map_err(BodyRejection::Invalid)? {
-        Some(input) => schema.validate(input, &location),
+        Some(input) => schema.validate(input, body_source(is_json), &location),
         None => Err(vec![ValidationError::new(
             ErrorKind::Missing,
             &location,
@@ -180,7 +180,7 @@ fn validate_parameter(
     let field = parameter.field();
     let root = Location::root(parameter.location().as_str());
     field
-        .validate(input, &root.key(field.shared_name()), None)
+        .validate(input, Source::Text, &root.key(field.shared_name()), None)
         .map(|value| (parameter.location(), Arc::clone(field.shared_name()), value))
 }
 
@@ -237,6 +237,10 @@ fn header_input(
 fn list(values: impl Iterator<Item = Value>) -> Option<Value> {
     let values: Vec<Value> = values.collect();
     (!values.is_empty()).then_some(Value::Array(values))
+}
+
+fn body_source(is_json: bool) -> Source {
+    if is_json { Source::Json } else { Source::Text }
 }
 
 // FastAPI parses the body as JSON when the content type says JSON or is missing, and passes it on as text otherwise
@@ -434,20 +438,50 @@ mod tests {
         );
     }
 
+    struct Anything;
+
+    impl BodyDecoder for Anything {
+        fn decode(&self, _: &[u8]) -> Option<Box<dyn Any + Send>> {
+            Some(Box::new(()))
+        }
+    }
+
+    #[test]
+    fn a_body_holding_a_date_or_time_anywhere_is_validated_instead_of_decoded() {
+        let schemas = [
+            Schema::date(),
+            Schema::time(),
+            Schema::date_time(),
+            Schema::array(Schema::naive_date_time()),
+            Schema::map(Schema::set(Schema::date())),
+            Schema::object([Field::new("when", Schema::date())]),
+        ];
+
+        for schema in schemas {
+            let description =
+                RouteDescription::new(Method::POST, "/items").body_with_decoder(schema, Anything);
+
+            let read = extract(&description, &request("/items", None, "\" 2032-04-23\""));
+
+            assert_eq!(read.err().map(|errors| errors.len()), Some(1));
+        }
+        let plain = RouteDescription::new(Method::POST, "/items")
+            .body_with_decoder(Schema::array(Schema::uuid()), Anything);
+        let decoded = extract(&plain, &request("/items", None, "1")).unwrap();
+        assert!(decoded.take_decoded_body().is_some());
+    }
+
     #[test]
     fn a_body_the_decoder_gives_up_on_is_validated() {
-        let coerced = extract(&with_decoded_body(), &request("/items", None, "\"7\"")).unwrap();
-        let invalid = extract(&with_decoded_body(), &request("/items", None, "\"x\""));
+        let invalid = extract(&with_decoded_body(), &request("/items", None, "\"7\""));
         let broken = extract(&with_decoded_body(), &request("/items", None, "4 2"));
 
-        assert_eq!(coerced.body(), Some(&json!(7)));
-        assert_eq!(decoded(&coerced), None);
         assert_eq!(
             invalid.err(),
             Some(vec![ValidationError::at(
-                ErrorKind::IntParsing,
+                ErrorKind::IntType,
                 json!(["body"]),
-                json!("x")
+                json!("7")
             )])
         );
         assert_eq!(
@@ -1021,7 +1055,7 @@ mod tests {
             errors.err(),
             Some(vec![
                 ValidationError::at(ErrorKind::Missing, json!(["header", "x-key"]), json!(null)),
-                ValidationError::at(ErrorKind::IntParsing, json!(["body"]), json!("text")),
+                ValidationError::at(ErrorKind::IntType, json!(["body"]), json!("text")),
                 ValidationError::at(ErrorKind::IntParsing, json!(["query", "limit"]), json!("x")),
             ])
         );

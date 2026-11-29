@@ -105,9 +105,9 @@ async fn reports_unknown_fields_after_the_errors_of_the_declared_ones() -> TestR
         response.json::<Value>()?["detail"],
         json!([
             {
-                "type": "float_parsing",
+                "type": "float_type",
                 "loc": ["body", "price"],
-                "msg": "Input should be a valid number, unable to parse string as a number",
+                "msg": "Input should be a valid number",
                 "input": "free"
             },
             extra(&["body", "colour"], &json!("black")),

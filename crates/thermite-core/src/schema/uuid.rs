@@ -5,7 +5,12 @@ const URN_PREFIX: &str = "urn:uuid:";
 
 // returns the UUID hyphenated in lowercase, or why it is not one
 pub(super) fn parse(text: &str) -> Result<String, String> {
-    let (body, offset, simple) = if let Some(body) = text.strip_prefix(URN_PREFIX) {
+    // the uuid crate, which serde reads a `Uuid` with, takes the prefix in any case
+    let prefix = text.get(..URN_PREFIX.len());
+    let (body, offset, simple) = if let Some(body) = prefix
+        .filter(|prefix| prefix.eq_ignore_ascii_case(URN_PREFIX))
+        .and_then(|_| text.get(URN_PREFIX.len()..))
+    {
         (body, URN_PREFIX.len(), false)
     } else if let Some(body) = text
         .strip_prefix('{')
@@ -93,6 +98,8 @@ mod tests {
             "a8098c1af86e11dabd1a00112444be1e",
             "{a8098c1a-f86e-11da-bd1a-00112444be1e}",
             "urn:uuid:a8098c1a-f86e-11da-bd1a-00112444be1e",
+            "URN:UUID:a8098c1a-f86e-11da-bd1a-00112444be1e",
+            "Urn:Uuid:A8098C1A-F86E-11DA-BD1A-00112444BE1E",
         ] {
             assert_eq!(parse(text).as_deref(), Ok(HYPHENATED), "{text}");
         }

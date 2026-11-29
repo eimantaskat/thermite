@@ -115,7 +115,7 @@ async fn validates_each_value_of_a_map_and_each_item_of_a_set() -> TestResult {
 
     let stored = client
         .post("/inventory")
-        .body(r#"{"counts": {"bolts": "12", "nuts": 3}, "labels": ["steel", "steel"], "serials": [18446744073709551615]}"#)
+        .body(r#"{"counts": {"bolts": 12, "nuts": 3}, "labels": ["steel", "steel"], "serials": [18446744073709551615]}"#)
         .send()
         .await?;
     let invalid = client

@@ -63,8 +63,8 @@ async fn passes_validated_path_query_and_body_values_to_the_handler() -> TestRes
 
     let response = post_json(
         &server,
-        "/items/5?tag=hot&active=yes&tag=fast&limit=4.0",
-        r#"{"name": "anvil", "price": "9.5", "colour": "black"}"#,
+        "/items/5?tag=hot&active=true&tag=fast&limit=4",
+        r#"{"name": "anvil", "price": 9.5, "colour": "black"}"#,
     )
     .await?;
 
@@ -79,6 +79,71 @@ async fn passes_validated_path_query_and_body_values_to_the_handler() -> TestRes
             "active": true,
             "body": {"name": "anvil", "price": 9.5, "tags": null},
         })
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn parses_text_from_the_url_and_headers_but_keeps_the_types_of_a_json_body() -> TestResult {
+    let flags = || {
+        Schema::object([
+            Field::new("count", Schema::integer()),
+            Field::new("ratio", Schema::number()),
+            Field::new("active", Schema::boolean()),
+        ])
+    };
+    let description = RouteDescription::new(Method::POST, "/flags/{count}")
+        .parameter(Parameter::path("count", Schema::integer()))
+        .parameter(Parameter::query("ratio", Schema::number()))
+        .parameter(Parameter::header("x-active", Schema::boolean()))
+        .body(flags());
+    let server = RunningServer::start(one_route(description, answering_called())?).await?;
+
+    let typed = reqwest::Client::new()
+        .post(server.url("/flags/3?ratio=-0.5e1"))
+        .header("x-active", "1")
+        .body(r#"{"count": 3, "ratio": 2, "active": false}"#)
+        .send()
+        .await?;
+    let as_text = reqwest::Client::new()
+        .post(server.url("/flags/3?ratio=0.5"))
+        .header("x-active", "true")
+        .body(r#"{"count": "3", "ratio": "0.5", "active": "true"}"#)
+        .send()
+        .await?;
+    let lax_text = reqwest::Client::new()
+        .post(server.url("/flags/+3?ratio=.5"))
+        .header("x-active", "yes")
+        .body(r#"{"count": 3.0, "ratio": 0.5, "active": 1}"#)
+        .send()
+        .await?;
+
+    assert_eq!(typed.status(), StatusCode::OK);
+    let kinds = |response: Value| -> Vec<(Value, Value)> {
+        response["detail"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|error| (error["loc"].clone(), error["type"].clone()))
+            .collect()
+    };
+    assert_eq!(
+        kinds(json_body(as_text).await?),
+        [
+            (json!(["body", "count"]), json!("int_type")),
+            (json!(["body", "ratio"]), json!("float_type")),
+            (json!(["body", "active"]), json!("bool_type")),
+        ]
+    );
+    assert_eq!(
+        kinds(json_body(lax_text).await?),
+        [
+            (json!(["path", "count"]), json!("int_parsing")),
+            (json!(["query", "ratio"]), json!("float_parsing")),
+            (json!(["header", "x-active"]), json!("bool_parsing")),
+            (json!(["body", "count"]), json!("int_type")),
+            (json!(["body", "active"]), json!("bool_type")),
+        ]
     );
     server.stop().await
 }
@@ -134,9 +199,9 @@ async fn lists_every_invalid_query_and_body_value_in_one_response() -> TestResul
                 "input": {"price": "free", "tags": [1]},
             },
             {
-                "type": "float_parsing",
+                "type": "float_type",
                 "loc": ["body", "price"],
-                "msg": "Input should be a valid number, unable to parse string as a number",
+                "msg": "Input should be a valid number",
                 "input": "free",
             },
             {

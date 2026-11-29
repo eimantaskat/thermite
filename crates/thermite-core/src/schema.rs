@@ -12,6 +12,8 @@ use serde_json::{Number, Value};
 use crate::route_error::SchemaProblem;
 use crate::validation::Location;
 
+use coerce::Context;
+pub(crate) use coerce::Source;
 use constraints::{Constraints, Pattern};
 
 pub use constraints::Limit;
@@ -110,7 +112,8 @@ impl Schema {
         Self::of(Kind::String(Text::Password))
     }
 
-    /// An integer; in a parameter or form field, text such as `"42"` is coerced to one.
+    /// An integer: a whole JSON number in a body, or text written as JSON writes one, such as
+    /// `42` or `-7`, in a parameter or form field.
     #[must_use]
     pub fn integer() -> Self {
         Self::of(Kind::Integer(None))
@@ -130,13 +133,14 @@ impl Schema {
         })))
     }
 
-    /// A number, integer or not.
+    /// A number, integer or not: a JSON number in a body, or text written as JSON writes one,
+    /// such as `2.5e1`, in a parameter or form field.
     #[must_use]
     pub fn number() -> Self {
         Self::of(Kind::Number)
     }
 
-    /// A boolean; in a parameter or form field, pydantic's words such as `"yes"` and `"off"` are coerced to one.
+    /// A boolean: `true` or `false` in a body, and also `1` or `0` in a parameter or form field.
     #[must_use]
     pub fn boolean() -> Self {
         Self::of(Kind::Boolean)
@@ -178,7 +182,7 @@ impl Schema {
         Self::of(Kind::Date)
     }
 
-    /// A time of day without an offset, written `HH:MM[:SS[.ffffff]]`, like pydantic's `time`.
+    /// A time of day without an offset, written `HH:MM:SS[.ffffff]` as RFC 3339 does, like pydantic's `time`.
     ///
     /// Validation writes it out in full, as `HH:MM:SS`, with the fraction when there is one.
     #[must_use]
@@ -188,15 +192,14 @@ impl Schema {
 
     /// A date and time with its offset from UTC, like pydantic's `AwareDatetime`.
     ///
-    /// It is read from ISO 8601 text, such as `2032-04-23T10:20:30+02:00`, or from a Unix
-    /// timestamp in seconds, or in milliseconds when it is too large for seconds, as pydantic
-    /// reads one. Validation writes it out as RFC 3339, with `Z` for UTC.
+    /// It is read from RFC 3339 text, such as `2032-04-23T10:20:30+02:00`, and written out the
+    /// same way, with `Z` for UTC.
     #[must_use]
     pub fn date_time() -> Self {
         Self::of(Kind::DateTime(Offset::Required))
     }
 
-    /// A date and time without an offset, like pydantic's `NaiveDatetime`, written out as `YYYY-MM-DDTHH:MM:SS`.
+    /// A date and time without an offset, like pydantic's `NaiveDatetime`, read and written as `YYYY-MM-DDTHH:MM:SS[.ffffff]`.
     #[must_use]
     pub fn naive_date_time() -> Self {
         Self::of(Kind::DateTime(Offset::Refused))
@@ -460,13 +463,17 @@ impl Schema {
         }
     }
 
-    pub(crate) fn has_constraints(&self) -> bool {
+    // what a decoder can't vouch for: constraints, and dates and times, which serde's date types read more loosely than RFC 3339
+    pub(crate) fn needs_validation(&self) -> bool {
         self.constraints.is_some()
             || match &self.kind {
-                Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => items.has_constraints(),
-                Kind::Object { fields, .. } => {
-                    fields.iter().any(|field| field.schema.has_constraints())
+                Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+                    items.needs_validation()
                 }
+                Kind::Object { fields, .. } => {
+                    fields.iter().any(|field| field.schema.needs_validation())
+                }
+                Kind::Date | Kind::Time | Kind::DateTime(_) => true,
                 _ => false,
             }
     }
@@ -655,7 +662,11 @@ impl Field {
         if let Presence::Default(default) = &self.presence
             && !self
                 .schema
-                .validate_within(default.clone(), &Location::root("default"), models)
+                .validate_within(
+                    default.clone(),
+                    &Location::root("default"),
+                    &Context::with_models(Source::Json, *models),
+                )
                 .is_ok_and(|validated| validated == *default)
         {
             return Some(&self.name);

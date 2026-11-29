@@ -61,7 +61,7 @@ impl<T: ToSchema + DeserializeOwned + Send + 'static> FromRequest for Json<T> {
     }
 }
 
-// serde is never more lenient than the schema `derive(Model)` writes, so what it accepts validation would too
+// serde is never more lenient than the schema `derive(Model)` writes but for dates and times, which the core validates itself
 struct Serde<T>(PhantomData<fn() -> T>);
 
 impl<T: DeserializeOwned + Send + 'static> BodyDecoder for Serde<T> {

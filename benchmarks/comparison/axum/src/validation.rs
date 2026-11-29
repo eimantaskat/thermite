@@ -1,5 +1,5 @@
 // FastAPI's 422 for axum: serde alone for a valid body, and on failure a walk over the JSON that lists
-// every error with pydantic's types and messages and accepts what it coerces, such as "9.5" for a float
+// every error with pydantic's strict-mode types and messages, as Thermite reads a JSON body
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
@@ -98,43 +98,16 @@ impl Validator {
     }
 
     pub fn float(&mut self, value: &Value, location: &mut Location) -> Option<f64> {
-        let parsed = match value {
-            Value::Number(number) => number.as_f64(),
-            Value::String(text) => {
-                let Ok(float) = text.trim().parse::<f64>() else {
-                    self.fail(
-                        "float_parsing",
-                        location,
-                        "Input should be a valid number, unable to parse string as a number",
-                        value,
-                    );
-                    return None;
-                };
-                Some(float)
-            }
-            _ => None,
-        };
-        match parsed {
-            Some(float) if float.is_finite() => Some(float),
-            Some(_) => {
-                self.fail(
-                    "finite_number",
-                    location,
-                    "Input should be a finite number",
-                    value,
-                );
-                None
-            }
-            None => {
-                self.fail(
-                    "float_type",
-                    location,
-                    "Input should be a valid number",
-                    value,
-                );
-                None
-            }
+        let float = value.as_f64();
+        if float.is_none() {
+            self.fail(
+                "float_type",
+                location,
+                "Input should be a valid number",
+                value,
+            );
         }
+        float
     }
 
     fn into_response(self) -> Response {

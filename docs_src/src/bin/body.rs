@@ -122,9 +122,9 @@ mod shown_tests {
                   "input": {"description": "A very nice Item", "price": "cheap"}
                 },
                 {
-                  "type": "float_parsing",
+                  "type": "float_type",
                   "loc": ["body", "price"],
-                  "msg": "Input should be a valid number, unable to parse string as a number",
+                  "msg": "Input should be a valid number",
                   "input": "cheap"
                 }
               ]
@@ -135,7 +135,7 @@ mod shown_tests {
     }
 
     #[tokio::test]
-    async fn a_number_sent_as_a_string_is_read() -> Result<(), Box<dyn Error>> {
+    async fn a_number_sent_as_a_string_is_refused() -> Result<(), Box<dyn Error>> {
         let client = TestClient::start(app()?).await?;
 
         let response = client
@@ -144,7 +144,11 @@ mod shown_tests {
             .send()
             .await?;
 
-        assert_eq!(response.json::<Value>()?["price"], json!(45.2));
+        assert_eq!(response.status(), 422);
+        assert_eq!(
+            response.json::<Value>()?["detail"][0]["type"],
+            json!("float_type")
+        );
         client.stop().await;
         Ok(())
     }

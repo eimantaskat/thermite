@@ -78,7 +78,7 @@ mod tests {
             .form([
                 ("username", "ada"),
                 ("password", "secret"),
-                ("remember", "on"),
+                ("remember", "true"),
             ])
             .send()
             .await?;

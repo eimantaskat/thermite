@@ -14,7 +14,6 @@ pub(crate) enum ErrorKind {
     StringType,
     IntType,
     IntParsing,
-    IntFromFloat,
     IntParsingSize,
     FloatType,
     FloatParsing,
@@ -45,7 +44,6 @@ pub(crate) enum ErrorKind {
     TimeParsing,
     DatetimeType,
     DatetimeParsing,
-    DatetimeFromDateParsing,
     TimezoneAware,
     TimezoneNaive,
     UuidType,
@@ -62,10 +60,6 @@ impl ErrorKind {
             Self::IntParsing => (
                 "int_parsing",
                 "Input should be a valid integer, unable to parse string as an integer",
-            ),
-            Self::IntFromFloat => (
-                "int_from_float",
-                "Input should be a valid integer, got a number with a fractional part",
             ),
             Self::IntParsingSize => (
                 "int_parsing_size",
@@ -141,10 +135,6 @@ impl ErrorKind {
             Self::DatetimeParsing => (
                 "datetime_parsing",
                 "Input should be a valid datetime, {error}",
-            ),
-            Self::DatetimeFromDateParsing => (
-                "datetime_from_date_parsing",
-                "Input should be a valid datetime or date, {error}",
             ),
             Self::TimezoneAware => ("timezone_aware", "Input should have timezone info"),
             Self::TimezoneNaive => ("timezone_naive", "Input should not have timezone info"),
@@ -516,12 +506,11 @@ mod tests {
     use super::*;
     use crate::response::response_error;
 
-    const KINDS: [ErrorKind; 39] = [
+    const KINDS: [ErrorKind; 37] = [
         ErrorKind::Missing,
         ErrorKind::StringType,
         ErrorKind::IntType,
         ErrorKind::IntParsing,
-        ErrorKind::IntFromFloat,
         ErrorKind::IntParsingSize,
         ErrorKind::FloatType,
         ErrorKind::FloatParsing,
@@ -551,7 +540,6 @@ mod tests {
         ErrorKind::TimeParsing,
         ErrorKind::DatetimeType,
         ErrorKind::DatetimeParsing,
-        ErrorKind::DatetimeFromDateParsing,
         ErrorKind::TimezoneAware,
         ErrorKind::TimezoneNaive,
         ErrorKind::UuidType,
@@ -573,17 +561,13 @@ mod tests {
         assert_eq!(KINDS.map(ErrorKind::type_and_message), PYDANTIC_PAIRS);
     }
 
-    const PYDANTIC_PAIRS: [(&str, &str); 39] = [
+    const PYDANTIC_PAIRS: [(&str, &str); 37] = [
         ("missing", "Field required"),
         ("string_type", "Input should be a valid string"),
         ("int_type", "Input should be a valid integer"),
         (
             "int_parsing",
             "Input should be a valid integer, unable to parse string as an integer",
-        ),
-        (
-            "int_from_float",
-            "Input should be a valid integer, got a number with a fractional part",
         ),
         (
             "int_parsing_size",
@@ -658,10 +642,6 @@ mod tests {
         (
             "datetime_parsing",
             "Input should be a valid datetime, {error}",
-        ),
-        (
-            "datetime_from_date_parsing",
-            "Input should be a valid datetime or date, {error}",
         ),
         ("timezone_aware", "Input should have timezone info"),
         ("timezone_naive", "Input should not have timezone info"),

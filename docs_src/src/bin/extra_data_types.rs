@@ -91,7 +91,7 @@ mod tests {
                 "start_datetime": "2032-04-23T10:00:00+02:00",
                 "end_datetime": "2032-04-23T12:00:00Z",
                 "process_after_seconds": 1800,
-                "repeat_at": "09:30"
+                "repeat_at": "09:30:00"
             }))
             .send()
             .await?;
@@ -165,9 +165,9 @@ mod shown_tests {
                     "input": "2032-04-23T10:00:00"
                 },
                 {
-                    "type": "datetime_from_date_parsing",
+                    "type": "datetime_parsing",
                     "loc": ["body", "end_datetime"],
-                    "msg": "Input should be a valid datetime or date, invalid character in year",
+                    "msg": "Input should be a valid datetime, invalid character in year",
                     "input": "tomorrow",
                     "ctx": {"error": "invalid character in year"}
                 },
@@ -200,7 +200,7 @@ mod shown_tests {
             .json(&json!({
                 "url": "https://example.com/bolt.png",
                 "tags": ["steel", "bolt", "steel"],
-                "weights": {"bolt": "0.5", "nut": 2}
+                "weights": {"bolt": 0.5, "nut": 2}
             }))
             .send()
             .await?;

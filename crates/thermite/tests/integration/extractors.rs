@@ -76,7 +76,7 @@ fn update_request(
         .put(server.url(path))
         .header("x-token", "secret")
         .header("cookie", "theme=dark; session_id=abc")
-        .body(r#"{"name": "anvil", "price": "9.5"}"#)
+        .body(r#"{"name": "anvil", "price": 9.5}"#)
 }
 
 #[tokio::test]

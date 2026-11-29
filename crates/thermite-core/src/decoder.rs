@@ -6,8 +6,10 @@ use std::sync::Arc;
 ///
 /// A route given a decoder tries it first; the result reaches the handler through
 /// [`Arguments::take_decoded_body`](crate::Arguments::take_decoded_body). A decoder knows
-/// types but not constraints, so a route whose body schema holds any, such as
-/// [`Schema::max_length`](crate::Schema::max_length), always validates instead.
+/// types but not constraints, nor the RFC 3339 grammar validation reads dates and times with,
+/// so a route whose body schema holds a constraint, such as
+/// [`Schema::max_length`](crate::Schema::max_length), or a date or time anywhere, always
+/// validates instead.
 pub trait BodyDecoder: Any + Send + Sync {
     /// Decodes `body`, or returns `None` to hand it to validation, which coerces it or answers 422.
     ///

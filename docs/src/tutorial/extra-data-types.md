@@ -1,6 +1,6 @@
 # Extra data types
 
-Besides text, numbers and booleans, a model can hold dates and times, UUIDs, sets and maps, each read and checked the way Pydantic reads it.
+Besides text, numbers and booleans, a model can hold dates and times, UUIDs, sets and maps, each checked with Pydantic's errors.
 
 ## Turning the types on
 
@@ -29,16 +29,18 @@ FastAPI's example takes an item's `UUID` from the path and a schedule from the b
 | Python | Rust | Read from |
 | --- | --- | --- |
 | `UUID` | `Uuid` | `a8098c1a-f86e-11da-bd1a-00112444be1e`, with or without hyphens, in braces or after `urn:uuid:` |
-| `datetime` with a time zone, `AwareDatetime` | `DateTime<Utc>` or `DateTime<FixedOffset>` | `2032-04-23T10:20:30+02:00`, or a Unix timestamp |
-| `datetime` without one, `NaiveDatetime` | `NaiveDateTime` | `2032-04-23T10:20:30` or `2032-04-23 10:20` |
+| `datetime` with a time zone, `AwareDatetime` | `DateTime<Utc>` or `DateTime<FixedOffset>` | `2032-04-23T10:20:30+02:00` or `2032-04-23T10:20:30.5Z` |
+| `datetime` without one, `NaiveDatetime` | `NaiveDateTime` | `2032-04-23T10:20:30` |
 | `date` | `NaiveDate` | `2032-04-23` |
-| `time` | `NaiveTime` | `10:20`, `10:20:30` or `10:20:30.5` |
+| `time` | `NaiveTime` | `10:20:30` or `10:20:30.5` |
 
 `DateTime<Utc>` is a moment in UTC: one sent with another offset is converted, so `10:00:00+02:00` becomes `08:00:00Z`.
 `DateTime<FixedOffset>` keeps the offset it was sent with.
 Pydantic's `datetime` takes text with or without a time zone, while each Rust type holds one kind, so a model says which it wants: a `DateTime` refuses a time without its offset, and a `NaiveDateTime` one with it.
 
-A timestamp is a number of seconds since 1970, or of milliseconds when it is too large for seconds, as Pydantic reads it, and text that is a number counts too, so `?since=1700000000` works in a query.
+Dates and times are read as RFC 3339 writes them, in a body or in a query alike: a `T` between the date and the time, seconds always, a fraction after a `.`, and an offset of `Z` or `+02:00`.
+`-00:00`, which RFC 3339 keeps for a local offset that isn't known, answers 422 rather than being read as UTC.
+Pydantic also reads a space or `_` for the `T`, `10:20` without seconds, a date alone as its midnight, and a number of seconds since 1970 as a timestamp; each of these answers 422 here ([differences](../learn/differences.md#strict-input)).
 
 Adding a `TimeDelta` to a `DateTime` gives another `DateTime`, and subtracting two gives a `TimeDelta`, so the handler works out when processing starts and how long is left.
 `.into()` widens the `u32` into the `i64` that `TimeDelta::seconds` takes; the compiler accepts it because every `u32` fits, where the other way round it would ask for a check.
@@ -50,7 +52,7 @@ A request to `PUT /items/a8098c1a-f86e-11da-bd1a-00112444be1e` with
   "start_datetime": "2032-04-23T10:00:00+02:00",
   "end_datetime": "2032-04-23T12:00:00Z",
   "process_after_seconds": 1800,
-  "repeat_at": "09:30"
+  "repeat_at": "09:30:00"
 }
 ```
 
@@ -80,9 +82,9 @@ Sent to `/items/42` with a start without its offset, an end of `"tomorrow"`, `-1
       "input": "2032-04-23T10:00:00"
     },
     {
-      "type": "datetime_from_date_parsing",
+      "type": "datetime_parsing",
       "loc": ["body", "end_datetime"],
-      "msg": "Input should be a valid datetime or date, invalid character in year",
+      "msg": "Input should be a valid datetime, invalid character in year",
       "input": "tomorrow",
       "ctx": {"error": "invalid character in year"}
     },
@@ -147,7 +149,7 @@ Both work in a model.
 Sending
 
 ```json
-{"url": "https://example.com/bolt.png", "tags": ["steel", "bolt", "steel"], "weights": {"bolt": "0.5", "nut": 2}}
+{"url": "https://example.com/bolt.png", "tags": ["steel", "bolt", "steel"], "weights": {"bolt": 0.5, "nut": 2}}
 ```
 
 answers

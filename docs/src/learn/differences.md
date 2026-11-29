@@ -12,11 +12,20 @@ Each item links to the page that explains it.
 - Limits apply to a field as a whole; Pydantic's `list[Annotated[str, Field(max_length=3)]]`, which limits each item, has no counterpart, nor do `gt` on a date or Pydantic's `max_digits` and `decimal_places`. [Validations](../tutorial/validations.md)
 - A date and time is either with its time zone (`DateTime`) or without (`NaiveDateTime`), where Pydantic's `datetime` takes both; a `time` with an offset is refused, since `NaiveTime` can't hold one. [Extra data types](../tutorial/extra-data-types.md)
 - Pydantic's `timedelta` has no counterpart, since chrono's `TimeDelta` can't be read by serde; a number of seconds stands in for it. [Extra data types](../tutorial/extra-data-types.md)
-- A `date` is read only from `YYYY-MM-DD` text, and a `time` only from text, where Pydantic also takes a timestamp for either. [Extra data types](../tutorial/extra-data-types.md)
 - A map's keys are always text; Pydantic's `dict[int, float]` has no counterpart. [Extra data types](../tutorial/extra-data-types.md#sets-and-maps)
 - An enum is a string enum of plain variants; Pydantic's `IntEnum` and enums holding data have no counterpart. [Path parameters](../tutorial/path-params.md#predefined-values)
 - Each form field is part of a `Form<T>` model; FastAPI also takes them one by one, `username: str = Form()`. [Form data](../tutorial/request-forms.md)
 - `extra="forbid"` is serde's `#[serde(deny_unknown_fields)]`, and applies to a body only: a model with it read as `Query`, `Header`, `Cookie` or `Path` stops the app starting, where FastAPI refuses the unknown parameters. [Request body](../tutorial/body.md#what-thermite-does-with-it), [Form data](../tutorial/request-forms.md#forbid-extra-form-fields)
+
+## Strict input
+
+Pydantic's default mode converts a value that is close enough to the type asked for. Thermite takes a value only in the forms its type is written in: JSON's own types in a body, and JSON's grammar for numbers and RFC 3339 for dates in text, so a quoted number, a trimmed space or a misspelt word isn't read as something else.
+
+- A JSON body keeps its types: `"42"` is not an integer, `4.0` is not an integer, `1` and `"true"` are not booleans, and `"45.2"` is not a number; each answers 422 with Pydantic's strict-mode error (`int_type`, `bool_type`, `float_type`). [Request body](../tutorial/body.md#what-thermite-does-with-it)
+- Text from the path, the query, a header, a cookie or a form is read with JSON's grammar for numbers, so `+4`, `04`, ` 4` and, for an integer, `4.0` answer 422, where Pydantic trims the text and reads them. [Query parameters](../tutorial/query-params.md#booleans-and-numbers)
+- A boolean read from text is `true`, `false`, `1` or `0`; Pydantic also reads `on`, `yes`, `y`, `t` and their opposites in any case, so an HTML checkbox needs `value="true"`. [Query parameters](../tutorial/query-params.md#booleans-and-numbers), [Form data](../tutorial/request-forms.md)
+- Dates and times are read as RFC 3339 writes them: a `T` between the date and the time, seconds always, a fraction after `.`, an offset of `Z` or `+02:00`. Pydantic also reads a space or `_` for the `T`, a time without seconds, a `,` before the fraction, an offset without its colon, a date alone as a datetime, and a number of seconds since 1970 as a timestamp. `-00:00`, RFC 3339's unknown offset, is refused, where Pydantic reads it as UTC. [Extra data types](../tutorial/extra-data-types.md)
+- No setting brings the lax mode back.
 
 ## Responses
 

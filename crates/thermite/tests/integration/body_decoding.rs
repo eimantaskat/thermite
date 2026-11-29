@@ -78,7 +78,7 @@ fn field(values: &[Value], may_be_missing: bool) -> BoxedStrategy<Option<Value>>
     }
 }
 
-// a clean item is valid as it is, so serde decodes it; any other mixes in values to coerce, invalid ones and gaps
+// a clean item is valid as it is, so serde decodes it; any other mixes in values of another type, invalid ones and gaps
 fn item(clean: bool) -> impl Strategy<Value = Value> {
     let pick = |valid: Vec<Value>, others: Vec<Value>, optional: bool| {
         let values = if clean {
