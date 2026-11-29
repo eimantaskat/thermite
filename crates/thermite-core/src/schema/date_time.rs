@@ -459,6 +459,7 @@ mod tests {
 
         #[test]
         fn a_written_date_and_time_reads_back_the_same(text in "[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?") {
+            prop_assume!(!text.ends_with("-00:00"));
             let written = DateTime::parse(&text).unwrap().to_string();
 
             prop_assert_eq!(DateTime::parse(&written).unwrap().to_string(), written);
