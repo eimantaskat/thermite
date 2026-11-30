@@ -49,7 +49,7 @@ fn cookies(response: &thermite::TestResponse) -> Vec<&str> {
 #[tokio::test]
 async fn adds_the_headers_cookies_and_status_a_handler_sets() -> TestResult {
     async fn login(response: ResponseParts) -> Result<Json<bool>, thermite::Error> {
-        response.set_cookie(&SetCookie::new("session", "a b;c").http_only())?;
+        response.set_cookie(&SetCookie::new("session", "a b;c"))?;
         response.insert_header("X-Custom", "1")?;
         response.set_status(StatusCode::ACCEPTED);
         Ok(Json(true))
@@ -63,7 +63,7 @@ async fn adds_the_headers_cookies_and_status_a_handler_sets() -> TestResult {
     assert_eq!(response.headers()["x-custom"], "1");
     assert_eq!(
         cookies(&response),
-        ["session=\"a b\\073c\"; HttpOnly; Path=/; SameSite=lax"]
+        ["session=\"a b\\073c\"; HttpOnly; Path=/; SameSite=lax; Secure"]
     );
     assert_eq!(response.text()?, "true");
     client.stop().await;
@@ -89,10 +89,17 @@ async fn a_dependency_and_the_handler_share_the_parts_of_one_request() -> TestRe
 
     let read_cookies = cookies(&read);
     assert_eq!(read_cookies.len(), 2);
-    assert_eq!(read_cookies[0], "session=renewed; Path=/; SameSite=lax");
+    assert_eq!(
+        read_cookies[0],
+        "session=renewed; HttpOnly; Path=/; SameSite=lax; Secure"
+    );
     assert!(read_cookies[1].starts_with("old=\"\"; expires="));
+    assert!(read_cookies[1].ends_with(" GMT; HttpOnly; Max-Age=0; Path=/; SameSite=lax; Secure"));
     assert_eq!(cookies(&again).len(), 2);
-    assert_eq!(cookies(&guarded), ["session=renewed; Path=/; SameSite=lax"]);
+    assert_eq!(
+        cookies(&guarded),
+        ["session=renewed; HttpOnly; Path=/; SameSite=lax; Secure"]
+    );
     client.stop().await;
     Ok(())
 }

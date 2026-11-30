@@ -73,7 +73,7 @@ The parameters are pairs of a name and any value that `Display`s, such as a stri
 `/latest` answers:
 
 ```json
-{"href":"http://testserver/items/new%20arrivals"}
+{"href":"https://testserver/items/new%20arrivals"}
 ```
 
 The value is percent-encoded, so the space becomes `%20`; Starlette puts it in as it is, which makes a URL a client may refuse.

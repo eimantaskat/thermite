@@ -187,6 +187,10 @@ fn parse(header: &str, url: &TestUrl, now: SystemTime) -> Option<Parsed> {
             _ => {}
         }
     }
+    // RFC 6265bis: a page over plain HTTP may not set a Secure cookie
+    if secure && !url.secure {
+        return None;
+    }
     let host = url.host();
     let domain = match domain {
         Some(domain) if domain_matches(&host, &domain) => Domain::Suffix(domain),
@@ -277,6 +281,15 @@ mod tests {
     fn sent(jar: &mut CookieJar, target: &str, now: SystemTime) -> String {
         jar.header_for(&url(target), now)
             .unwrap_or_else(|| "none".to_owned())
+    }
+
+    #[test]
+    fn ignores_a_secure_cookie_set_over_plain_http_as_a_browser_does() {
+        let mut plain = jar_after("http://testserver/", &["kept=1", "dropped=2; Secure"]);
+        let mut secure = jar_after("/", &["kept=1", "held=2; Secure"]);
+
+        assert_eq!(sent(&mut plain, "/", at(0)), "kept=1");
+        assert_eq!(sent(&mut secure, "/", at(0)), "kept=1; held=2");
     }
 
     #[test]

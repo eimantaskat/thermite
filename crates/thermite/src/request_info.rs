@@ -38,7 +38,7 @@ use crate::extract::FromRequest;
 /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let client = TestClient::start(App::new().routes(routes![read_item])?).await?;
 /// let response = client.get("/items/5").send().await?;
-/// assert_eq!(response.text()?, "http://testserver/items/5 for 127.0.0.1");
+/// assert_eq!(response.text()?, "https://testserver/items/5 for 127.0.0.1");
 /// client.stop().await;
 /// # Ok(())
 /// # }

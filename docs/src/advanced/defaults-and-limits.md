@@ -102,6 +102,8 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | How long a browser may cache a [CORS](../tutorial/cors.md) preflight | 600 s | `CorsMiddlewareBuilder::max_age` |
 | Smallest response [`GZipMiddleware`](middleware.md) compresses | 500 bytes | `GZipMiddleware::minimum_size` |
 | Smallest response compressed on a blocking thread | 128 KiB | `GZipMiddleware::thread_minimum_size` |
+| Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
+| Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` |
 | Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed; past it, `TestRequestError::TooManyRedirects` |
 | Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed, tungstenite's; past it the connection closes with 1009 |
 

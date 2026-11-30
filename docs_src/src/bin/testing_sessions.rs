@@ -23,7 +23,7 @@ struct Session {
 
 #[post("/login")]
 async fn login(Form(login): Form<Login>, response: ResponseParts) -> Result<Redirect, HttpError> {
-    let cookie = SetCookie::new("session", login.username).http_only();
+    let cookie = SetCookie::new("session", login.username);
     response
         .set_cookie(&cookie)
         .map_err(|_| HttpError::new(StatusCode::BAD_REQUEST, "Invalid username"))?;

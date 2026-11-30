@@ -53,7 +53,7 @@ set-cookie: theme=dark; Path=/; SameSite=lax
 ```
 
 Written by hand, the attributes are spelled out, such as `Max-Age=3600`, `HttpOnly` or `Secure`.
-`SetCookie` writes them as Starlette's `response.set_cookie` does: `SetCookie::new("theme", "dark").http_only().to_header_value()?` gives the header's value, quoting one that holds characters such as `;`.
+`SetCookie` writes them in the format of Starlette's `response.set_cookie`, but with `HttpOnly` and `Secure` unless told otherwise: `SetCookie::new("theme", "dark").to_header_value()?` gives the header's value, quoting one that holds characters such as `;`.
 [`ResponseParts`](response-parts.md) puts it on the response for you.
 
 ## Redirects and other statuses

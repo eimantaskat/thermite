@@ -103,7 +103,8 @@ The closure borrows `client` and can't keep it past its end, which is how `run` 
 ```
 
 `with_base_url` is FastAPI's `TestClient(app, base_url=...)`.
-Requests go to `http://testserver` unless it says otherwise; `https://example.com` makes them secure, so `RequestInfo::scheme` reads `https` and a `Secure` cookie goes along, and sends `Host: example.com`.
+Requests go to `https://testserver` unless it says otherwise, so `RequestInfo::scheme` reads `https` and a cookie, `Secure` unless told otherwise, goes back along.
+`https://example.com` sends `Host: example.com`; an `http://` URL makes the requests plain, as when testing `HttpsRedirectMiddleware`, and then, as in a browser, a `Secure` cookie a response sets is ignored and one already held isn't sent.
 A path in the base URL, as in `https://example.com/api`, goes before every request's.
 A request may name an absolute URL of its own, such as `client.get("https://other.test/items")`.
 

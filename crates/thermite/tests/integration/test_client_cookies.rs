@@ -20,12 +20,16 @@ async fn login(response: ResponseParts) {
     for cookie in [
         SetCookie::new("session", "abc"),
         SetCookie::new("scoped", "s1").path("/admin"),
-        SetCookie::new("sec", "x").secure(),
         SetCookie::new("elsewhere", "y").domain("example.org"),
         SetCookie::new("gone", "z").max_age(Duration::ZERO),
     ] {
         let _ = response.set_cookie(&cookie);
     }
+}
+
+async fn login_both_ways(response: ResponseParts) {
+    let _ = response.set_cookie(&SetCookie::new("plain", "p").secure(false));
+    let _ = response.set_cookie(&SetCookie::new("session", "abc"));
 }
 
 async fn logout(response: ResponseParts) {
@@ -47,6 +51,7 @@ async fn report_cookies(
 fn app() -> Result<App, Box<dyn std::error::Error>> {
     Ok(App::new()
         .get("/login", login)?
+        .get("/login-both-ways", login_both_ways)?
         .get("/logout", logout)?
         .get("/echo", echo)?
         .get("/admin/echo", echo)?
@@ -78,19 +83,37 @@ async fn sends_back_the_cookies_a_response_set_until_one_deletes_them() -> TestR
 }
 
 #[tokio::test]
-async fn sends_a_secure_cookie_only_over_https() -> TestResult {
-    let client = TestClient::start(app()?)
-        .await?
-        .with_base_url("https://testserver");
+async fn sends_a_secure_cookie_only_over_https_which_requests_use_unless_told_otherwise()
+-> TestResult {
+    let client = TestClient::start(app()?).await?;
 
     client.get("/login").send().await?;
     let secure = client.get("/echo").send().await?;
     let plain = client.get("http://testserver/echo").send().await?;
     let other_host = client.get("https://other.test/echo").send().await?;
 
-    assert_eq!(secure.text()?, "session=abc; sec=x");
-    assert_eq!(plain.text()?, "session=abc");
+    assert_eq!(secure.text()?, "session=abc");
+    assert_eq!(plain.text()?, "none");
     assert_eq!(other_host.text()?, "none");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_only_the_cookies_made_not_secure_from_a_plain_response_and_sends_them_either_way()
+-> TestResult {
+    let client = TestClient::start(app()?).await?;
+
+    client
+        .get("http://testserver/login-both-ways")
+        .send()
+        .await?;
+    let secure = client.get("/echo").send().await?;
+    let plain = client.get("http://testserver/echo").send().await?;
+
+    assert_eq!(secure.text()?, "plain=p");
+    assert_eq!(plain.text()?, "plain=p");
+    assert_eq!(client.cookie("session"), None);
     client.stop().await;
     Ok(())
 }

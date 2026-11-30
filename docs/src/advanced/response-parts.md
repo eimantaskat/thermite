@@ -15,7 +15,11 @@ Thermite's is the `ResponseParts` extractor.
 ```
 
 `response.set_cookie(...)` is Starlette's `response.set_cookie(key, value, ...)`.
-`SetCookie::new(name, value)` makes the cookie, and its methods add the attributes Starlette takes as keyword arguments:
+`SetCookie::new(name, value)` makes the cookie, and its methods set the attributes Starlette takes as keyword arguments.
+Unlike Starlette's, a cookie is `Secure` and `HttpOnly` unless told otherwise: it travels only over HTTPS, and the page's JavaScript can't read it.
+Chrome and Firefox treat `http://localhost` as secure, so local development there still gets the cookie, and so does [`TestClient`](../tutorial/testing.md), whose requests are https.
+Safari doesn't keep a `Secure` cookie from `http://localhost`, and a phone or another machine reaching the app at a LAN address over plain HTTP gets none either; serve HTTPS locally there, or use `.secure(false)` in development only.
+`.http_only(false)` is for a cookie the page reads itself, such as the theme here; `.secure(false)` sends it over plain HTTP too, where anyone on the network can read it.
 
 | Starlette | Thermite |
 | --- | --- |
@@ -23,23 +27,24 @@ Thermite's is the `ResponseParts` extractor.
 | `expires=datetime` | `.expires(SystemTime)` |
 | `path="/admin"` | `.path("/admin")`, `/` unless set |
 | `domain="example.com"` | `.domain("example.com")` |
-| `secure=True`, `httponly=True` | `.secure()`, `.http_only()` |
+| `secure=False`, `httponly=False` (Starlette's defaults) | `.secure(false)`, `.http_only(false)`, both `true` unless set |
 | `samesite="strict"` | `.same_site(SameSite::Strict)`, `Lax` unless set |
 | `partitioned=True` | `.partitioned()` |
 
 Each cookie goes in its own `Set-Cookie` header, written as Starlette writes it, so `/cookie` answers:
 
 ```text
-set-cookie: fakesession=fake-cookie-session-value; Path=/; SameSite=lax
-set-cookie: theme=dark; HttpOnly; Max-Age=3600; Path=/; SameSite=lax
+set-cookie: fakesession=fake-cookie-session-value; HttpOnly; Path=/; SameSite=lax; Secure
+set-cookie: theme=dark; Max-Age=3600; Path=/; SameSite=lax; Secure
 ```
 
 A value with characters other than letters, digits and ``!#$%&'*+-.^_`|~:`` is quoted, as Python's cookies quote it: `a b;c` becomes `"a b\073c"`.
 `delete_cookie("fakesession")` sends the same cookie empty and already expired, which makes the browser drop it.
 A cookie set with a path or domain is only deleted by one with the same path and domain: `set_cookie(&SetCookie::expired("name").path("/admin"))`.
+The deleting cookie is `Secure` too, and a browser ignores a `Secure` cookie from a page over plain HTTP, so a cookie made with `.secure(false)` is deleted there with `SetCookie::expired("name").secure(false)`.
 
 `set_cookie` returns a `Result`, since some cookies can't be written: a name with a space, or one named after an attribute such as `expires`, as Python's cookies refuse them.
-A cookie with `SameSite::None` but without `.secure()` is refused too, since browsers drop it, where Starlette writes it anyway.
+A cookie with `SameSite::None` or `.partitioned()` and `.secure(false)` is refused too, since browsers drop it, where Starlette writes it anyway.
 `?` passes the error on, and `thermite::Error` takes any error, answering a 500 as an exception FastAPI doesn't handle would.
 
 ## Headers

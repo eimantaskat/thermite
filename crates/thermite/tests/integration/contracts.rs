@@ -275,9 +275,7 @@ async fn passes_through(middleware: impl Middleware) -> Result<(), Box<dyn Error
             }
         })?
         .middleware(middleware);
-    let client = TestClient::start(app)
-        .await?
-        .with_base_url("https://testserver");
+    let client = TestClient::start(app).await?;
 
     let response = client.get("/").send().await?;
 

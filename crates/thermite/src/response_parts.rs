@@ -33,7 +33,7 @@ use crate::response::{DefaultStatus, ReturnedError};
 ///
 /// #[post("/login")]
 /// async fn login(response: ResponseParts) -> Result<Json<Session>, thermite::Error> {
-///     response.set_cookie(&SetCookie::new("session", "abc").http_only())?;
+///     response.set_cookie(&SetCookie::new("session", "abc"))?;
 ///     response.insert_header("x-request-id", "42")?;
 ///     response.set_status(StatusCode::CREATED);
 ///     Ok(Json(Session {
@@ -133,7 +133,10 @@ impl ResponseParts {
 
     /// Deletes the cookie `name`, as Starlette's `response.delete_cookie` does, with an empty cookie already expired.
     ///
-    /// A cookie set with a path or domain is deleted by setting [`SetCookie::expired`] with the same ones.
+    /// A cookie set with a path or domain is deleted by setting [`SetCookie::expired`] with the same
+    /// ones. The deleting cookie is `Secure`, which a browser ignores from a page over plain HTTP,
+    /// so a cookie made with [`secure(false)`](SetCookie::secure) is deleted there by setting
+    /// `SetCookie::expired(name).secure(false)`.
     ///
     /// # Errors
     ///
@@ -239,7 +242,10 @@ mod tests {
         assert_eq!(values("x-a"), ["0", "1", "2"]);
         assert_eq!(values("x-b"), ["3"]);
         let cookies = values("set-cookie");
-        assert_eq!(cookies[0], "theme=dark; Path=/; SameSite=lax");
+        assert_eq!(
+            cookies[0],
+            "theme=dark; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
         assert!(
             cookies[1]
                 .to_str()

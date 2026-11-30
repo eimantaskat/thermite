@@ -155,7 +155,7 @@ mod shown_tests {
         );
         assert_eq!(
             latest.text()?,
-            r#"{"href":"http://testserver/items/new%20arrivals"}"#
+            r#"{"href":"https://testserver/items/new%20arrivals"}"#
         );
         client.stop().await;
         Ok(())

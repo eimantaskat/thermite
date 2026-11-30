@@ -32,9 +32,11 @@ pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest
 /// test fails. A panic in a handler fails the test with its own message, unless the client
 /// [catches panics](Self::catch_panics).
 ///
-/// Requests go to `http://testserver` unless the client has [another base URL](Self::with_base_url).
-/// The client keeps the cookies responses set and sends them back, as httpx's cookie jar does,
-/// and follows redirects unless a request [says not to](TestRequest::follow_redirects).
+/// Requests go to `https://testserver` unless the client has [another base URL](Self::with_base_url),
+/// where FastAPI's go to `http://testserver`, so a cookie, `Secure` by default, comes back as it
+/// would in production. The client keeps the cookies responses set and sends them back, as
+/// httpx's cookie jar does, and follows redirects unless a request
+/// [says not to](TestRequest::follow_redirects).
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -99,8 +101,9 @@ impl TestClient {
 
     /// Sends requests to `url` and the paths under it, like FastAPI's `TestClient(app, base_url=...)`.
     ///
-    /// An `https` URL makes the requests secure, as a [trusted proxy](crate::TrustedProxies)
-    /// would say they are; the host is sent as the `Host` header; a path, such as `/api`, goes
+    /// An `http` URL makes the requests plain, so a `Secure` cookie is neither kept nor sent, and
+    /// an `https` one secure, as a [trusted proxy](crate::TrustedProxies) would say they are; the
+    /// host is sent as the `Host` header; a path, such as `/api`, goes
     /// before each request's. A request may still name an absolute URL of its own. A URL that is
     /// not an `http` or `https` URL without a query fails every request with
     /// [`TestRequestError::BaseUrl`].

@@ -52,7 +52,7 @@ async fn a_test_client_reports_the_loopback_address_and_its_host() -> TestResult
 
     assert_eq!(
         response.text()?,
-        r#"GET /who?x=1 from 127.0.0.1:50000 at http://testserver/, user Some(User("alice")), agent Some("tests")"#
+        r#"GET /who?x=1 from 127.0.0.1:50000 at https://testserver/, user Some(User("alice")), agent Some("tests")"#
     );
     client.stop().await;
     Ok(())
@@ -149,12 +149,12 @@ async fn url_for_builds_the_url_of_a_named_route() -> TestResult {
 
     assert_eq!(
         local.text()?,
-        "http://testserver/items/a%20b /items/7 /users/u /echo"
+        "https://testserver/items/a%20b /items/7 /users/u /echo"
     );
     assert!(
         elsewhere
             .text()?
-            .starts_with("http://example.com:8080/items/a%20b ")
+            .starts_with("https://example.com:8080/items/a%20b ")
     );
     client.stop().await;
     Ok(())

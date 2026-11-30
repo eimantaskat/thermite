@@ -37,7 +37,9 @@ mod tests {
 
     #[tokio::test]
     async fn checks_the_host_then_redirects_to_https() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?)
+            .await?
+            .with_base_url("http://testserver");
 
         let refused = client.get("/").send().await?;
         let redirected = client

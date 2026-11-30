@@ -27,7 +27,7 @@ async fn create_cookie(response: ResponseParts) -> Result<Json<Message>, thermit
     response.set_cookie(
         &SetCookie::new("theme", "dark")
             .max_age(Duration::from_secs(3600))
-            .http_only(),
+            .http_only(false),
     )?;
     Ok(Json(Message {
         message: "Come to the dark side, we have cookies".to_owned(),
@@ -135,7 +135,7 @@ mod tests {
 
         assert_eq!(
             response.headers()[SET_COOKIE],
-            "fakesession=fake-cookie-session-value; Path=/; SameSite=lax"
+            "fakesession=fake-cookie-session-value; HttpOnly; Path=/; SameSite=lax; Secure"
         );
         assert_eq!(
             response.text()?,
@@ -181,8 +181,8 @@ mod shown_tests {
         assert_eq!(
             cookies,
             [
-                "fakesession=fake-cookie-session-value; Path=/; SameSite=lax",
-                "theme=dark; HttpOnly; Max-Age=3600; Path=/; SameSite=lax"
+                "fakesession=fake-cookie-session-value; HttpOnly; Path=/; SameSite=lax; Secure",
+                "theme=dark; Max-Age=3600; Path=/; SameSite=lax; Secure"
             ]
         );
         let deleted = logout.headers()[SET_COOKIE].to_str()?;
@@ -191,7 +191,7 @@ mod shown_tests {
             "{deleted}"
         );
         assert!(
-            deleted.ends_with(" GMT; Max-Age=0; Path=/; SameSite=lax"),
+            deleted.ends_with(" GMT; HttpOnly; Max-Age=0; Path=/; SameSite=lax; Secure"),
             "{deleted}"
         );
         client.stop().await;

@@ -25,7 +25,11 @@ const RESERVED: [&str; 10] = [
 
 /// A cookie to set, written into a `Set-Cookie` header as Starlette's `Response.set_cookie` writes it.
 ///
-/// As in Starlette, a cookie has `Path=/` and `SameSite=lax` unless told otherwise.
+/// As in Starlette, a cookie has `Path=/` and `SameSite=lax` unless told otherwise. Unlike
+/// Starlette, it is also `Secure` and `HttpOnly` unless told otherwise, so it travels only over
+/// HTTPS and the page's JavaScript cannot read it. Chrome and Firefox treat `http://localhost`
+/// as secure, so local development there still gets the cookie; Safari doesn't, nor does a LAN
+/// address over plain HTTP.
 ///
 /// ```
 /// use std::time::Duration;
@@ -33,15 +37,16 @@ const RESERVED: [&str; 10] = [
 /// use thermite_core::{SameSite, SetCookie};
 ///
 /// # fn main() -> Result<(), thermite_core::InvalidCookie> {
-/// let cookie = SetCookie::new("session", "abc")
+/// let session = SetCookie::new("session", "abc")
 ///     .max_age(Duration::from_secs(3600))
-///     .http_only()
 ///     .same_site(SameSite::Strict);
+/// let theme = SetCookie::new("theme", "dark").http_only(false);
 ///
 /// assert_eq!(
-///     cookie.to_header_value()?,
-///     "session=abc; HttpOnly; Max-Age=3600; Path=/; SameSite=strict"
+///     session.to_header_value()?,
+///     "session=abc; HttpOnly; Max-Age=3600; Path=/; SameSite=strict; Secure"
 /// );
+/// assert_eq!(theme.to_header_value()?, "theme=dark; Path=/; SameSite=lax; Secure");
 /// # Ok(())
 /// # }
 /// ```
@@ -68,7 +73,7 @@ pub enum SameSite {
     /// Requests from the cookie's own site, and links followed to it from other sites.
     #[default]
     Lax,
-    /// Every request, which browsers allow only for a `Secure` cookie, so one without it is an [`InvalidCookie::SameSiteNoneWithoutSecure`].
+    /// Every request, which browsers allow only for a `Secure` cookie, so one made not secure is an [`InvalidCookie::SameSiteNoneWithoutSecure`].
     None,
 }
 
@@ -104,18 +109,26 @@ pub enum InvalidCookie {
         /// The cookie's name.
         name: String,
     },
-    /// The cookie is sent with every request, `SameSite=None`, but not only over HTTPS, which browsers refuse; Starlette writes it anyway.
+    /// The cookie is sent with every request, `SameSite=None`, but was made [not secure](SetCookie::secure), which browsers refuse; Starlette writes it anyway.
     #[error(
-        "the cookie `{name}` has SameSite=None without Secure, which browsers refuse; add .secure()"
+        "the cookie `{name}` has SameSite=None without Secure, which browsers refuse; drop .secure(false)"
     )]
     SameSiteNoneWithoutSecure {
+        /// The cookie's name.
+        name: String,
+    },
+    /// The cookie is [partitioned](SetCookie::partitioned) but was made [not secure](SetCookie::secure), which browsers refuse; Starlette writes it anyway.
+    #[error(
+        "the cookie `{name}` is Partitioned without Secure, which browsers refuse; drop .secure(false)"
+    )]
+    PartitionedWithoutSecure {
         /// The cookie's name.
         name: String,
     },
 }
 
 impl SetCookie {
-    /// A cookie named `name` holding `value`, sent back on every path of the site until the browser closes.
+    /// A cookie named `name` holding `value`, sent back over HTTPS on every path of the site until the browser closes, and hidden from the page's JavaScript.
     #[must_use]
     pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
@@ -125,8 +138,8 @@ impl SetCookie {
             expires: None,
             path: "/".to_owned(),
             domain: None,
-            secure: false,
-            http_only: false,
+            secure: true,
+            http_only: true,
             same_site: SameSite::Lax,
             partitioned: false,
         }
@@ -135,6 +148,9 @@ impl SetCookie {
     /// The cookie that deletes the one named `name`, as Starlette's `delete_cookie` writes it: empty and already expired.
     ///
     /// A cookie set with a path or domain is deleted only by one with the same path and domain.
+    /// The deleting cookie is `Secure` too, which a browser ignores from a page over plain HTTP,
+    /// so a cookie made with [`secure(false)`](Self::secure) is deleted there by
+    /// `SetCookie::expired(name).secure(false)`.
     #[must_use]
     pub fn expired(name: impl Into<String>) -> Self {
         Self::new(name, "")
@@ -170,17 +186,21 @@ impl SetCookie {
         self
     }
 
-    /// Sends the cookie back only over HTTPS.
+    /// Whether the browser sends the cookie back only over HTTPS, its `Secure` attribute; `true` unless set.
+    ///
+    /// `false` lets the cookie travel over plain HTTP too, where anyone on the network can read it.
     #[must_use]
-    pub fn secure(mut self) -> Self {
-        self.secure = true;
+    pub fn secure(mut self, secure: bool) -> Self {
+        self.secure = secure;
         self
     }
 
-    /// Keeps the cookie from the page's JavaScript.
+    /// Whether the cookie is kept from the page's JavaScript, its `HttpOnly` attribute; `true` unless set.
+    ///
+    /// `false` is for a cookie the page itself reads, such as a theme, never for a session.
     #[must_use]
-    pub fn http_only(mut self) -> Self {
-        self.http_only = true;
+    pub fn http_only(mut self, http_only: bool) -> Self {
+        self.http_only = http_only;
         self
     }
 
@@ -191,7 +211,7 @@ impl SetCookie {
         self
     }
 
-    /// Keeps a separate cookie for each top-level site the page is embedded in, its `Partitioned` attribute.
+    /// Keeps a separate cookie for each top-level site the page is embedded in, its `Partitioned` attribute, which browsers allow only for a `Secure` cookie.
     #[must_use]
     pub fn partitioned(mut self) -> Self {
         self.partitioned = true;
@@ -213,9 +233,11 @@ impl SetCookie {
     /// # Errors
     ///
     /// [`InvalidCookie::Name`] when Python's cookies would refuse the name,
-    /// [`InvalidCookie::SameSiteNoneWithoutSecure`] for [`SameSite::None`] without
-    /// [`secure`](Self::secure), and [`InvalidCookie::NotAHeader`] when the value holds a
-    /// character beyond Latin-1, or the path or domain a `;` or a control character.
+    /// [`InvalidCookie::SameSiteNoneWithoutSecure`] for [`SameSite::None`] with
+    /// [`secure(false)`](Self::secure), [`InvalidCookie::PartitionedWithoutSecure`] for a
+    /// [partitioned](Self::partitioned) cookie with `secure(false)`, and
+    /// [`InvalidCookie::NotAHeader`] when the value holds a character beyond Latin-1, or the path
+    /// or domain a `;` or a control character.
     pub fn to_header_value(&self) -> Result<HeaderValue, InvalidCookie> {
         if !is_legal(&self.name) || RESERVED.contains(&self.name.to_ascii_lowercase().as_str()) {
             return Err(InvalidCookie::Name {
@@ -224,6 +246,11 @@ impl SetCookie {
         }
         if self.same_site == SameSite::None && !self.secure {
             return Err(InvalidCookie::SameSiteNoneWithoutSecure {
+                name: self.name.clone(),
+            });
+        }
+        if self.partitioned && !self.secure {
+            return Err(InvalidCookie::PartitionedWithoutSecure {
                 name: self.name.clone(),
             });
         }
@@ -340,10 +367,17 @@ mod tests {
     }
 
     #[test]
-    fn writes_a_plain_cookie_with_starlette_s_defaults() {
+    fn writes_a_secure_http_only_cookie_unless_told_otherwise() {
+        let plain = SetCookie::new("plain", "v").secure(false).http_only(false);
+
         assert_eq!(
-            written(&SetCookie::new("plain", "v")),
-            "plain=v; Path=/; SameSite=lax"
+            written(&SetCookie::new("session", "v")),
+            "session=v; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+        assert_eq!(written(&plain), "plain=v; Path=/; SameSite=lax");
+        assert_eq!(
+            written(&plain.secure(true).http_only(true)),
+            "plain=v; HttpOnly; Path=/; SameSite=lax; Secure"
         );
     }
 
@@ -353,8 +387,6 @@ mod tests {
             .max_age(Duration::from_secs(60))
             .expires(UNIX_EPOCH + Duration::from_secs(1_795_806_169))
             .domain("x.org")
-            .secure()
-            .http_only()
             .same_site(SameSite::Strict)
             .partitioned();
 
@@ -376,21 +408,24 @@ mod tests {
     fn an_expired_cookie_is_empty_with_no_time_left() {
         let cookie = SetCookie::expired("old")
             .path("/p")
-            .same_site(SameSite::None)
-            .secure();
+            .same_site(SameSite::None);
         let header = written(&cookie);
 
         assert!(header.starts_with("old=\"\"; expires="), "{header}");
         assert!(
-            header.ends_with(" GMT; Max-Age=0; Path=/p; SameSite=none; Secure"),
+            header.ends_with(" GMT; HttpOnly; Max-Age=0; Path=/p; SameSite=none; Secure"),
             "{header}"
         );
     }
 
     #[test]
     fn refuses_same_site_none_without_secure() {
-        let insecure = SetCookie::new("k", "v").same_site(SameSite::None);
-        let expired = SetCookie::expired("k").same_site(SameSite::None);
+        let insecure = SetCookie::new("k", "v")
+            .same_site(SameSite::None)
+            .secure(false);
+        let expired = SetCookie::expired("k")
+            .same_site(SameSite::None)
+            .secure(false);
 
         for cookie in [insecure, expired] {
             assert_eq!(
@@ -402,8 +437,24 @@ mod tests {
             );
         }
         assert_eq!(
-            written(&SetCookie::new("k", "v").same_site(SameSite::None).secure()),
-            "k=v; Path=/; SameSite=none; Secure"
+            written(&SetCookie::new("k", "v").same_site(SameSite::None)),
+            "k=v; HttpOnly; Path=/; SameSite=none; Secure"
+        );
+    }
+
+    #[test]
+    fn refuses_partitioned_without_secure() {
+        let insecure = SetCookie::new("k", "v").partitioned().secure(false);
+
+        assert_eq!(
+            insecure.to_header_value(),
+            Err(InvalidCookie::PartitionedWithoutSecure {
+                name: "k".to_owned()
+            })
+        );
+        assert_eq!(
+            written(&SetCookie::new("k", "v").partitioned()),
+            "k=v; HttpOnly; Partitioned; Path=/; SameSite=lax; Secure"
         );
     }
 
@@ -411,7 +462,7 @@ mod tests {
     fn leaves_out_an_empty_path_or_domain_as_simple_cookie_does() {
         let cookie = SetCookie::new("k", "v").path("").domain("");
 
-        assert_eq!(written(&cookie), "k=v; SameSite=lax");
+        assert_eq!(written(&cookie), "k=v; HttpOnly; SameSite=lax; Secure");
     }
 
     #[test]
@@ -464,7 +515,10 @@ mod tests {
             .to_header_value()
             .unwrap();
 
-        assert_eq!(header.as_bytes(), b"k=v; Path=/caf\xe9; SameSite=lax");
+        assert_eq!(
+            header.as_bytes(),
+            b"k=v; HttpOnly; Path=/caf\xe9; SameSite=lax; Secure"
+        );
     }
 
     #[test]

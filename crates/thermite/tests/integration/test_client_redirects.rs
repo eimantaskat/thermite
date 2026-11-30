@@ -199,7 +199,7 @@ async fn gives_up_after_twenty_redirects() -> TestResult {
     };
     assert_eq!(
         error.to_string(),
-        "the app redirected more than 20 times, the last time to `http://testserver/loop`"
+        "the app redirected more than 20 times, the last time to `https://testserver/loop`"
     );
     assert!(matches!(
         streamed,

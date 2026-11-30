@@ -58,8 +58,8 @@ async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResul
 
     assert_eq!(
         item.text()?,
-        "/api/v1 http://testserver/api/v1/items/5?q=1 http://testserver/api/v1/ \
-         http://testserver/api/v1/items/5 ws://testserver/api/v1/rooms/lobby 127.0.0.1:50000"
+        "/api/v1 https://testserver/api/v1/items/5?q=1 https://testserver/api/v1/ \
+         https://testserver/api/v1/items/5 wss://testserver/api/v1/rooms/lobby 127.0.0.1:50000"
     );
     assert!(swagger.text()?.contains(r#"url: "/api/v1/openapi.json","#));
     assert_eq!(
@@ -159,6 +159,7 @@ async fn trusted_host_refuses_other_hosts_websockets_included() -> TestResult {
 async fn https_redirect_sends_plain_requests_and_handshakes_to_their_secure_scheme() -> TestResult {
     let client = TestClient::start(app()?.middleware(HttpsRedirectMiddleware::new()))
         .await?
+        .with_base_url("http://testserver")
         .with_root_path("/api");
 
     let redirected = client

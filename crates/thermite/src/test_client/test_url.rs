@@ -28,7 +28,7 @@ pub(super) struct BaseUrl {
 impl Default for BaseUrl {
     fn default() -> Self {
         Self {
-            secure: false,
+            secure: true,
             authority: Authority::from_static("testserver"),
             path: String::new(),
         }
