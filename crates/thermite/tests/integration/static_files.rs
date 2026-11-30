@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use thermite::http::header::{
     ACCEPT_ENCODING, ACCEPT_RANGES, ALLOW, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE,
     CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use thermite::{
     App, GZipMiddleware, HttpError, RequestInfo, RouteError, Router, StaticFiles, StatusCode,
@@ -49,6 +50,19 @@ impl Site {
         self.write("public/index.html", "<h1>Home</h1>")?;
         self.write("public/docs/index.html", "<h1>Docs</h1>")?;
         self.write("public/404.html", "<h1>Missing</h1>")?;
+        Ok(self)
+    }
+
+    fn with_hidden(self) -> io::Result<Self> {
+        self.write("public/.env", "SECRET=1")?;
+        self.write("public/.git/config", "[core]")?;
+        self.write("public/css/.draft.css", "draft {}")?;
+        self.write(
+            "public/.well-known/security.txt",
+            "Contact: security@example.com",
+        )?;
+        self.write("public/.well-known/.secret", "secret")?;
+        self.write("public/docs/.well-known/security.txt", "nested")?;
         Ok(self)
     }
 
@@ -169,6 +183,121 @@ async fn answers_404_for_what_is_missing_a_directory_and_a_path_climbing_out() -
     }
     let inside = client.get("/static/css/../hello.txt").send().await?;
     assert_eq!(inside.text()?, "Hello, world!");
+    client.stop().await;
+    Ok(())
+}
+
+const HIDDEN: [&str; 9] = [
+    "/static/.env",
+    "/static/.git/config",
+    "/static/.WELL-KNOWN/security.txt",
+    "/static/css/.draft.css",
+    "/static/%2Eenv",
+    "/static/css/../.env",
+    "/static/.%2Fenv/../.env",
+    "/static/.well-known/.secret",
+    "/static/docs/.well-known/security.txt",
+];
+
+#[tokio::test]
+async fn answers_404_for_a_name_starting_with_a_dot_but_well_known_at_the_top() -> TestResult {
+    let site = Site::new()?.with_hidden()?;
+    let strict = client(site.files()).await?;
+    let following = client(site.files().follow_symlink(true)).await?;
+
+    for client in [&strict, &following] {
+        for path in HIDDEN {
+            let response = client.get(path).send().await?;
+
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(response.json::<Value>()?, json!({"detail": "Not Found"}));
+        }
+        let well_known = client
+            .get("/static/.well-known/security.txt")
+            .send()
+            .await?;
+        assert_eq!(well_known.text()?, "Contact: security@example.com");
+    }
+    strict.stop().await;
+    following.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn serves_names_starting_with_a_dot_only_when_told_to() -> TestResult {
+    let site = Site::new()?.with_hidden()?;
+    let serving = site.files().serve_hidden_files(true);
+    let strict = client(serving.clone()).await?;
+    let following = client(serving.follow_symlink(true)).await?;
+    let turned_off = client(
+        site.files()
+            .serve_hidden_files(true)
+            .serve_hidden_files(false),
+    )
+    .await?;
+
+    for client in [&strict, &following] {
+        for (path, contents) in [
+            ("/static/.env", "SECRET=1"),
+            ("/static/.git/config", "[core]"),
+            ("/static/css/.draft.css", "draft {}"),
+            ("/static/.well-known/.secret", "secret"),
+            ("/static/docs/.well-known/security.txt", "nested"),
+        ] {
+            let response = client.get(path).send().await?;
+
+            assert_eq!(response.text()?, contents, "{path}");
+        }
+        let climbing = client.get("/static/../secret.txt").send().await?;
+        assert_eq!(climbing.status(), StatusCode::NOT_FOUND);
+    }
+    let refused = turned_off.get("/static/.env").send().await?;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    strict.stop().await;
+    following.stop().await;
+    turned_off.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_the_404_page_for_a_hidden_file_in_html_mode() -> TestResult {
+    let site = Site::new()?.with_html()?.with_hidden()?;
+    site.write("public/.git/index.html", "<h1>Repository</h1>")?;
+    let client = client(site.files().html(true)).await?;
+
+    for path in ["/static/.env", "/static/.git/", "/static/.git"] {
+        let response = client.get(path).follow_redirects(false).send().await?;
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.text()?, "<h1>Missing</h1>", "{path}");
+    }
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tells_the_browser_not_to_guess_another_type() -> TestResult {
+    let site = Site::new()?.with_html()?;
+    let client = client(site.files().html(true)).await?;
+
+    let whole = client.get("/static/hello.txt").send().await?;
+    let range = client
+        .get("/static/hello.txt")
+        .header(RANGE, "bytes=0-1")
+        .send()
+        .await?;
+    let ranges = client
+        .get("/static/hello.txt")
+        .header(RANGE, "bytes=0-1,4-5")
+        .send()
+        .await?;
+    let head = client.head("/static/hello.txt").send().await?;
+    let page = client.get("/static/missing.txt").send().await?;
+
+    for response in [&whole, &range, &ranges, &head, &page] {
+        assert_eq!(header(response, X_CONTENT_TYPE_OPTIONS), "nosniff");
+    }
+    assert_eq!(page.status(), StatusCode::NOT_FOUND);
     client.stop().await;
     Ok(())
 }
@@ -741,6 +870,40 @@ async fn sends_files_and_ranges_over_the_wire() -> TestResult {
     server.stop().await
 }
 
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    // Windows may give `.env` a short name such as `ENV~1`, which opens the same file
+    #[tokio::test]
+    async fn answers_404_for_a_hidden_file_asked_for_by_its_short_name() -> TestResult {
+        let site = Site::new()?.with_hidden()?;
+        let strict = client(site.files()).await?;
+        let following = client(site.files().follow_symlink(true)).await?;
+        let serving = client(site.files().serve_hidden_files(true)).await?;
+
+        for client in [&strict, &following] {
+            let response = client.get("/static/ENV~1").send().await?;
+
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+        // a volume without short names finds nothing either way
+        if fs::metadata(site.public().join("ENV~1")).is_ok() {
+            let served = serving.get("/static/ENV~1").send().await?;
+            assert_eq!(served.text()?, "SECRET=1");
+        }
+        // `.well-known`'s short name finds it, so it is served as `.well-known` is
+        if fs::metadata(site.public().join("WELL-K~1")).is_ok() {
+            let well_known = strict.get("/static/WELL-K~1/security.txt").send().await?;
+            assert_eq!(well_known.text()?, "Contact: security@example.com");
+        }
+        strict.stop().await;
+        following.stop().await;
+        serving.stop().await;
+        Ok(())
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -760,6 +923,54 @@ mod unix {
         assert_eq!(refused.status(), StatusCode::NOT_FOUND);
         assert_eq!(followed.text()?, "secret");
         strict.stop().await;
+        following.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn answers_404_for_a_link_to_a_hidden_file_inside_the_directory() -> TestResult {
+        let site = Site::new()?.with_hidden()?;
+        symlink(
+            site.public().join(".env"),
+            site.public().join("settings.txt"),
+        )?;
+        symlink(site.public().join(".git"), site.public().join("repository"))?;
+        let strict = client(site.files()).await?;
+        let following = client(site.files().follow_symlink(true)).await?;
+        let serving = client(site.files().serve_hidden_files(true)).await?;
+
+        for client in [&strict, &following] {
+            for path in ["/static/settings.txt", "/static/repository/config"] {
+                let response = client.get(path).send().await?;
+
+                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            }
+        }
+        let served = serving.get("/static/settings.txt").send().await?;
+        assert_eq!(served.text()?, "SECRET=1");
+        strict.stop().await;
+        following.stop().await;
+        serving.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_followed_link_takes_its_media_type_from_the_name_asked_for() -> TestResult {
+        let site = Site::new()?;
+        site.write("public/build/app.js.v3", "let x = 1;")?;
+        symlink(
+            site.public().join("build/app.js.v3"),
+            site.public().join("latest.js"),
+        )?;
+        let following = client(site.files().follow_symlink(true)).await?;
+
+        let response = following.get("/static/latest.js").send().await?;
+
+        assert_eq!(response.text()?, "let x = 1;");
+        assert_eq!(
+            header(&response, CONTENT_TYPE),
+            "text/javascript; charset=utf-8"
+        );
         following.stop().await;
         Ok(())
     }

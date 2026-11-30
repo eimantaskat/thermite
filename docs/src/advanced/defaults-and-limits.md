@@ -103,6 +103,8 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Smallest response [`GZipMiddleware`](middleware.md) compresses | 500 bytes | `GZipMiddleware::minimum_size` |
 | Smallest response compressed on a blocking thread | 128 KiB | `GZipMiddleware::thread_minimum_size` |
 | Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
+| Whether [static files](../tutorial/static-files.md#hidden-files) whose name starts with a dot are served | No, a 404; `.well-known` at the top of the directory is | `StaticFiles::serve_hidden_files` |
+| `X-Content-Type-Options` on a static file or a `FileResponse` | `nosniff` | Fixed |
 | Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` |
 | Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed; past it, `TestRequestError::TooManyRedirects` |
 | Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed, tungstenite's; past it the connection closes with 1009 |
@@ -123,7 +125,7 @@ The same kind of refusal answers the same status wherever it happens:
 | 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization` or `Content-Type` header, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key |
 | 401 | A [security scheme](../tutorial/security.md) finds no credentials, or finds them sent more than once, or a static file can't be read for lack of permission, as in Starlette |
 | 403 | A WebSocket handshake is refused, its parameters failing validation or its query past the query parameter limit or not decoding included, as uvicorn answers; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
-| 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD |
+| 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD, and a hidden file answers 404 |
 | 408 | The body is slower to arrive than the body read timeout |
 | 413 | The body, a multipart field or a file is larger than its limit |
 | 414 | The request target is longer than the limit |

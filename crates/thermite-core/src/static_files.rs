@@ -17,18 +17,22 @@ use crate::http_error::HttpError;
 use crate::response::internal_server_error;
 pub use file::{FileError, FileResponse};
 use found_file::FoundFile;
-use lookup::lookup;
 pub(crate) use lookup::relative_path;
+use lookup::{HiddenFiles, Symlinks, lookup};
 
 /// Starlette's `StaticFiles`: the files of a directory, served under the path it is mounted at.
 ///
-/// Files are served with `ETag` and `Last-Modified`, and answer conditional and range requests.
+/// Files are served with `ETag`, `Last-Modified` and `X-Content-Type-Options: nosniff`, and answer
+/// conditional and range requests. A path with a name starting with a dot, such as `/.env` or
+/// `/.git/config`, answers 404, except `.well-known` at the top of the directory, unless
+/// [`serve_hidden_files`](Self::serve_hidden_files) is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticFiles {
     directory: PathBuf,
     html: bool,
     check_dir: bool,
-    follow_symlink: bool,
+    symlinks: Symlinks,
+    hidden_files: HiddenFiles,
 }
 
 enum Found {
@@ -46,7 +50,8 @@ impl StaticFiles {
             directory: directory.into(),
             html: false,
             check_dir: true,
-            follow_symlink: false,
+            symlinks: Symlinks::Inside,
+            hidden_files: HiddenFiles::Refused,
         }
     }
 
@@ -67,7 +72,20 @@ impl StaticFiles {
     /// Whether a symlink in the directory is served wherever it points, rather than only inside the directory.
     #[must_use]
     pub fn follow_symlink(mut self, follow_symlink: bool) -> Self {
-        self.follow_symlink = follow_symlink;
+        self.symlinks = Symlinks::from_follow(follow_symlink);
+        self
+    }
+
+    /// Whether a file or directory whose name starts with a dot is served, which it is not by default.
+    ///
+    /// Off, such a path answers 404 whatever it holds, so a `.env` or a `.git` directory left in
+    /// the served directory stays private, and so does a symbolic link or Windows junction to one
+    /// inside the directory, or a Windows short name for one. A hard link can't be told apart
+    /// from its file, and a link followed out of the directory is checked only by the name asked
+    /// for. `.well-known` at the top of the directory is served either way.
+    #[must_use]
+    pub fn serve_hidden_files(mut self, serve_hidden_files: bool) -> Self {
+        self.hidden_files = HiddenFiles::from_serve(serve_hidden_files);
         self
     }
 
@@ -82,7 +100,7 @@ impl StaticFiles {
 
     // a path climbing out finds nothing, so in html mode it gets the 404 page as in Starlette
     fn find(&self, relative: Option<&Path>, trailing_slash: bool) -> io::Result<Found> {
-        let find = |path: &Path| lookup(&self.directory, path, self.follow_symlink);
+        let find = |path: &Path| lookup(&self.directory, path, self.symlinks, self.hidden_files);
         let found = match relative {
             Some(relative) => find(relative)?.map(|found| (relative, found)),
             None => None,
@@ -170,4 +188,24 @@ fn redirect_to_directory(request: &Request) -> Response {
         response.headers_mut().insert(LOCATION, location);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_setting_turned_on_and_off_again_is_its_default() {
+        let files = StaticFiles::new("static");
+
+        assert_eq!(
+            files
+                .clone()
+                .follow_symlink(true)
+                .follow_symlink(false)
+                .serve_hidden_files(true)
+                .serve_hidden_files(false),
+            files
+        );
+    }
 }

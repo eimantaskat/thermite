@@ -2,7 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde_json::json;
-use thermite::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE};
+use thermite::http::header::{
+    CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE, X_CONTENT_TYPE_OPTIONS,
+};
 use thermite::{
     App, FileError, FileResponse, Handler, Html, HttpError, PlainText, Redirect, RequestInfo,
     StatusCode, TestClient, Value,
@@ -122,8 +124,10 @@ async fn sends_a_file_whole_in_a_range_or_as_headers_for_head() -> TestResult {
         whole.headers()[CONTENT_DISPOSITION],
         "attachment; filename=\"notes.txt\""
     );
+    assert_eq!(whole.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(whole.text()?, "0123456789");
     assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(range.text()?, "234");
     assert_eq!(head.headers()[CONTENT_LENGTH], "10");
     assert!(head.body().is_empty());

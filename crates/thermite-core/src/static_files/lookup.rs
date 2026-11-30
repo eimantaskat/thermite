@@ -36,24 +36,79 @@ fn is_plain_name(piece: &str) -> bool {
         && !(cfg!(windows) && (piece.contains(':') || piece.ends_with(['.', ' '])))
 }
 
+// a name starting with a dot, such as `.env` or `.git`, but for `.well-known` at the top (RFC 8615)
+fn is_hidden(relative: &Path) -> bool {
+    relative.components().enumerate().any(|(i, component)| {
+        let name = component.as_os_str().as_encoded_bytes();
+        name.starts_with(b".") && !(i == 0 && name == b".well-known")
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Symlinks {
+    Inside,
+    Followed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HiddenFiles {
+    Refused,
+    Served,
+}
+
+impl Symlinks {
+    pub(super) fn from_follow(follow_symlink: bool) -> Self {
+        if follow_symlink {
+            Self::Followed
+        } else {
+            Self::Inside
+        }
+    }
+}
+
+impl HiddenFiles {
+    pub(super) fn from_serve(serve_hidden_files: bool) -> Self {
+        if serve_hidden_files {
+            Self::Served
+        } else {
+            Self::Refused
+        }
+    }
+
+    fn refuse(self, path: &Path) -> bool {
+        self == Self::Refused && is_hidden(path)
+    }
+}
+
 // blocking: each step asks the file system
 pub(super) fn lookup(
     directory: &Path,
     relative: &Path,
-    follow_symlink: bool,
+    symlinks: Symlinks,
+    hidden_files: HiddenFiles,
 ) -> io::Result<Option<(PathBuf, Metadata)>> {
+    if hidden_files.refuse(relative) {
+        return Ok(None);
+    }
     let joined = directory.join(relative);
-    let full = if follow_symlink {
+    let full = if (symlinks, hidden_files) == (Symlinks::Followed, HiddenFiles::Served) {
         joined
     } else {
-        // a symlink may point anywhere, so the target must still be inside the directory
+        // a symlink may point anywhere, and Windows reads `ENV~1` as `.env`, so the name found counts
         let (Some(root), Some(full)) = (canonical(directory)?, canonical(&joined)?) else {
             return Ok(None);
         };
-        if !full.starts_with(&root) {
-            return Ok(None);
+        match full.strip_prefix(&root) {
+            Ok(inside) if hidden_files.refuse(inside) => return Ok(None),
+            Ok(_) => {}
+            Err(_) if symlinks == Symlinks::Followed => {}
+            Err(_) => return Ok(None),
         }
-        full
+        // a followed link keeps the name asked for, so its media type comes from that name
+        match symlinks {
+            Symlinks::Followed => joined,
+            Symlinks::Inside => full,
+        }
     };
     match fs::metadata(&full) {
         Ok(metadata) => Ok(Some((full, metadata))),
@@ -135,9 +190,36 @@ mod tests {
 
     #[test]
     fn a_missing_directory_finds_nothing() {
-        let found = lookup(Path::new("no-such-directory"), Path::new("site.css"), false);
+        let found = lookup(
+            Path::new("no-such-directory"),
+            Path::new("site.css"),
+            Symlinks::Inside,
+            HiddenFiles::Refused,
+        );
 
         assert!(matches!(found, Ok(None)));
+    }
+
+    #[test]
+    fn a_name_starting_with_a_dot_is_hidden_but_for_well_known_at_the_top() {
+        for path in [
+            ".env",
+            ".git/config",
+            "css/.hidden.css",
+            ".well-known/.secret",
+            "a/.well-known/x",
+        ] {
+            assert!(is_hidden(Path::new(path)), "{path}");
+        }
+        for path in [
+            "",
+            "site.css",
+            "css/site.css",
+            ".well-known/security.txt",
+            "a.b/c..d",
+        ] {
+            assert!(!is_hidden(Path::new(path)), "{path}");
+        }
     }
 
     proptest! {

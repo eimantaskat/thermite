@@ -34,6 +34,17 @@ the static files mounted at `/static` come from `no-such-directory`, which is no
 
 `.check_dir(false)` turns that check off, for a directory created after the app is built.
 
+## Hidden files
+
+A path with a file or directory whose name starts with a dot answers 404, whatever is there, so a `.env` or a `.git` directory left in the served directory stays private.
+`.well-known` at the top of the directory is served, for files such as `/.well-known/security.txt` when the mount is at `/`, though a name starting with a dot inside it is still hidden.
+The name the file system finds counts too: a symbolic link or Windows junction to `.env` inside the directory answers 404, and so does `ENV~1`, the short name Windows may give `.env`.
+A hard link can't be told apart from its file, and with `.follow_symlink(true)` a link to a file outside the directory is checked only by the name asked for.
+The check is on the name as written, so `.WELL-KNOWN` answers 404 even where the file system ignores case.
+`.serve_hidden_files(true)` serves them all.
+
+Every file is sent with `X-Content-Type-Options: nosniff`, so a browser keeps the `Content-Type` sent rather than guessing one from the bytes, which could run an uploaded text file as a script.
+
 ## Routes and mounts
 
 Routes are tried before mounts, wherever the mount was added.

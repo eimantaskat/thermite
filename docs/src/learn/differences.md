@@ -95,6 +95,8 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 - The content type comes from a table built in, the defaults of Python 3.14, where Python also reads the system's `mime.types` or the Windows registry; `.tar.gz` is `application/gzip`, where Python says `application/x-tar`.
 - With `html`, the redirect to a directory's trailing slash has a `Location` of the path only, where Starlette writes the whole URL from the `Host` header.
 - `/static` without its slash goes straight to the file lookup, where Starlette's router first redirects it to `/static/`.
+- A name starting with a dot, such as `.env` or `.git`, answers 404 unless `serve_hidden_files(true)`, but for `.well-known` at the top, where Starlette serves every file in the directory. [Static files](../tutorial/static-files.md#hidden-files)
+- Files are sent with `X-Content-Type-Options: nosniff`, by `StaticFiles` and `FileResponse` alike, which Starlette leaves out.
 - Routes are tried before mounts, wherever a mount was added, and the deepest mount answers first, where Starlette goes by the order they were added.
 - Only `StaticFiles` can be mounted, not a sub-application.
 
