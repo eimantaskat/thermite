@@ -80,15 +80,16 @@ A request that doesn't fit what the handler asks for never reaches the handler, 
 {"detail":[{"type":"int_parsing","loc":["path","item_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"foo"}]}
 ```
 
-`detail` lists every problem with the request, each with:
+`detail` lists the problems with the request, up to 100 of them, each with:
 
 - `type`: what kind of problem, using Pydantic's names (`missing`, `int_parsing`, `json_invalid`, ...)
 - `loc`: where it is, starting with `path`, `query`, `header`, `cookie` or `body`, then the field names and list positions on the way to it; for a body that isn't valid JSON, the position where it breaks
 - `msg`: a message for people, the same as Pydantic's
-- `input`: the value that was sent; for a missing parameter `null`, and for a missing body field the object it is missing from
+- `input`: the value that was sent; for a missing parameter `null`, and for a missing body field the object it is missing from. A field declared as a password, such as `OAuth2PasswordRequestForm`'s, is echoed as `"**********"`, and an input longer than 1 KiB of JSON is cut to fit
 - `ctx`: for some types, more about the problem, worded by Thermite rather than by Pydantic
 
 Since the shape is FastAPI's, a client written for a FastAPI service reads these errors as they are.
+The number of errors and the size of each `input` are limits, so an invalid request can't make the answer larger than the request; [Defaults and limits](../advanced/defaults-and-limits.md#validation-errors) lists them and how to change them.
 The docs list it under the `HTTPValidationError` schema, as FastAPI does.
 
 ### Changing it

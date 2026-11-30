@@ -5,11 +5,14 @@ use serde_json::{Map, Number, Value, json};
 
 use super::constraints::{Constraints, too_long, too_short};
 use super::date_time::{Date, DateTime, Time};
+use super::echo::{
+    echo, echo_list, echo_masked, echo_members, fields_hold_password, holds_password,
+};
 use super::{
     Field, IntegerRange, Kind, Models, Offset, Presence, Schema, UnknownFields, json_integer, uuid,
 };
 use crate::upload::is_marker;
-use crate::validation::{ErrorKind, Location, ValidationError, collect_all};
+use crate::validation::{ErrorKind, ErrorReport, Location, ValidationError};
 
 pub(crate) type Validated = Result<Value, Vec<ValidationError>>;
 
@@ -69,8 +72,9 @@ impl Schema {
         value: Value,
         source: Source,
         location: &Location<'_>,
+        report: &ErrorReport,
     ) -> Validated {
-        self.validate_within(value, location, &Context::new(source))
+        self.validate_within(value, location, &Context::new(source, report))
     }
 
     pub(super) fn validate_within(
@@ -83,7 +87,7 @@ impl Schema {
         let source = context.source;
         // text holds a list only where a name was sent more than once
         if source == Source::Text && value.is_array() && !self.is_array() {
-            return Err(failure(ErrorKind::MultipleValues, location, value));
+            return Err(context.refuse(ErrorKind::MultipleValues, Some(self), location, &value));
         }
         let coerced = match &self.kind {
             Kind::String(_) => string(&value, constraints),
@@ -108,12 +112,12 @@ impl Schema {
             Kind::DateTime(offset) => date_time(&value, *offset),
             Kind::Uuid => uuid(&value),
             Kind::Any => Ok(Coerced::Unchanged),
-            Kind::File => return file(value, location),
+            Kind::File => return file(value, location, context),
         };
         match coerced {
             Ok(Coerced::Unchanged) => Ok(value),
             Ok(Coerced::Converted(converted)) => Ok(converted),
-            Err(refusal) => Err(refusal.at(location, value)),
+            Err(refusal) => Err(context.refuse(refusal, Some(self), location, &value)),
         }
     }
 }
@@ -122,25 +126,106 @@ impl Schema {
 pub(super) struct Context<'schema> {
     source: Source,
     models: Models<'schema>,
+    report: &'schema ErrorReport,
 }
 
 impl<'schema> Context<'schema> {
-    pub(super) fn new(source: Source) -> Self {
-        Self {
-            source,
-            models: Models::default(),
-        }
+    pub(super) fn new(source: Source, report: &'schema ErrorReport) -> Self {
+        Self::with_models(source, Models::default(), report)
     }
 
-    pub(super) fn with_models(source: Source, models: Models<'schema>) -> Self {
-        Self { source, models }
+    pub(super) fn with_models(
+        source: Source,
+        models: Models<'schema>,
+        report: &'schema ErrorReport,
+    ) -> Self {
+        Self {
+            source,
+            models,
+            report,
+        }
     }
 
     fn within(&'schema self, name: Option<&'schema str>, object: &'schema Schema) -> Self {
         Self {
             source: self.source,
             models: self.models.within(name, object),
+            report: self.report,
         }
+    }
+
+    fn is_full(&self) -> bool {
+        self.report.is_full()
+    }
+
+    // errors given up for another, no longer counted
+    fn forget(&self, validated: &Result<(), Vec<ValidationError>>) {
+        if let Err(errors) = validated {
+            self.report.remove(errors.len());
+        }
+    }
+
+    // an error whose input is already echoed, counted toward the request's error limit
+    fn fail(
+        &self,
+        refusal: impl Into<Refusal>,
+        location: &Location<'_>,
+        echoed: Value,
+    ) -> Vec<ValidationError> {
+        self.report.add(1);
+        refusal.into().at(location, echoed)
+    }
+
+    fn refuse(
+        &self,
+        refusal: impl Into<Refusal>,
+        schema: Option<&Schema>,
+        location: &Location<'_>,
+        input: &Value,
+    ) -> Vec<ValidationError> {
+        let limit = self.report.input_size_limit();
+        self.fail(refusal, location, echo(schema, input, &self.models, limit))
+    }
+
+    // a container sent in another shape, echoed masked when it would hold a password
+    fn refuse_shape(
+        &self,
+        refusal: impl Into<Refusal>,
+        holds_password: bool,
+        location: &Location<'_>,
+        input: &Value,
+    ) -> Vec<ValidationError> {
+        if holds_password {
+            let echoed = echo_masked(self.report.input_size_limit());
+            return self.fail(refusal, location, echoed);
+        }
+        self.refuse(refusal, None, location, input)
+    }
+
+    fn holds_password(&self, schema: &Schema) -> bool {
+        holds_password(schema, &self.models, &mut Vec::new())
+    }
+
+    fn echo_list(&self, items: &Schema, elements: &[Value]) -> Value {
+        echo_list(
+            items,
+            elements,
+            &self.models,
+            self.report.input_size_limit(),
+        )
+    }
+
+    fn echo_members<'fields>(
+        &self,
+        schema_of: impl Fn(&str) -> Option<&'fields Schema>,
+        members: &Map<String, Value>,
+    ) -> Value {
+        echo_members(
+            schema_of,
+            members,
+            &self.models,
+            self.report.input_size_limit(),
+        )
     }
 }
 
@@ -152,8 +237,9 @@ impl Field {
         source: Source,
         location: &Location<'_>,
         container: Option<&Value>,
+        report: &ErrorReport,
     ) -> Validated {
-        self.validate_within(value, location, container, &Context::new(source))
+        self.validate_within(value, location, container, &Context::new(source, report))
     }
 
     fn validate_within(
@@ -164,7 +250,7 @@ impl Field {
         context: &Context<'_>,
     ) -> Validated {
         match (value, &self.presence) {
-            (None, Presence::Required) => Err(failure(
+            (None, Presence::Required) => Err(context.fail(
                 ErrorKind::Missing,
                 location,
                 container.cloned().unwrap_or_default(),
@@ -176,16 +262,13 @@ impl Field {
     }
 }
 
-fn failure(kind: ErrorKind, location: &Location<'_>, input: Value) -> Vec<ValidationError> {
-    vec![ValidationError::new(kind, location, input)]
-}
-
 // FastAPI's UploadFile refuses anything but a file, with a message of its own
-fn file(value: Value, location: &Location<'_>) -> Validated {
+fn file(value: Value, location: &Location<'_>, context: &Context<'_>) -> Validated {
     if is_marker(&value) {
         return Ok(value);
     }
-    Err(Refusal::because(ErrorKind::UploadFileType, json!({})).at(location, value))
+    let refusal = Refusal::because(ErrorKind::UploadFileType, json!({}));
+    Err(context.refuse(refusal, None, location, &value))
 }
 
 fn string(value: &Value, constraints: Option<&Constraints>) -> Result<Coerced, Refusal> {
@@ -409,29 +492,32 @@ fn list(
     constraints: Option<&Constraints>,
 ) -> Validated {
     let Value::Array(mut elements) = value else {
-        return Err(failure(ErrorKind::ListType, location, value));
+        let holds_password = context.holds_password(items);
+        return Err(context.refuse_shape(ErrorKind::ListType, holds_password, location, &value));
     };
     let (minimum, maximum) = lengths(constraints);
     let length = elements.len();
     if let Some(maximum) = maximum
         && length > maximum
     {
-        return Err(too_long("List", maximum, Some(length)).at(location, Value::Array(elements)));
+        let echoed = context.echo_list(items, &elements);
+        return Err(context.fail(too_long("List", maximum, Some(length)), location, echoed));
     }
     // validation never changes the length, but rewrites the items, while an error shows them as sent
     let short = minimum.filter(|&minimum| length < minimum).map(|minimum| {
         (
             too_short("List", minimum, length),
-            Value::Array(elements.clone()),
+            context.echo_list(items, &elements),
         )
     });
     validate_in_place(
         elements.iter_mut().enumerate(),
+        context,
         |index, element| items.validate_within(element, &location.index(index), context),
         |_| {},
     )?;
-    if let Some((refusal, original)) = short {
-        return Err(refusal.at(location, original));
+    if let Some((refusal, echoed)) = short {
+        return Err(context.fail(refusal, location, echoed));
     }
     Ok(Value::Array(elements))
 }
@@ -445,15 +531,18 @@ fn set(
     constraints: Option<&Constraints>,
 ) -> Validated {
     let Value::Array(mut elements) = value else {
-        return Err(failure(ErrorKind::SetType, location, value));
+        let holds_password = context.holds_password(items);
+        return Err(context.refuse_shape(ErrorKind::SetType, holds_password, location, &value));
     };
     let (minimum, maximum) = lengths(constraints);
     // validation rewrites the items, while an error shows them as sent
     let original = (minimum.is_some() || maximum.is_some_and(|maximum| elements.len() > maximum))
-        .then(|| Value::Array(elements.clone()));
+        .then(|| context.echo_list(items, &elements));
     let mut distinct = HashSet::new();
+    let mut slots = elements.iter_mut().enumerate();
     let validated = validate_in_place(
-        elements.iter_mut().enumerate(),
+        slots.by_ref(),
+        context,
         |index, element| items.validate_within(element, &location.index(index), context),
         |element| {
             if original.is_some() {
@@ -465,17 +554,30 @@ fn set(
         validated?;
         return Ok(Value::Array(elements));
     };
+    if let Some(maximum) = maximum {
+        for (index, element) in slots {
+            if distinct.len() > maximum {
+                break;
+            }
+            if let Some(validated) = counted(element, context, |element, counting| {
+                items.validate_within(element, &location.index(index), counting)
+            }) {
+                distinct.insert(validated);
+            }
+        }
+    }
     let length = distinct.len();
     if let Some(maximum) = maximum
         && length > maximum
     {
-        return Err(too_long("Set", maximum, None).at(location, original));
+        context.forget(&validated);
+        return Err(context.fail(too_long("Set", maximum, None), location, original));
     }
     validated?;
     if let Some(minimum) = minimum
         && length < minimum
     {
-        return Err(too_short("Set", minimum, length).at(location, original));
+        return Err(context.fail(too_short("Set", minimum, length), location, original));
     }
     Ok(Value::Array(elements))
 }
@@ -489,17 +591,20 @@ fn map(
     constraints: Option<&Constraints>,
 ) -> Validated {
     let Value::Object(mut members) = value else {
-        return Err(failure(ErrorKind::DictType, location, value));
+        let holds_password = context.holds_password(values);
+        return Err(context.refuse_shape(ErrorKind::DictType, holds_password, location, &value));
     };
     let (minimum, maximum) = lengths(constraints);
     let length = members.len();
     // only a map sent too short or too long can fail its limits, and the error shows it as sent
     let original = (minimum.is_some_and(|minimum| length < minimum)
         || maximum.is_some_and(|maximum| length > maximum))
-    .then(|| Value::Object(members.clone()));
+    .then(|| context.echo_members(|_| Some(values), &members));
     let mut passed = 0;
+    let mut slots = members.iter_mut();
     let validated = validate_in_place(
-        members.iter_mut(),
+        slots.by_ref(),
+        context,
         |key, member| values.validate_within(member, &location.member(key), context),
         |_| passed += 1,
     );
@@ -507,16 +612,30 @@ fn map(
         validated?;
         return Ok(Value::Object(members));
     };
+    if let Some(maximum) = maximum {
+        for (key, member) in slots {
+            if passed > maximum {
+                break;
+            }
+            let validated = counted(member, context, |member, counting| {
+                values.validate_within(member, &location.member(key), counting)
+            });
+            passed += usize::from(validated.is_some());
+        }
+    }
     if let Some(maximum) = maximum
         && passed > maximum
     {
-        return Err(too_long("Dictionary", maximum, None).at(location, original));
+        context.forget(&validated);
+        let refusal = too_long("Dictionary", maximum, None);
+        return Err(context.fail(refusal, location, original));
     }
     validated?;
     if let Some(minimum) = minimum
         && length < minimum
     {
-        return Err(too_short("Dictionary", minimum, length).at(location, original));
+        let refusal = too_short("Dictionary", minimum, length);
+        return Err(context.fail(refusal, location, original));
     }
     Ok(Value::Object(members))
 }
@@ -529,7 +648,9 @@ fn object(
     context: &Context<'_>,
 ) -> Validated {
     let Value::Object(mut members) = value else {
-        return Err(failure(ErrorKind::ModelAttributesType, location, value));
+        let holds_password = fields_hold_password(None, fields, &context.models, &mut Vec::new());
+        let refusal = ErrorKind::ModelAttributesType;
+        return Err(context.refuse_shape(refusal, holds_password, location, &value));
     };
     // clients usually send exactly the declared fields in their order, which then need no new map
     if members.len() == fields.len()
@@ -540,6 +661,7 @@ fn object(
     {
         validate_in_place(
             fields.iter().zip(members.values_mut()),
+            context,
             |field, member| {
                 field.validate_within(Some(member), &location.key(&field.name), None, context)
             },
@@ -547,63 +669,90 @@ fn object(
         )?;
         return Ok(Value::Object(members));
     }
-    // like pydantic, each unknown key is reported after the fields' errors, in the order sent
-    let unknown: Vec<ValidationError> = match unknown_fields {
-        UnknownFields::Ignore => Vec::new(),
-        UnknownFields::Forbid | UnknownFields::DecoderForbids => members
+    let schema_of = |name: &str| {
+        fields
             .iter()
-            .filter(|(name, _)| !fields.iter().any(|field| field.name() == name.as_str()))
-            .map(|(name, member)| {
-                ValidationError::new(
-                    ErrorKind::ExtraForbidden,
-                    &location.member(name),
-                    member.clone(),
-                )
-            })
-            .collect(),
+            .find(|field| field.name() == name)
+            .map(Field::schema)
     };
-    // fields are moved out below, so keep a copy for the error input only when one is missing
+    // validation takes the members, so an error reporting the whole object echoes them first
     let original = fields
         .iter()
         .any(|field| field.is_required() && !members.contains_key(field.name()))
-        .then(|| Value::Object(members.clone()));
-    let validated = collect_all(fields.iter().map(|field| {
-        let (name, member) = match members.remove_entry(field.name()) {
-            Some((name, member)) => (name, Some(member)),
-            None => (field.name().to_owned(), None),
-        };
-        field
-            .validate_within(
-                member,
-                &location.key(&field.name),
-                original.as_ref(),
-                context,
-            )
-            .map(|validated| (name, validated))
-    }))
-    .map(|entries| Value::Object(entries.into_iter().collect::<Map<_, _>>()));
-    if unknown.is_empty() {
-        return validated;
+        .then(|| context.echo_members(schema_of, &members));
+    let mut entries = Map::new();
+    let mut errors = Vec::new();
+    for field in fields {
+        if context.is_full() {
+            break;
+        }
+        let member = members.get_mut(field.name()).map(mem::take);
+        let location = location.key(&field.name);
+        match field.validate_within(member, &location, original.as_ref(), context) {
+            Ok(validated) => {
+                entries.insert(field.name().to_owned(), validated);
+            }
+            Err(mut failures) => errors.append(&mut failures),
+        }
     }
-    let mut errors = validated.err().unwrap_or_default();
-    errors.extend(unknown);
-    Err(errors)
+    // like pydantic, each unknown key is reported after the fields' errors, in the order sent
+    if unknown_fields.forbids() {
+        for (name, member) in &members {
+            if context.is_full() {
+                break;
+            }
+            if schema_of(name).is_none() {
+                let location = location.member(name);
+                let mut refused =
+                    context.refuse(ErrorKind::ExtraForbidden, None, &location, member);
+                errors.append(&mut refused);
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(Value::Object(entries))
+    } else {
+        Err(errors)
+    }
 }
 
-// collect_all for values validated where they are, each written back over its input and handed to `passed`
-fn validate_in_place<'value, Context>(
-    slots: impl IntoIterator<Item = (Context, &'value mut Value)>,
-    mut validate: impl FnMut(Context, Value) -> Validated,
+// an item the error limit left unvalidated, which still counts toward its container's length: validated on its own, with no error kept
+fn counted<'value>(
+    value: &'value mut Value,
+    context: &Context<'_>,
+    validate: impl FnOnce(Value, &Context<'_>) -> Validated,
+) -> Option<&'value Value> {
+    let report = ErrorReport::new(1, 0);
+    let counting = Context {
+        report: &report,
+        ..*context
+    };
+    let validated = validate(mem::take(value), &counting).ok()?;
+    *value = validated;
+    Some(value)
+}
+
+// collect_all for values validated where they are, each written back over its input and handed to `passed`, until the error limit is reached
+fn validate_in_place<'value, Slot>(
+    slots: impl IntoIterator<Item = (Slot, &'value mut Value)>,
+    context: &Context<'_>,
+    mut validate: impl FnMut(Slot, Value) -> Validated,
     mut passed: impl FnMut(&'value Value),
 ) -> Result<(), Vec<ValidationError>> {
     let mut errors = Vec::new();
-    for (context, slot) in slots {
-        match validate(context, mem::take(slot)) {
+    // the limit is checked after an error, so the slots left are still there for a length to count
+    for (slot, value) in slots {
+        match validate(slot, mem::take(value)) {
             Ok(validated) => {
-                *slot = validated;
-                passed(slot);
+                *value = validated;
+                passed(value);
             }
-            Err(mut failures) => errors.append(&mut failures),
+            Err(mut failures) => {
+                errors.append(&mut failures);
+                if context.is_full() {
+                    break;
+                }
+            }
         }
     }
     if errors.is_empty() {
@@ -622,11 +771,21 @@ mod tests {
     use super::*;
 
     fn check(schema: &Schema, value: Value) -> Validated {
-        schema.validate(value, Source::Json, &Location::root("body"))
+        schema.validate(
+            value,
+            Source::Json,
+            &Location::root("body"),
+            &ErrorReport::unlimited(),
+        )
     }
 
     fn check_text(schema: &Schema, value: Value) -> Validated {
-        schema.validate(value, Source::Text, &Location::root("query"))
+        schema.validate(
+            value,
+            Source::Text,
+            &Location::root("query"),
+            &ErrorReport::unlimited(),
+        )
     }
 
     fn failed(kind: ErrorKind, location: Value, input: Value) -> Validated {
@@ -983,6 +1142,7 @@ mod tests {
             json!({"name": "ada", "admin": true}),
             Source::Json,
             &Location::root("body"),
+            &ErrorReport::unlimited(),
         );
 
         assert!(!login.needs_validation());
@@ -1048,6 +1208,182 @@ mod tests {
                 ValidationError::at(ErrorKind::StringType, json!(["body", "name"]), json!(1)),
                 ValidationError::at(ErrorKind::IntType, json!(["body", "quantity"]), json!("x")),
             ])
+        );
+    }
+
+    fn locations(validated: Validated) -> Vec<Value> {
+        validated
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|error| error.to_json()["loc"].clone())
+            .collect()
+    }
+
+    fn check_within(schema: &Schema, value: Value, error_limit: usize) -> Validated {
+        let report = ErrorReport::new(error_limit, 1024);
+        schema.validate(value, Source::Json, &Location::root("body"), &report)
+    }
+
+    #[test]
+    fn stops_validating_once_the_error_limit_is_reached() {
+        let numbers = Schema::array(Schema::integer());
+        let pair = Schema::object([
+            Field::new("a", numbers.clone()),
+            Field::new("b", numbers.clone()),
+        ]);
+        let strict = Schema::object([Field::new("a", Schema::integer())])
+            .unknown_fields(UnknownFields::Forbid);
+        let map = Schema::map(Schema::integer());
+
+        assert_eq!(
+            locations(check_within(&numbers, json!(["x", "y", "z"]), 2)),
+            [json!(["body", 0]), json!(["body", 1])]
+        );
+        assert_eq!(
+            locations(check_within(&pair, json!({"b": ["x"], "a": ["y", "z"]}), 2)),
+            [json!(["body", "a", 0]), json!(["body", "a", 1])]
+        );
+        assert_eq!(
+            locations(check_within(&pair, json!({"a": ["y"]}), 2)),
+            [json!(["body", "a", 0]), json!(["body", "b"])]
+        );
+        assert_eq!(
+            locations(check_within(&strict, json!({"x": 1, "a": "y", "z": 2}), 2)),
+            [json!(["body", "a"]), json!(["body", "x"])]
+        );
+        assert_eq!(
+            locations(check_within(&map, json!({"m": "x", "n": "y", "o": 1}), 1)),
+            [json!(["body", "m"])]
+        );
+    }
+
+    #[test]
+    fn a_limit_of_0_stops_only_after_the_first_error_so_validation_still_fails() {
+        let numbers = Schema::array(Schema::integer());
+
+        assert_eq!(
+            locations(check_within(&numbers, json!([1, "x", "y"]), 0)),
+            [json!(["body", 1])]
+        );
+        assert_eq!(check_within(&numbers, json!([1, 2]), 0), Ok(json!([1, 2])));
+    }
+
+    #[test]
+    fn errors_given_up_for_a_length_error_no_longer_count() {
+        let bounded = Schema::object([
+            Field::new("set", Schema::set(Schema::integer()).max_length(1)),
+            Field::new("map", Schema::map(Schema::integer()).max_length(1)),
+            Field::new("list", Schema::array(Schema::integer())),
+        ]);
+        let value = json!({"set": [1, 2, "x"], "map": {"a": 1, "b": 2, "c": "x"}, "list": ["y"]});
+
+        let short = Schema::map(Schema::integer()).min_length(2);
+        assert_eq!(
+            locations(check_within(&short, json!({"a": 1}), 3)),
+            [json!(["body"])]
+        );
+        assert_eq!(
+            check_within(&short, json!({"a": 1, "b": 2, "c": 3}), 3),
+            Ok(json!({"a": 1, "b": 2, "c": 3}))
+        );
+        assert_eq!(
+            locations(check_within(&bounded, value, 3)),
+            [
+                json!(["body", "set"]),
+                json!(["body", "map"]),
+                json!(["body", "list", 0])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_set_or_map_past_its_length_fails_the_same_way_whatever_the_error_limit() {
+        let set = Schema::set(Schema::integer()).max_length(1);
+        let map = Schema::map(Schema::integer()).max_length(1);
+        let set_value = json!(["x", 1, "y", 2, 3]);
+        let map_value = json!({"a": "x", "b": 1, "c": "y", "d": 2, "e": 3});
+
+        for limit in [1, 2, usize::MAX] {
+            assert_eq!(
+                locations(check_within(&set, set_value.clone(), limit)),
+                [json!(["body"])]
+            );
+            assert_eq!(
+                locations(check_within(&map, map_value.clone(), limit)),
+                [json!(["body"])]
+            );
+        }
+        assert_eq!(
+            locations(check_within(&set, json!(["x", 1, "y", 1]), 1)),
+            [json!(["body", 0])]
+        );
+        assert_eq!(
+            locations(check_within(&map, json!({"a": "x", "b": 1, "c": "y"}), 1)),
+            [json!(["body", "a"])]
+        );
+    }
+
+    #[test]
+    fn masks_a_container_sent_in_another_shape_when_it_would_hold_a_password() {
+        let login = Schema::model("Login", [Field::new("password", Schema::password())]);
+        let tree = Schema::model(
+            "Node",
+            [
+                Field::new("secret", Schema::password()),
+                Field::new("children", Schema::array(Schema::reference("Node"))),
+            ],
+        );
+        let sent = json!({"password": "hunter2"});
+        let input = |schema: &Schema, value: Value| -> Value {
+            check(schema, value).unwrap_err()[0].to_json()["input"].clone()
+        };
+
+        for schema in [
+            Schema::array(login.clone()),
+            Schema::set(login.clone()),
+            Schema::map(Schema::array(Schema::password())),
+        ] {
+            assert_eq!(input(&schema, json!("hunter2")), json!("**********"));
+        }
+        assert_eq!(
+            input(&Schema::array(login.clone()), sent.clone()),
+            json!("**********")
+        );
+        assert_eq!(input(&login, json!(["hunter2"])), json!("**********"));
+        assert_eq!(
+            input(&tree, json!({"secret": "a", "children": {"secret": "b"}})),
+            json!("**********")
+        );
+        assert_eq!(input(&Schema::array(Schema::string()), sent.clone()), sent);
+    }
+
+    #[test]
+    fn echoes_each_input_masked_and_cut() {
+        let login = Schema::object([
+            Field::new("name", Schema::string()),
+            Field::new("password", Schema::password()),
+            Field::new("tags", Schema::array(Schema::string()).max_length(1)),
+        ]);
+        let report = ErrorReport::new(10, 30);
+        let value = json!({"password": 5, "tags": ["abcdefghijklmnopqrstuvwxyz", "b"]});
+
+        let errors = login
+            .validate(value, Source::Json, &Location::root("body"), &report)
+            .err()
+            .unwrap_or_default();
+
+        let inputs: Vec<Value> = errors
+            .iter()
+            .map(|error| error.to_json()["input"].clone())
+            .collect();
+        assert_eq!(
+            inputs,
+            [
+                json!({"password": "**********"}),
+                json!("**********"),
+                json!(["abcdefghijklmnopqrstuvwxyz"]),
+            ]
         );
     }
 

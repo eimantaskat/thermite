@@ -4,11 +4,15 @@ const DEFAULT_FORM_FIELD_LIMIT: usize = 1000;
 const DEFAULT_FILE_LIMIT: usize = 1000;
 const DEFAULT_FIELD_SIZE_LIMIT: usize = 1024 * 1024;
 const DEFAULT_FILE_SIZE_LIMIT: usize = 1024 * 1024;
+const DEFAULT_ERROR_LIMIT: usize = 100;
+const DEFAULT_ERROR_INPUT_SIZE_LIMIT: usize = 1024;
 
-/// How much of a query string or form body the router reads before it refuses the request.
+/// How much of a query string or form body the router reads before it refuses the request, and
+/// how much of the request a 422 answering it reports.
 ///
 /// Each limit holds on its own: a request past a count limit answers 400, one past a size limit
-/// 413. A limit of 0 refuses every query parameter, field or file, or every byte of one.
+/// 413. A limit of 0 refuses every query parameter, field or file, or every byte of one. The
+/// error limits only shorten a 422, which still answers a request that fails validation.
 ///
 /// A set records which limits were given: one left unset is the default where nothing else
 /// sets it, and is taken from another set by [`or`](Self::or), as a route takes the limits it
@@ -30,6 +34,8 @@ pub struct InputLimits {
     files: Option<usize>,
     field_size: Option<usize>,
     file_size: Option<usize>,
+    errors: Option<usize>,
+    error_input_size: Option<usize>,
 }
 
 impl InputLimits {
@@ -53,6 +59,8 @@ impl InputLimits {
             files: either(self.files, outer.files),
             field_size: either(self.field_size, outer.field_size),
             file_size: either(self.file_size, outer.file_size),
+            errors: either(self.errors, outer.errors),
+            error_input_size: either(self.error_input_size, outer.error_input_size),
         }
     }
 
@@ -93,6 +101,30 @@ impl InputLimits {
         self
     }
 
+    /// The most errors a 422 lists, 100 by default.
+    ///
+    /// Validating the parameters, and then the body, each stops once it has found that many, so
+    /// a body of many invalid items costs no more than the errors listed. The errors kept are the first found, in FastAPI's order; with
+    /// a limit of 0 the 422's `detail` is empty.
+    #[must_use]
+    pub const fn with_error_limit(mut self, limit: usize) -> Self {
+        self.errors = Some(limit);
+        self
+    }
+
+    /// The largest `input` a 422 echoes for one error, in bytes of JSON, 1 KiB by default.
+    ///
+    /// An input past it is cut to fit and keeps its type: a string ends at the last whole
+    /// character that fits, and an array or object keeps the items or members that fit before
+    /// the first that doesn't, itself cut. A number, boolean or `null` that doesn't fit is echoed
+    /// as `null`, so a limit under 4 bytes may still echo 4. A password is echoed as
+    /// `"**********"` before it is measured.
+    #[must_use]
+    pub const fn with_error_input_size_limit(mut self, bytes: usize) -> Self {
+        self.error_input_size = Some(bytes);
+        self
+    }
+
     /// The most name and value pairs read from a query string.
     #[must_use]
     pub const fn query_parameter_limit(&self) -> usize {
@@ -122,6 +154,18 @@ impl InputLimits {
     pub const fn file_size_limit(&self) -> usize {
         set_or(self.file_size, DEFAULT_FILE_SIZE_LIMIT)
     }
+
+    /// The most errors a 422 lists.
+    #[must_use]
+    pub const fn error_limit(&self) -> usize {
+        set_or(self.errors, DEFAULT_ERROR_LIMIT)
+    }
+
+    /// The largest `input` a 422 echoes for one error, in bytes of JSON.
+    #[must_use]
+    pub const fn error_input_size_limit(&self) -> usize {
+        set_or(self.error_input_size, DEFAULT_ERROR_INPUT_SIZE_LIMIT)
+    }
 }
 
 const fn either(inner: Option<usize>, outer: Option<usize>) -> Option<usize> {
@@ -149,7 +193,9 @@ mod tests {
             .with_form_field_limit(2)
             .with_file_limit(3)
             .with_field_size_limit(4)
-            .with_file_size_limit(5);
+            .with_file_size_limit(5)
+            .with_error_limit(6)
+            .with_error_input_size_limit(7);
 
         assert_eq!(
             [
@@ -158,8 +204,10 @@ mod tests {
                 limits.file_limit(),
                 limits.field_size_limit(),
                 limits.file_size_limit(),
+                limits.error_limit(),
+                limits.error_input_size_limit(),
             ],
-            [1, 2, 3, 4, 5]
+            [1, 2, 3, 4, 5, 6, 7]
         );
     }
 
@@ -172,18 +220,25 @@ mod tests {
         assert_eq!(limits.file_limit(), 1000);
         assert_eq!(limits.field_size_limit(), 1024 * 1024);
         assert_eq!(limits.file_size_limit(), 1024 * 1024);
+        assert_eq!(limits.error_limit(), 100);
+        assert_eq!(limits.error_input_size_limit(), 1024);
     }
 
     #[test]
     fn takes_each_limit_left_unset_from_the_outer_set() {
         let outer = InputLimits::default()
             .with_query_parameter_limit(10)
-            .with_file_limit(20);
+            .with_file_limit(20)
+            .with_error_limit(30);
         let inner = InputLimits::default()
             .with_file_limit(2)
-            .with_file_size_limit(5);
+            .with_file_size_limit(5)
+            .with_error_input_size_limit(40);
 
         let merged = inner.or(outer);
+
+        assert_eq!(merged.error_limit(), 30);
+        assert_eq!(merged.error_input_size_limit(), 40);
 
         assert_eq!(merged.query_parameter_limit(), 10);
         assert_eq!(merged.file_limit(), 2);

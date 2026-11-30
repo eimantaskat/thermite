@@ -177,7 +177,7 @@ impl RouteDescription {
         self
     }
 
-    /// How much of a query string or form body this route reads, in place of the router's [`InputLimits`].
+    /// How much of a query string or form body this route reads, and how much its 422 reports, in place of the router's [`InputLimits`].
     ///
     /// Only the limits set in `limits` are the route's own; each one left unset is the
     /// router's, as [`InputLimits::or`] merges them. A later call replaces an earlier one.

@@ -204,7 +204,7 @@ impl Route {
         self
     }
 
-    /// How much of a query string or form body this route reads, in place of its router's or the app's [`InputLimits`](crate::App::input_limits).
+    /// How much of a query string or form body this route reads, and how much its 422 reports, in place of its router's or the app's [`InputLimits`](crate::App::input_limits).
     ///
     /// Only the limits set in `limits` change: one left unset is taken from the innermost
     /// [`Router`](crate::Router) around the route that sets it, or else from the app. A route

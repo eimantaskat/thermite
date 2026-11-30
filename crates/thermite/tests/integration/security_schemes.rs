@@ -259,11 +259,11 @@ async fn reads_the_login_form_as_fastapi_does() -> TestResult {
         other_grant.text()?,
         r#"{"detail":[{"type":"string_pattern_mismatch","loc":["body","grant_type"],"msg":"String should match pattern '^password$'","input":"other","ctx":{"pattern":"^password$"}}]}"#
     );
-    // unlike FastAPI, which reads the form as separate fields, the input is the whole form
+    // unlike FastAPI, which reads the form as separate fields, the input is the whole form, its password masked
     assert_eq!(strict.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         strict.text()?,
-        r#"{"detail":[{"type":"missing","loc":["body","grant_type"],"msg":"Field required","input":{"username":"johndoe","password":"secret"}}]}"#
+        r#"{"detail":[{"type":"missing","loc":["body","grant_type"],"msg":"Field required","input":{"username":"johndoe","password":"**********"}}]}"#
     );
     assert_eq!(
         strict_with_grant.text()?,
@@ -296,7 +296,7 @@ async fn documents_the_login_form_fields() -> TestResult {
     let strict = &document["components"]["schemas"]["OAuth2PasswordRequestFormStrict"];
     assert_eq!(
         strict["properties"]["password"].to_string(),
-        r#"{"title":"Password","type":"string"}"#
+        r#"{"format":"password","title":"Password","type":"string"}"#
     );
     assert_eq!(
         strict["required"],

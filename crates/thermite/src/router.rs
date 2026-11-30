@@ -128,7 +128,7 @@ impl Router {
         self
     }
 
-    /// How much of a query string or form body every route of the router reads, for those without [their own](Route::input_limits).
+    /// How much of a query string or form body every route of the router reads, and how much their 422 reports, for those without [their own](Route::input_limits).
     ///
     /// Only the limits set in `limits` change, each one on its own: a route's own limit comes
     /// first, then the innermost router's that sets it, then the app's

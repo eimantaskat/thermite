@@ -61,15 +61,15 @@ pub struct OAuth2PasswordRequestFormStrict {
 
 const GRANT_TYPE: &str = "^password$";
 
-// the fields FastAPI declares, in its order; the strict form drops the password formats, as FastAPI's does
-fn fields(grant_type: Field, secret: fn() -> Schema) -> Vec<Field> {
+// the fields FastAPI declares, in its order; the strict form keeps the password formats FastAPI's drops, so a 422 masks them too
+fn fields(grant_type: Field) -> Vec<Field> {
     vec![
         grant_type,
         Field::new("username", Schema::string()),
-        Field::new("password", secret()),
+        Field::new("password", Schema::password()),
         Field::new("scope", Schema::string()).with_default(""),
         Field::new("client_id", Schema::string()).optional(),
-        Field::new("client_secret", secret()).optional(),
+        Field::new("client_secret", Schema::password()).optional(),
     ]
 }
 
@@ -78,7 +78,7 @@ fn fields(grant_type: Field, secret: fn() -> Schema) -> Vec<Field> {
 impl Model for OAuth2PasswordRequestForm {
     fn fields() -> Vec<Field> {
         let grant_type = Field::new("grant_type", Schema::string().pattern(GRANT_TYPE));
-        fields(grant_type.optional(), Schema::password)
+        fields(grant_type.optional())
     }
 }
 
@@ -86,7 +86,7 @@ impl Model for OAuth2PasswordRequestForm {
 impl Model for OAuth2PasswordRequestFormStrict {
     fn fields() -> Vec<Field> {
         let grant_type = Field::new("grant_type", Schema::string().pattern(GRANT_TYPE));
-        fields(grant_type, Schema::string)
+        fields(grant_type)
     }
 }
 

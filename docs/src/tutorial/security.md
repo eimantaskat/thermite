@@ -68,6 +68,7 @@ This example keeps its users in a list:
 The username and password come as a form, as OAuth2 requires, which `OAuth2PasswordRequestForm` reads as FastAPI's class of the same name does; [Form data](request-forms.md) covers forms.
 It has the fields of the spec: `username`, `password`, the optional `grant_type`, `client_id` and `client_secret`, and the `scopes` asked for, sent as one `scope` field separated by spaces.
 A `grant_type` other than `password` is refused with a 422; `OAuth2PasswordRequestFormStrict` requires it, as FastAPI's strict form does.
+Both mark `password` and `client_secret` as passwords, so the docs hide what is typed and a 422 echoes them as `"**********"`.
 `Some(user) if ...` is a pattern with a guard: it matches only when a user was found and the guard is true, and anything else falls through to `_`.
 
 Sending `username=johndoe` and `password=secret` answers:

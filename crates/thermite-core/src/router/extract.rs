@@ -21,9 +21,9 @@ use crate::parse::{
     Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, decode_latin1,
     parse_cookies, parse_json, parse_query,
 };
-use crate::schema::{Field, Source};
+use crate::schema::{Field, Source, echo_unknown};
 use crate::upload::{UploadedFile, UploadedFiles};
-use crate::validation::{ErrorKind, Location, ValidationError, collect_all};
+use crate::validation::{ErrorKind, ErrorReport, Location, ValidationError, collect_all};
 use form::form_input;
 
 // what the body gave, read on its own so that a large one can be read away from the other requests
@@ -84,13 +84,14 @@ pub(super) fn read_body(
         return Ok(ReadBody::default());
     };
     let location = Location::root("body");
+    let report = error_report(limits);
     let decoder = match &inputs.encoding {
         BodyEncoding::Form => {
             let (input, files) =
                 form_input(schema, body, content, limits).map_err(BodyRejection::Malformed)?;
             return Ok(ReadBody {
                 decoded: None,
-                validated: Some(schema.validate(input, Source::Text, &location)),
+                validated: Some(schema.validate(input, Source::Text, &location, &report)),
                 files,
             });
         }
@@ -126,7 +127,7 @@ pub(super) fn read_body(
         .map_err(|error| BodyRejection::Invalid(vec![json_invalid(body, &error)]))?;
     Ok(ReadBody {
         decoded: None,
-        validated: Some(schema.validate(input, Source::Json, &location)),
+        validated: Some(schema.validate(input, Source::Json, &location, &report)),
         files: Vec::new(),
     })
 }
@@ -137,6 +138,7 @@ pub(super) fn extract_arguments(
     query: &[(Cow<'_, str>, Cow<'_, str>)],
     request: &Request,
     body: ReadBody,
+    limits: &InputLimits,
 ) -> Result<Arguments, Vec<ValidationError>> {
     if inputs.parameters.is_empty() && inputs.body.is_none() {
         return Ok(Arguments::default());
@@ -155,6 +157,7 @@ pub(super) fn extract_arguments(
         .as_deref()
         .map(parse_cookies)
         .unwrap_or_default();
+    let report = error_report(limits);
     let validate = |parameters: &[Parameter]| {
         collect_all(parameters.iter().map(|parameter| {
             let name = parameter.field().name();
@@ -170,14 +173,14 @@ pub(super) fn extract_arguments(
                     |(_, value)| Value::from(value.as_ref()),
                 ),
             };
-            validate_parameter(parameter, input)
+            validate_parameter(parameter, input, &report)
         }))
     };
     let parameters = inputs.parameters.as_slice();
     let (unknown_position, mut unknown) = match &inputs.unknown_query {
         Some(unknown) => (
             unknown.position,
-            unknown_query_errors(unknown, parameters, query),
+            unknown_query_errors(unknown, parameters, query, limits),
         ),
         None => (parameters.len(), Vec::new()),
     };
@@ -254,6 +257,7 @@ fn unknown_query_errors(
     unknown: &UnknownQuery,
     parameters: &[Parameter],
     query: &[(Cow<'_, str>, Cow<'_, str>)],
+    limits: &InputLimits,
 ) -> Vec<ValidationError> {
     let mut positions: HashMap<&str, usize> = HashMap::new();
     let mut found: Vec<(&str, Value)> = Vec::new();
@@ -276,7 +280,8 @@ fn unknown_query_errors(
     found
         .into_iter()
         .map(|(name, value)| {
-            ValidationError::new(ErrorKind::ExtraForbidden, &root.member(name), value)
+            let echoed = echo_unknown(&value, limits.error_input_size_limit());
+            ValidationError::new(ErrorKind::ExtraForbidden, &root.member(name), echoed)
         })
         .collect()
 }
@@ -284,12 +289,18 @@ fn unknown_query_errors(
 fn validate_parameter(
     parameter: &Parameter,
     input: Option<Value>,
+    report: &ErrorReport,
 ) -> Result<ParameterValue, Vec<ValidationError>> {
     let field = parameter.field();
     let root = Location::root(parameter.location().as_str());
+    let location = root.key(field.shared_name());
     field
-        .validate(input, Source::Text, &root.key(field.shared_name()), None)
+        .validate(input, Source::Text, &location, None, report)
         .map(|value| (parameter.location(), Arc::clone(field.shared_name()), value))
+}
+
+fn error_report(limits: &InputLimits) -> ErrorReport {
+    ErrorReport::new(limits.error_limit(), limits.error_input_size_limit())
 }
 
 fn query_input(parameter: &Parameter, query: &[(Cow<'_, str>, Cow<'_, str>)]) -> Option<Value> {
@@ -506,7 +517,7 @@ mod tests {
         let query = read_query(&inputs, request, &limits).unwrap();
         let body = read_body(&inputs, request.body(), &content(request), &limits)
             .map_err(|rejection| invalid(rejection).unwrap())?;
-        extract_arguments(&inputs, path_parameters, &query, request, body)
+        extract_arguments(&inputs, path_parameters, &query, request, body, &limits)
     }
 
     fn invalid(rejection: BodyRejection) -> Result<Vec<ValidationError>, InputError> {

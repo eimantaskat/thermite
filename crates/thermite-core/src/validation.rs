@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, OnceLock};
 
@@ -229,6 +230,56 @@ fn write_json_string(formatter: &mut fmt::Formatter<'_>, text: &str) -> fmt::Res
     formatter.write_char('"')
 }
 
+// the bytes `write_json_string` writes for the character
+pub(crate) fn escaped_length(character: char) -> usize {
+    match character {
+        '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+        control if control < ' ' => 6,
+        character => character.len_utf8(),
+    }
+}
+
+// the errors one validation has found, so that it stops at the request's error limit
+#[derive(Debug)]
+pub(crate) struct ErrorReport {
+    error_limit: usize,
+    input_size_limit: usize,
+    found: Cell<usize>,
+}
+
+impl ErrorReport {
+    pub(crate) fn new(error_limit: usize, input_size_limit: usize) -> Self {
+        Self {
+            error_limit,
+            input_size_limit,
+            found: Cell::new(0),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unlimited() -> Self {
+        Self::new(usize::MAX, usize::MAX)
+    }
+
+    // never before an error is found, so a validation that stops early has always failed
+    pub(crate) fn is_full(&self) -> bool {
+        self.found.get() >= self.error_limit.max(1)
+    }
+
+    pub(crate) fn add(&self, count: usize) {
+        self.found.set(self.found.get().saturating_add(count));
+    }
+
+    // for errors dropped in favour of another, which `add` counted
+    pub(crate) fn remove(&self, count: usize) {
+        self.found.set(self.found.get().saturating_sub(count));
+    }
+
+    pub(crate) fn input_size_limit(&self) -> usize {
+        self.input_size_limit
+    }
+}
+
 // each level borrows its parent, so nothing is allocated until an error needs the full path
 #[derive(Debug)]
 pub(crate) struct Location<'parent> {
@@ -327,7 +378,7 @@ impl ValidationError {
         render(template, self.context.as_ref())
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         let (kind, _) = self.kind.type_and_message();
         let message = self.message();
         let location: Vec<Value> = self.location.iter().map(Segment::to_json).collect();
@@ -497,7 +548,9 @@ impl fmt::Display for Detail<'_> {
     }
 }
 
-pub(crate) fn validation_failed(errors: Vec<ValidationError>) -> Response {
+// lists at most `error_limit` of the errors, in the order found
+pub(crate) fn validation_failed(mut errors: Vec<ValidationError>, error_limit: usize) -> Response {
+    errors.truncate(error_limit);
     RequestValidationError::new(errors).into_response()
 }
 
@@ -781,7 +834,7 @@ mod tests {
                 .with_context(json!({ "error": "expected value" })),
         ];
 
-        let response = validation_failed(errors);
+        let response = validation_failed(errors, usize::MAX);
 
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(response.headers()["content-type"], "application/json");
@@ -823,7 +876,7 @@ mod tests {
             })
             .collect();
 
-        let response = validation_failed(errors);
+        let response = validation_failed(errors, usize::MAX);
         let body: Value = serde_json::from_slice(response.body().as_bytes().unwrap()).unwrap();
         let error = response_error(&response)
             .and_then(|error| error.downcast_ref::<RequestValidationError>())

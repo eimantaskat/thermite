@@ -165,7 +165,7 @@ impl Router {
         Self::default()
     }
 
-    /// Sets how much of a query string or form body is read before a request is refused, for every route.
+    /// Sets how much of a query string or form body is read before a request is refused, and how much of it a 422 reports, for every route.
     ///
     /// A route with [its own](RouteDescription::with_input_limits) limits keeps those, and takes
     /// the rest from these, whether it was added before or after.
@@ -380,16 +380,18 @@ impl Router {
                 let body = match read_request_body(&route.inputs, request, limits).await {
                     Some(Ok(body)) => body,
                     Some(Err(BodyRejection::Invalid(errors))) => {
-                        return Dispatch::Respond(validation_failed(errors));
+                        return Dispatch::Respond(validation_failed(errors, limits.error_limit()));
                     }
                     Some(Err(BodyRejection::Malformed(error))) => {
                         return Dispatch::Respond(malformed(error));
                     }
                     None => return Dispatch::Respond(internal_server_error()),
                 };
-                match extract_arguments(&route.inputs, &parameters, &query, request, body) {
+                match extract_arguments(&route.inputs, &parameters, &query, request, body, limits) {
                     Ok(arguments) => Dispatch::Endpoint(route.endpoint.as_ref(), arguments),
-                    Err(errors) => Dispatch::Respond(validation_failed(errors)),
+                    Err(errors) => {
+                        Dispatch::Respond(validation_failed(errors, limits.error_limit()))
+                    }
                 }
             }
             Lookup::MethodNotAllowed { allowed } => self
@@ -431,6 +433,7 @@ impl Router {
                             &query,
                             request,
                             ReadBody::default(),
+                            limits,
                         )
                         .ok()
                     });
@@ -608,7 +611,7 @@ mod tests {
             format!("{router:?}"),
             concat!(
                 "Router { routes: [POST /items], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, ",
+                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, ",
                 "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
                 "has_body_limits: false }"
             )
@@ -637,7 +640,7 @@ mod tests {
             format!("{router:?}"),
             concat!(
                 "Router { routes: [], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None }, ",
+                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, ",
                 "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
                 "has_body_limits: false }"
             )

@@ -31,6 +31,12 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 - A `%` not followed by two hex digits, or escapes that decode to invalid UTF-8, answer 400 in the path, in the query of a route that reads it and in an urlencoded form, where Starlette keeps a bad escape as it is and turns bad UTF-8 into U+FFFD, so two different requests could read as the same text. An urlencoded form that isn't UTF-8 answers 400 too, where Starlette reads it as latin-1. A route or mount path with a bad escape is refused when it is added. [Defaults and limits](../advanced/defaults-and-limits.md#one-answer-for-each-kind-of-refusal)
 - No setting brings the lax mode back.
 
+## Validation errors
+
+- A 422 lists at most 100 errors, and validation stops once it has found them, where Pydantic lists every one; a large body of invalid items could otherwise make the answer many times larger than the request. [Defaults and limits](../advanced/defaults-and-limits.md#validation-errors)
+- An error's `input` is cut to 1 KiB of JSON, keeping its type, where Pydantic echoes the whole value, so a missing field's error doesn't repeat a large body. [Defaults and limits](../advanced/defaults-and-limits.md#validation-errors)
+- A password field is echoed as `"**********"`, in any error and inside any object an error echoes, as is a list, map or model that would hold one but was sent in another shape, where FastAPI echoes `OAuth2PasswordRequestForm`'s password as it was sent; the 422 body ends up in logs and in the browser. [Defaults and limits](../advanced/defaults-and-limits.md#validation-errors)
+
 ## Values given twice
 
 - A single value sent more than once answers 422 `multiple_values`, a type Pydantic doesn't have, for a query, header or cookie parameter or a form field, where Starlette takes the last value, or the first header. Picking one hides a client's mistake, and two parts of a stack picking differently can be used to slip one value past a check. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
@@ -62,7 +68,7 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 ## Security
 
 - OAuth2 scopes belong to the route, `scopes("items", "me")`, not to a dependency as with FastAPI's `Security(dep, scopes=[...])`, so they don't add up through the dependencies, and a dependency resolves once per request whatever the scopes. A route with scopes that nothing it runs reads through `SecurityScopes` stops the app starting. The docs list them beside the route's OAuth2 and OpenID Connect schemes only, where FastAPI lists them beside every scheme a scoped dependency reads. [OAuth2 scopes](../advanced/oauth2-scopes.md)
-- `OAuth2PasswordRequestForm` is read with `Form<T>`, as a model, so the docs list it under its own name rather than as `Body_login_token_post`, and a 422 for a missing field shows the whole form as its `input`. Its `client_secret` is marked as a password inside the `anyOf`, where FastAPI marks it beside it. [Security](../tutorial/security.md)
+- `OAuth2PasswordRequestForm` is read with `Form<T>`, as a model, so the docs list it under its own name rather than as `Body_login_token_post`, and a 422 for a missing field shows the whole form as its `input`. Its `client_secret` is marked as a password inside the `anyOf`, where FastAPI marks it beside it. `OAuth2PasswordRequestFormStrict` marks its `password` and `client_secret` as passwords too, where FastAPI's strict form doesn't, so a 422 never echoes them. [Security](../tutorial/security.md)
 - `HTTPDigest` and the bare `OAuth2`, `HTTPBase` and `APIKeyBase` classes aren't there.
 
 ## Forms and files

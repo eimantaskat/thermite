@@ -56,6 +56,21 @@ Starlette has the multipart field and file counts and the field size, with these
 A size past its limit answers 413, as the body limit does, where Starlette answers 400; a size that isn't whole kibibytes is written in bytes.
 A file is also bounded by the body limit, so a larger file needs both raised, for the route that takes it, as [Request files](../tutorial/request-files.md#size-limit) shows.
 
+## Validation errors
+
+| Limit | Default | Setting | Past it |
+| --- | --- | --- | --- |
+| Errors a 422 lists | 100 | `InputLimits::with_error_limit` | Validation stops, and only the first errors found are listed |
+| Size of the `input` echoed for one error, in bytes of JSON | 1 KiB | `InputLimits::with_error_input_size_limit` | The input is cut to fit |
+
+These are input limits, set for the app, a router or a route as the form limits are.
+They only shorten a [422](../tutorial/handling-errors.md#the-422-body): a request that fails validation always answers 422, even with an error limit of 0, which lists no errors.
+The errors kept are the first found, in the order FastAPI lists them: the parameters before the body, and a body's fields in the order its model declares them.
+A cut `input` keeps its type: a string ends at the last whole character that fits, and an array or object keeps its items or members while they fit, the last one cut too; a number, boolean or `null` that doesn't fit is echoed as `null`.
+Nothing marks a list or an input as cut.
+A field declared as a password, with `Schema::password()` as the login forms' `password` and `client_secret` are, is echoed as `"**********"` wherever it appears, in the whole object a missing field's error echoes too, before the input is measured. A list, map or model sent in another shape is echoed as `"**********"` whole when it would hold a password.
+Pydantic bounds neither, and echoes a plain password field as it was sent.
+
 ## Static files
 
 | Limit | Default | Setting | Past it |

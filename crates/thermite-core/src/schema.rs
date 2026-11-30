@@ -1,6 +1,7 @@
 mod coerce;
 mod constraints;
 mod date_time;
+mod echo;
 mod json_schema;
 mod uuid;
 
@@ -10,11 +11,12 @@ use std::sync::Arc;
 use serde_json::{Number, Value};
 
 use crate::route_error::SchemaProblem;
-use crate::validation::Location;
+use crate::validation::{ErrorReport, Location};
 
 use coerce::Context;
 pub(crate) use coerce::Source;
 use constraints::{Constraints, Pattern};
+pub(crate) use echo::echo_unknown;
 
 pub use constraints::Limit;
 pub(crate) use json_schema::{Components, JsonSchema, NameConflict, entries, title};
@@ -123,7 +125,7 @@ impl Schema {
         Self::of(Kind::String(Text::Plain))
     }
 
-    /// A string the docs mark as a password, with `"format": "password"`, so Swagger UI hides what is typed; validated as any string.
+    /// A string the docs mark as a password, with `"format": "password"`, so Swagger UI hides what is typed; validated as any string, and echoed in a 422 as `"**********"`.
     #[must_use]
     pub fn password() -> Self {
         Self::of(Kind::String(Text::Password))
@@ -686,7 +688,7 @@ impl Field {
                 .validate_within(
                     default.clone(),
                     &Location::root("default"),
-                    &Context::with_models(Source::Json, *models),
+                    &Context::with_models(Source::Json, *models, &ErrorReport::new(1, 0)),
                 )
                 .is_ok_and(|validated| validated == *default)
         {

@@ -11,6 +11,7 @@ mod dependency_cleanup;
 mod dependency_overrides;
 mod derive;
 mod docs_metadata;
+mod error_limits;
 mod exceptions;
 mod extractors;
 mod field_constraints;

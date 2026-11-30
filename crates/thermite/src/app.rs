@@ -204,10 +204,10 @@ impl App {
         self
     }
 
-    /// Sets how much of a query string or form body any route reads before it refuses the request.
+    /// Sets how much of a query string or form body any route reads before it refuses the request, and how much of a request its 422 reports.
     ///
     /// Past a count, of query parameters, form fields or files, the request answers 400; past a
-    /// size, of a form field or a file, 413. A route or router that sets
+    /// size, of a form field or a file, 413; the error limits shorten a 422. A route or router that sets
     /// [its own](Route::input_limits) limit keeps it, and takes every limit it leaves unset from
     /// here, whether this is called before or after the route is added. A limit unset here too
     /// is the default.
