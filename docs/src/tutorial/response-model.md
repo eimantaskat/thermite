@@ -71,7 +71,7 @@ A stream also keeps its 200, as in FastAPI, though the docs list it at the route
 A status sent without a body, such as `status = 204`, is sent without one, and a route with it whose handler returns a `Json` or text is refused when it is added, as FastAPI refuses a response model on a 204.
 An `Err` keeps its own status, so text or JSON returned as an error isn't listed at the route's status; the docs list only the error statuses `E` describes, such as the 401 of a security scheme's `NotAuthenticated`.
 
-The docs list the 201 in place of the 200, beside the 413 and 422 any route with a body can answer:
+The docs list the 201 in place of the 200, beside the 413, 415 and 422 any route with a body can answer:
 
 ```json
 "201": {

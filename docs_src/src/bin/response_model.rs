@@ -109,6 +109,7 @@ mod tests {
 
         let response = client
             .post("/users")
+            .header("content-type", "application/json")
             .body(r#"{"username": "ada", "password": "correct horse", "email": "ada@example.com"}"#)
             .send()
             .await?;
@@ -127,6 +128,7 @@ mod tests {
 
         let response = client
             .post("/items")
+            .header("content-type", "application/json")
             .body(r#"{"name": "Foo", "price": 45.2}"#)
             .send()
             .await?;
@@ -152,6 +154,7 @@ mod shown_tests {
 
         let response = client
             .post("/users")
+            .header("content-type", "application/json")
             .body(r#"{"username": "ada", "password": "short", "email": "ada@example.com"}"#)
             .send()
             .await?;
@@ -200,7 +203,7 @@ mod shown_tests {
             .into_iter()
             .flat_map(|responses| responses.keys())
             .collect();
-        assert_eq!(statuses, ["201", "413", "422"]);
+        assert_eq!(statuses, ["201", "413", "415", "422"]);
         assert_eq!(
             paths["/items/{item_id}"]["get"]["responses"]["404"],
             json!({

@@ -82,6 +82,7 @@ fn update_request(
         .put(server.url(path))
         .header("x-token", "secret")
         .header("cookie", "theme=dark; session_id=abc")
+        .header("content-type", "application/json")
         .body(r#"{"name": "anvil", "price": 9.5}"#)
 }
 
@@ -132,6 +133,7 @@ async fn reports_missing_headers_and_cookies_by_their_names_in_the_request() -> 
 
     let response = reqwest::Client::new()
         .put(server.url("/items/5"))
+        .header("content-type", "application/json")
         .body(r#"{"name": "anvil", "price": 9.5}"#)
         .send()
         .await?;

@@ -330,7 +330,7 @@ mod tests {
             if let Ok(path) = urls.path_for("read_item", [("item_id", &value)]) {
                 let segment = path.strip_prefix("/items/").unwrap();
                 prop_assert!(!segment.contains('/'));
-                prop_assert_eq!(percent_decode(segment), value.as_str());
+                prop_assert_eq!(percent_decode(segment).unwrap(), value.as_str());
             } else {
                 prop_assert!(matches!(value.as_str(), "" | "." | "..") || value.contains('/'));
             }

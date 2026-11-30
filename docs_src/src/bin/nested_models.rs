@@ -88,7 +88,12 @@ mod tests {
             ]
         }"#;
 
-        let response = client.post("/offers").body(body).send().await?;
+        let response = client
+            .post("/offers")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await?;
 
         assert_eq!(response.status(), StatusCode::OK);
         let offer: Offer = response.json()?;
@@ -118,7 +123,12 @@ mod shown_tests {
             ]
         }"#;
 
-        let response = client.post("/offers").body(body).send().await?;
+        let response = client
+            .post("/offers")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await?;
 
         assert_eq!(
             response.json::<Value>()?,
@@ -143,6 +153,7 @@ mod shown_tests {
 
         let response = client
             .post("/images/multiple")
+            .header("content-type", "application/json")
             .body(r#"[{"url": "https://example.com/a.png", "name": "A"}]"#)
             .send()
             .await?;
@@ -161,6 +172,7 @@ mod shown_tests {
 
         let response = client
             .post("/comments")
+            .header("content-type", "application/json")
             .body(r#"{"text": "a", "replies": [{"text": "b", "replies": [{"text": 3, "replies": []}]}]}"#)
             .send()
             .await?;

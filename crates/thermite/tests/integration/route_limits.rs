@@ -337,9 +337,19 @@ async fn the_route_attributes_set_the_body_and_input_limits() -> TestResult {
         .connect()
         .await;
 
-    assert_eq!(status_of(&client, "/names", 4 * MIB).await?, StatusCode::OK);
+    // one field padded with the empty pairs a form may hold, which count against no field limit
+    let form_of_length = |length: usize| {
+        let mut form = b"name=a".to_vec();
+        form.resize(length, b'&');
+        client
+            .post("/names")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+    };
+    assert_eq!(form_of_length(4 * MIB).await?.status(), StatusCode::OK);
     assert_eq!(
-        status_of(&client, "/names", 4 * MIB + 1).await?,
+        form_of_length(4 * MIB + 1).await?.status(),
         StatusCode::PAYLOAD_TOO_LARGE
     );
     assert_eq!(one.json::<Value>()?, json!(1));

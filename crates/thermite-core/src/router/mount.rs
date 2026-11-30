@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::route_error::RouteError;
 use crate::static_files::{StaticFiles, relative_path};
 
-use super::path::decoded_segments;
+use super::path::decode_segments;
 
 pub(super) struct Mount {
     path: String,
@@ -21,7 +21,10 @@ impl Mount {
         let segments: Vec<String> = if trimmed.is_empty() {
             Vec::new()
         } else {
-            decoded_segments(trimmed).map(Cow::into_owned).collect()
+            match decode_segments(trimmed) {
+                Ok(segments) => segments.into_iter().map(Cow::into_owned).collect(),
+                Err(_) => return Err(RouteError::InvalidMountPath { path }),
+            }
         };
         if !path.starts_with('/')
             || path.contains(['{', '}'])
@@ -57,16 +60,17 @@ impl Mount {
     }
 
     // the file path below the mount, `None` inside it for a path naming no file there
-    pub(super) fn find(&self, path: &str) -> Option<(&Arc<StaticFiles>, Option<PathBuf>)> {
-        let mut segments = decoded_segments(path);
-        self.segments
+    pub(super) fn find(
+        &self,
+        segments: &[Cow<'_, str>],
+    ) -> Option<(&Arc<StaticFiles>, Option<PathBuf>)> {
+        let below = segments.get(self.segments.len()..)?;
+        let inside = self
+            .segments
             .iter()
-            .all(|own| {
-                segments
-                    .next()
-                    .is_some_and(|segment| segment == own.as_str())
-            })
-            .then(|| (&self.files, relative_path(segments)))
+            .zip(segments)
+            .all(|(own, sent)| own == sent);
+        inside.then(|| (&self.files, relative_path(below.iter().map(AsRef::as_ref))))
     }
 }
 
@@ -113,19 +117,41 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_path_with_an_invalid_percent_escape() {
+        for path in ["/static%", "/st%zzatic/", "/caf%E9"] {
+            assert_eq!(
+                mount(path).err(),
+                Some(RouteError::InvalidMountPath {
+                    path: path.to_owned()
+                }),
+                "{path}"
+            );
+        }
+        assert!(mount("/caf%C3%A9").is_ok());
+    }
+
+    fn find<'mount>(
+        mount: &'mount Mount,
+        path: &str,
+    ) -> Option<(&'mount Arc<StaticFiles>, Option<PathBuf>)> {
+        mount.find(&decode_segments(path).unwrap())
+    }
+
+    #[test]
     fn finds_the_files_below_its_decoded_path_and_nothing_beside_it() {
         let static_files = mount("/static/").unwrap();
         let root = mount("/").unwrap();
 
-        let below = static_files.find("/st%61tic/css/site.css").unwrap();
+        let below = find(&static_files, "/st%61tic/css/site.css").unwrap();
         assert_eq!(below.1, Some(PathBuf::from("css").join("site.css")));
         assert_eq!(
-            static_files.find("/static").unwrap().1,
+            find(&static_files, "/static").unwrap().1,
             Some(PathBuf::new())
         );
-        assert!(static_files.find("/statics/site.css").is_none());
+        assert!(find(&static_files, "/statics/site.css").is_none());
+        assert!(find(&static_files, "/").is_none());
         assert_eq!(
-            root.find("/site.css").unwrap().1,
+            find(&root, "/site.css").unwrap().1,
             Some(PathBuf::from("site.css"))
         );
         assert_eq!(format!("{root:?}"), "/ -> static");

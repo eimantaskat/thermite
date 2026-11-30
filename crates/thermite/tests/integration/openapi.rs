@@ -142,6 +142,12 @@ fn content_too_large_response() -> Value {
     })
 }
 
+fn unsupported_media_type_response() -> Value {
+    let mut response = content_too_large_response();
+    response["description"] = json!("Unsupported Media Type");
+    response
+}
+
 fn text_response() -> Value {
     json!({
         "description": "Successful Response",
@@ -258,6 +264,7 @@ async fn documents_the_routes_in_registration_order_as_fastapi_does() -> TestRes
                         "responses": {
                             "200": text_response(),
                             "413": content_too_large_response(),
+                            "415": unsupported_media_type_response(),
                             "422": validation_error_response()
                         }
                     }
@@ -589,7 +596,12 @@ async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult 
     let server = RunningServer::start(app).await?;
     let client = reqwest::Client::new();
 
-    let invalid = client.post(server.url("/tags")).body("{}").send().await?;
+    let invalid = client
+        .post(server.url("/tags"))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await?;
     let document = document(&server).await?;
     server.stop().await?;
 
@@ -603,6 +615,7 @@ async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult 
         json!({
             "201": tag,
             "413": content_too_large_response(),
+            "415": unsupported_media_type_response(),
             "422": validation_error_response()
         })
     );
@@ -612,6 +625,7 @@ async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult 
             "204": {"description": "Successful Response"},
             "404": {"description": "Tag not found"},
             "413": content_too_large_response(),
+            "415": unsupported_media_type_response(),
             "422": validation_error_response()
         })
     );
@@ -657,6 +671,7 @@ async fn the_latest_validation_error_handler_replaces_the_422_in_the_docs() -> T
 
     let status = reqwest::Client::new()
         .post(server.url("/items"))
+        .header("content-type", "application/json")
         .body("{}")
         .send()
         .await?
@@ -678,7 +693,8 @@ async fn the_latest_validation_error_handler_replaces_the_422_in_the_docs() -> T
                 "description": "Bad input",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}
             },
-            "413": content_too_large_response()
+            "413": content_too_large_response(),
+            "415": unsupported_media_type_response()
         })
     );
     assert_eq!(schemas, ["Item", "Problem", "Tag"]);

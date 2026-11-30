@@ -12,14 +12,14 @@ use http::header::{CONTENT_TYPE, COOKIE};
 use serde_json::error::Category;
 use serde_json::{Value, json};
 
-use super::check::{Inputs, UnknownQuery};
+use super::check::{Inputs, QueryUse, UnknownQuery};
 use super::path::PathParameters;
 use crate::arguments::Arguments;
 use crate::description::{BodyEncoding, Parameter, ParameterLocation};
 use crate::handler::Request;
 use crate::parse::{
-    InputError, InputLimits, Pairs, TooManyPairs, decode_latin1, parse_cookies, parse_json,
-    parse_query,
+    Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, decode_latin1,
+    parse_cookies, parse_json, parse_query,
 };
 use crate::schema::{Field, Source};
 use crate::upload::{UploadedFile, UploadedFiles};
@@ -40,6 +40,7 @@ pub(super) enum Content {
     Json,
     Form,
     Multipart { boundary: Option<String> },
+    // none, or one the router reads no body from
     Other,
 }
 
@@ -47,7 +48,7 @@ pub(super) enum Content {
 #[derive(Debug)]
 pub(super) enum BodyRejection {
     Invalid(Vec<ValidationError>),
-    // answered with 400 or 413, as `InputError::status` says
+    // answered with 400, 413 or 415, as `InputError::status` says
     Malformed(InputError),
 }
 
@@ -57,12 +58,20 @@ pub(super) fn read_query<'request>(
     request: &'request Request,
     limits: &InputLimits,
 ) -> Result<Pairs<'request>, InputError> {
-    if !inputs.reads_query {
-        return Ok(Vec::new());
+    let query = request.uri().query().unwrap_or("");
+    match inputs.query {
+        QueryUse::None => Ok(Vec::new()),
+        QueryUse::KeyOnly => check_query(query)
+            .map(|()| Vec::new())
+            .map_err(|error| InputError::encoding(error, TextPart::Query)),
+        QueryUse::Parameters => {
+            let limit = limits.query_parameter_limit();
+            parse_query(query, limit).map_err(|error| match error {
+                PairsError::TooMany => InputError::TooManyQueryParameters(limit),
+                PairsError::Encoding(error) => InputError::encoding(error, TextPart::Query),
+            })
+        }
     }
-    let limit = limits.query_parameter_limit();
-    parse_query(request.uri().query().unwrap_or(""), limit)
-        .map_err(|TooManyPairs| InputError::TooManyQueryParameters(limit))
 }
 
 pub(super) fn read_body(
@@ -75,8 +84,7 @@ pub(super) fn read_body(
         return Ok(ReadBody::default());
     };
     let location = Location::root("body");
-    let is_json = *content == Content::Json;
-    let decoded = match &inputs.encoding {
+    let decoder = match &inputs.encoding {
         BodyEncoding::Form => {
             let (input, files) =
                 form_input(schema, body, content, limits).map_err(BodyRejection::Malformed)?;
@@ -86,29 +94,39 @@ pub(super) fn read_body(
                 files,
             });
         }
-        BodyEncoding::Json(Some(decoder)) if !body.is_empty() && is_json => decoder.decode(body),
-        BodyEncoding::Json(_) => None,
+        BodyEncoding::Json(decoder) => decoder,
     };
-    // a decoded body is valid, so only the parameters are left to report
-    if decoded.is_some() {
+    // an empty body is no body, whatever its content type says
+    if body.is_empty() {
         return Ok(ReadBody {
-            decoded,
+            decoded: None,
+            validated: Some(Err(vec![ValidationError::new(
+                ErrorKind::Missing,
+                &location,
+                Value::Null,
+            )])),
+            files: Vec::new(),
+        });
+    }
+    if *content != Content::Json {
+        return Err(BodyRejection::Malformed(InputError::UnsupportedMediaType(
+            Expected::Json,
+        )));
+    }
+    // a decoded body is valid, so only the parameters are left to report
+    if let Some(decoded) = decoder.as_ref().and_then(|decoder| decoder.decode(body)) {
+        return Ok(ReadBody {
+            decoded: Some(decoded),
             validated: None,
             files: Vec::new(),
         });
     }
     // like FastAPI, a body that is not JSON fails on its own, before any parameter is checked
-    let validated = match parse_body(body, is_json).map_err(BodyRejection::Invalid)? {
-        Some(input) => schema.validate(input, body_source(is_json), &location),
-        None => Err(vec![ValidationError::new(
-            ErrorKind::Missing,
-            &location,
-            Value::Null,
-        )]),
-    };
+    let input = parse_json(body)
+        .map_err(|error| BodyRejection::Invalid(vec![json_invalid(body, &error)]))?;
     Ok(ReadBody {
         decoded: None,
-        validated: Some(validated),
+        validated: Some(schema.validate(input, Source::Json, &location)),
         files: Vec::new(),
     })
 }
@@ -345,54 +363,49 @@ fn list(values: impl Iterator<Item = Value>) -> Option<Value> {
     (!values.is_empty()).then_some(Value::Array(values))
 }
 
-fn body_source(is_json: bool) -> Source {
-    if is_json { Source::Json } else { Source::Text }
-}
-
-// FastAPI parses the body as JSON when the content type says JSON or is missing, and passes it on as text otherwise
-fn parse_body(body: &[u8], is_json: bool) -> Result<Option<Value>, Vec<ValidationError>> {
-    if body.is_empty() {
-        return Ok(None);
-    }
-    if !is_json {
-        return Ok(Some(Value::String(
-            String::from_utf8_lossy(body).into_owned(),
-        )));
-    }
-    parse_json(body)
-        .map(Some)
-        .map_err(|error| vec![json_invalid(body, &error)])
-}
-
+// a missing content type is another, the router having refused a second one
 pub(super) fn content(request: &Request) -> Content {
-    // FastAPI checks `if not content_type`, so an empty header counts as missing
     let Some(content_type) = request
         .headers()
         .get(CONTENT_TYPE)
-        .filter(|value| !value.is_empty())
+        .and_then(|value| value.to_str().ok())
     else {
-        return Content::Json;
+        return Content::Other;
     };
-    let media_type = content_type
-        .to_str()
-        .unwrap_or_default()
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
+    let mut parts = content_type.split(';');
+    let media_type = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
     if media_type == "multipart/form-data" {
-        let boundary = content_type
-            .to_str()
-            .ok()
-            .and_then(|content_type| multer::parse_boundary(content_type).ok());
+        let boundary = multer::parse_boundary(content_type).ok();
         return Content::Multipart { boundary };
+    }
+    if !is_utf8_or_unstated(parts) {
+        return Content::Other;
     }
     match media_type.strip_prefix("application/") {
         Some("x-www-form-urlencoded") => Content::Form,
-        Some(subtype) if subtype == "json" || subtype.ends_with("+json") => Content::Json,
+        Some(subtype) if is_json(subtype) => Content::Json,
         _ => Content::Other,
     }
+}
+
+fn is_json(subtype: &str) -> bool {
+    subtype == "json"
+        || subtype
+            .strip_suffix("+json")
+            .is_some_and(|name| !name.is_empty())
+}
+
+// JSON is UTF-8 (RFC 8259) and urlencoded forms are read as UTF-8, so another charset can't be read
+fn is_utf8_or_unstated<'text>(mut parameters: impl Iterator<Item = &'text str>) -> bool {
+    parameters.all(|parameter| {
+        let (name, value) = parameter.split_once('=').unwrap_or((parameter, ""));
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|quoted| quoted.strip_suffix('"'))
+            .unwrap_or(value);
+        !name.trim().eq_ignore_ascii_case("charset") || value.eq_ignore_ascii_case("utf-8")
+    })
 }
 
 fn json_invalid(body: &[u8], error: &serde_json::Error) -> ValidationError {
@@ -458,6 +471,10 @@ mod tests {
         request
     }
 
+    fn json_request(uri: &str, body: &'static str) -> Request {
+        request(uri, Some("application/json"), body)
+    }
+
     fn with_body(schema: Schema) -> RouteDescription {
         RouteDescription::new(Method::POST, "/items").body(schema)
     }
@@ -520,7 +537,7 @@ mod tests {
 
     #[test]
     fn a_decoded_body_is_not_also_validated() {
-        let arguments = extract(&with_decoded_body(), &request("/items", None, "42")).unwrap();
+        let arguments = extract(&with_decoded_body(), &json_request("/items", "42")).unwrap();
 
         assert_eq!(arguments.body(), None);
         assert_eq!(decoded(&arguments), Some(42));
@@ -531,8 +548,8 @@ mod tests {
         let description = RouteDescription::new(Method::POST, "/items")
             .body_with_decoder(Schema::integer().greater_than(0), Integer);
 
-        let valid = extract(&description, &request("/items", None, "42")).unwrap();
-        let invalid = extract(&description, &request("/items", None, "0"));
+        let valid = extract(&description, &json_request("/items", "42")).unwrap();
+        let invalid = extract(&description, &json_request("/items", "0"));
 
         assert_eq!(valid.body(), Some(&json!(42)));
         assert_eq!(decoded(&valid), None);
@@ -568,20 +585,20 @@ mod tests {
             let description =
                 RouteDescription::new(Method::POST, "/items").body_with_decoder(schema, Anything);
 
-            let read = extract(&description, &request("/items", None, "\" 2032-04-23\""));
+            let read = extract(&description, &json_request("/items", "\" 2032-04-23\""));
 
             assert_eq!(read.err().map(|errors| errors.len()), Some(1));
         }
         let plain = RouteDescription::new(Method::POST, "/items")
             .body_with_decoder(Schema::array(Schema::uuid()), Anything);
-        let decoded = extract(&plain, &request("/items", None, "1")).unwrap();
+        let decoded = extract(&plain, &json_request("/items", "1")).unwrap();
         assert!(decoded.take_decoded_body().is_some());
     }
 
     #[test]
     fn a_body_the_decoder_gives_up_on_is_validated() {
-        let invalid = extract(&with_decoded_body(), &request("/items", None, "\"7\""));
-        let broken = extract(&with_decoded_body(), &request("/items", None, "4 2"));
+        let invalid = extract(&with_decoded_body(), &json_request("/items", "\"7\""));
+        let broken = extract(&with_decoded_body(), &json_request("/items", "4 2"));
 
         assert_eq!(
             invalid.err(),
@@ -598,16 +615,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_json_body_is_decoded() {
-        let text = extract(
-            &with_decoded_body(),
-            &request("/items", Some("text/plain"), "42"),
-        )
-        .unwrap();
-        let empty = extract(&with_decoded_body(), &request("/items", None, ""));
+    fn an_empty_body_is_missing_before_a_decoder_sees_it() {
+        let empty = extract(&with_decoded_body(), &json_request("/items", ""));
 
-        assert_eq!(text.body(), Some(&json!(42)));
-        assert_eq!(decoded(&text), None);
         assert_eq!(
             empty.err(),
             Some(vec![ValidationError::at(
@@ -623,7 +633,7 @@ mod tests {
         let description =
             with_decoded_body().parameter(Parameter::query("limit", Schema::integer()));
 
-        let errors = extract(&description, &request("/items?limit=x", None, "42"));
+        let errors = extract(&description, &json_request("/items?limit=x", "42"));
 
         assert_eq!(
             errors.err(),
@@ -640,7 +650,7 @@ mod tests {
         let description = with_decoded_body()
             .dependency(|dependency| dependency.body_with_decoder(Schema::integer(), Integer));
 
-        let arguments = extract(&description, &request("/items", None, "42")).unwrap();
+        let arguments = extract(&description, &json_request("/items", "42")).unwrap();
 
         assert_eq!(arguments.body(), Some(&json!(42)));
         assert_eq!(decoded(&arguments), None);
@@ -654,19 +664,94 @@ mod tests {
     }
 
     #[test]
-    fn parses_json_bodies_by_content_type_or_without_one() {
+    fn parses_json_bodies_under_a_json_media_type_in_utf8() {
         let description = with_body(Schema::integer());
         for content_type in [
-            None,
-            Some(""),
-            Some("application/json"),
-            Some("Application/JSON; charset=utf-8"),
-            Some("application/merge-patch+json"),
+            "application/json",
+            "Application/JSON; charset=utf-8",
+            "application/json;charset=\"UTF-8\"",
+            "application/json; version=2",
+            "application/merge-patch+json",
         ] {
-            let arguments = extract(&description, &request("/items", content_type, "5")).unwrap();
+            let arguments =
+                extract(&description, &request("/items", Some(content_type), "5")).unwrap();
 
-            assert_eq!(arguments.body(), Some(&json!(5)), "{content_type:?}");
+            assert_eq!(arguments.body(), Some(&json!(5)), "{content_type}");
         }
+    }
+
+    fn read(description: &RouteDescription, request: &Request) -> Result<ReadBody, BodyRejection> {
+        read_body(
+            &inputs(description),
+            request.body(),
+            &content(request),
+            &InputLimits::default(),
+        )
+    }
+
+    fn malformed(description: &RouteDescription, request: &Request) -> Option<InputError> {
+        match read(description, request) {
+            Err(BodyRejection::Malformed(error)) => Some(error),
+            Ok(_) | Err(BodyRejection::Invalid(_)) => None,
+        }
+    }
+
+    #[test]
+    fn refuses_a_json_body_sent_without_a_json_media_type_or_in_another_charset() {
+        let unsupported = InputError::UnsupportedMediaType(Expected::Json);
+        for description in [with_body(Schema::integer()), with_decoded_body()] {
+            for content_type in [
+                None,
+                Some(""),
+                Some("text/plain"),
+                Some("application/x-www-form-urlencoded"),
+                Some("multipart/form-data; boundary=XyZ"),
+                Some("application/jsonx"),
+                Some("text/json"),
+                Some("application/json; charset=latin1"),
+                Some("application/json; charset=utf8"),
+                Some("application/json; charset=\"utf-8"),
+                Some("application/json; charset=\"\"utf-8\"\""),
+                Some("application/+json"),
+            ] {
+                assert_eq!(
+                    malformed(&description, &request("/items", content_type, "5")),
+                    Some(unsupported),
+                    "{content_type:?}"
+                );
+            }
+        }
+        let mut not_ascii = request("/items", None, "5");
+        not_ascii.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_bytes(b"application/json; x=\xe9").unwrap(),
+        );
+        assert_eq!(
+            malformed(&with_body(Schema::integer()), &not_ascii),
+            Some(unsupported)
+        );
+    }
+
+    #[test]
+    fn an_empty_body_is_missing_whatever_its_media_type() {
+        let description = with_body(Schema::integer());
+        for content_type in [None, Some("text/plain"), Some("application/json")] {
+            assert_eq!(
+                extract(&description, &request("/items", content_type, "")).err(),
+                Some(vec![ValidationError::at(
+                    ErrorKind::Missing,
+                    json!(["body"]),
+                    json!(null)
+                )]),
+                "{content_type:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_route_without_a_body_reads_none_whatever_is_sent() {
+        let description = RouteDescription::new(Method::POST, "/items");
+        assert!(read(&description, &request("/items", Some("text/plain"), "5")).is_ok());
     }
 
     fn with_form(fields: impl IntoIterator<Item = Field>) -> RouteDescription {
@@ -775,14 +860,37 @@ mod tests {
     }
 
     #[test]
-    fn a_body_of_another_content_type_is_an_empty_form_like_starlette() {
+    fn refuses_a_form_body_sent_under_another_media_type_or_in_another_charset() {
         let description = with_form([Field::new("name", Schema::string())]);
 
-        for content_type in [None, Some("application/json"), Some("text/plain")] {
-            let read = extract(&description, &request("/login", content_type, "name=a"));
-
+        for content_type in [
+            None,
+            Some("application/json"),
+            Some("text/plain"),
+            Some("multipart/mixed; boundary=XyZ"),
+            Some("application/x-www-form-urlencoded; charset=latin1"),
+        ] {
             assert_eq!(
-                read.err(),
+                malformed(&description, &request("/login", content_type, "name=a")),
+                Some(InputError::UnsupportedMediaType(Expected::Form)),
+                "{content_type:?}"
+            );
+        }
+        let utf8 = request(
+            "/login",
+            Some("application/x-www-form-urlencoded; charset=UTF-8"),
+            "name=a",
+        );
+        assert_eq!(malformed(&description, &utf8), None);
+    }
+
+    #[test]
+    fn an_empty_form_body_is_an_empty_form_whatever_its_media_type() {
+        let description = with_form([Field::new("name", Schema::string())]);
+
+        for content_type in [None, Some("text/plain"), FORM, Some("multipart/form-data")] {
+            assert_eq!(
+                extract(&description, &request("/login", content_type, "")).err(),
                 Some(vec![ValidationError::at(
                     ErrorKind::Missing,
                     json!(["body", "name"]),
@@ -791,6 +899,54 @@ mod tests {
                 "{content_type:?}"
             );
         }
+    }
+
+    #[test]
+    fn refuses_an_urlencoded_form_with_a_bad_escape_or_bad_utf8() {
+        let description = with_form([Field::new("name", Schema::string())]);
+        let mut raw_latin1 = request("/login", FORM, "");
+        *raw_latin1.body_mut() = Bytes::from_static(b"name=caf\xe9");
+
+        assert_eq!(
+            malformed(&description, &request("/login", FORM, "name=%zz")),
+            Some(InputError::InvalidEscape(TextPart::Form))
+        );
+        assert_eq!(
+            malformed(&description, &request("/login", FORM, "name=%FF")),
+            Some(InputError::InvalidUtf8(TextPart::Form))
+        );
+        assert_eq!(
+            malformed(&description, &raw_latin1),
+            Some(InputError::InvalidUtf8(TextPart::Form))
+        );
+        assert_eq!(
+            extract(&description, &request("/login", FORM, "name=caf%C3%A9"))
+                .unwrap()
+                .body(),
+            Some(&json!({"name": "café"}))
+        );
+    }
+
+    #[test]
+    fn reads_an_urlencoded_form_sent_as_raw_utf8() {
+        let description = with_form([Field::new("name", Schema::string())]);
+
+        assert_eq!(
+            extract(&description, &request("/login", FORM, "name=žė"))
+                .unwrap()
+                .body(),
+            Some(&json!({"name": "žė"}))
+        );
+    }
+
+    #[test]
+    fn refuses_a_multipart_text_field_that_is_not_utf8() {
+        let description = with_form([Field::new("name", Schema::string())]);
+
+        assert_eq!(
+            malformed(&description, &multipart(&[(r#"name="name""#, b"caf\xe9")])),
+            Some(InputError::InvalidUtf8(TextPart::Form))
+        );
     }
 
     #[test]
@@ -835,17 +991,6 @@ mod tests {
             ])
         );
         assert_eq!(declared_only.unwrap().body(), Some(&json!({"name": "a"})));
-    }
-
-    #[test]
-    fn a_json_body_sent_as_a_form_is_text() {
-        let text = extract(
-            &with_body(Schema::string()),
-            &request("/items", FORM, "name=a"),
-        )
-        .unwrap();
-
-        assert_eq!(text.body(), Some(&json!("name=a")));
     }
 
     // each part is its Content-Disposition parameters and its content
@@ -1027,45 +1172,11 @@ mod tests {
     }
 
     #[test]
-    fn a_multipart_body_sent_to_a_json_body_is_text() {
-        let text = extract(
-            &with_body(Schema::string()),
-            &multipart(&[(r#"name="a""#, b"1")]),
-        )
-        .unwrap();
-
-        assert!(text.body().unwrap().as_str().unwrap().starts_with("--XyZ"));
-    }
-
-    #[test]
-    fn passes_bodies_of_other_content_types_on_as_text() {
-        let text = extract(
-            &with_body(Schema::string()),
-            &request("/items", Some("text/plain"), "{not json"),
-        )
-        .unwrap();
-        let object = extract(
-            &with_body(Schema::object([Field::new("a", Schema::string())])),
-            &request("/items", Some("text/plain"), "{}"),
-        );
-
-        assert_eq!(text.body(), Some(&json!("{not json")));
-        assert_eq!(
-            object.err(),
-            Some(vec![ValidationError::at(
-                ErrorKind::ModelAttributesType,
-                json!(["body"]),
-                json!("{}")
-            )])
-        );
-    }
-
-    #[test]
     fn reports_where_invalid_json_stops_parsing() {
         let description =
             with_body(Schema::integer()).parameter(Parameter::query("limit", Schema::integer()));
 
-        let errors = extract(&description, &request("/items", None, "{\n  \"a\": }"));
+        let errors = extract(&description, &json_request("/items", "{\n  \"a\": }"));
 
         assert_eq!(errors.err(), Some(json_invalid_at(9, "expected value")));
     }
@@ -1076,9 +1187,9 @@ mod tests {
 
         let cut = extract(
             &description,
-            &request("/items", None, r#"{"name": "anvil","#),
+            &json_request("/items", r#"{"name": "anvil","#),
         );
-        let blank = extract(&description, &request("/items", None, "   "));
+        let blank = extract(&description, &json_request("/items", "   "));
 
         assert_eq!(
             cut.err(),
@@ -1097,7 +1208,7 @@ mod tests {
 
         let errors = extract(
             &description,
-            &request("/items?limit=x", None, "{\"a\": 1,\n \"a\": 2}"),
+            &json_request("/items?limit=x", "{\"a\": 1,\n \"a\": 2}"),
         );
 
         assert_eq!(errors.err(), Some(json_invalid_at(12, "duplicate key `a`")));
@@ -1108,10 +1219,7 @@ mod tests {
         let description = RouteDescription::new(Method::POST, "/items")
             .body_with_decoder(Schema::map(Schema::integer()), Anything);
 
-        let errors = extract(
-            &description,
-            &request("/items", None, r#"{"a": 1, "a": 2}"#),
-        );
+        let errors = extract(&description, &json_request("/items", r#"{"a": 1, "a": 2}"#));
 
         assert_eq!(errors.err(), Some(json_invalid_at(11, "duplicate key `a`")));
     }
@@ -1143,6 +1251,40 @@ mod tests {
         );
         assert_eq!(
             read_query(&without_query, &past_limit, &limits),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn refuses_a_query_with_a_bad_escape_or_bad_utf8_only_where_the_route_reads_it() {
+        let with_query = inputs(
+            &RouteDescription::new(Method::GET, "/items")
+                .parameter(Parameter::query("tag", Schema::string())),
+        );
+        let with_key = inputs(&RouteDescription::new(Method::GET, "/items").security(
+            SecuritySchemeDescription::api_key(ApiKeyLocation::Query, "key"),
+        ));
+        let without_query = inputs(&RouteDescription::new(Method::GET, "/items"));
+        let limits = InputLimits::default();
+        let bad_escape = request("/items?other=%zz", None, "");
+        let bad_utf8 = request("/items?key=a&other=%C3", None, "");
+
+        for inputs in [&with_query, &with_key] {
+            assert_eq!(
+                read_query(inputs, &bad_escape, &limits),
+                Err(InputError::InvalidEscape(TextPart::Query))
+            );
+            assert_eq!(
+                read_query(inputs, &bad_utf8, &limits),
+                Err(InputError::InvalidUtf8(TextPart::Query))
+            );
+        }
+        assert_eq!(
+            read_query(&with_key, &request("/items?key=%41", None, ""), &limits),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            read_query(&without_query, &bad_escape, &limits),
             Ok(Vec::new())
         );
     }
@@ -1246,7 +1388,7 @@ mod tests {
                     .body(Schema::integer())
             });
 
-        let errors = extract(&description, &request("/items?limit=x", None, "\"text\""));
+        let errors = extract(&description, &json_request("/items?limit=x", "\"text\""));
 
         assert_eq!(
             errors.err(),
@@ -1338,7 +1480,7 @@ mod tests {
 
         let refused = extract(
             &description,
-            &request("/items?limit=x&zz=1", None, r#"{"nope": 1}"#),
+            &json_request("/items?limit=x&zz=1", r#"{"nope": 1}"#),
         );
 
         assert_eq!(
@@ -1368,7 +1510,7 @@ mod tests {
             .parameter(Parameter::header("x-token", Schema::string()))
             .forbid_unknown_query_parameters();
 
-        let refused = extract(&description, &request("/items?limit=x&zz=1", None, "true"));
+        let refused = extract(&description, &json_request("/items?limit=x&zz=1", "true"));
 
         assert_eq!(
             refused.err(),
@@ -1395,7 +1537,7 @@ mod tests {
             .parameter(Parameter::header("x-token", Schema::string()))
             .forbid_unknown_query_parameters();
 
-        let refused_with_body = extract(&with_body, &request("/items?a=1", None, "true"));
+        let refused_with_body = extract(&with_body, &json_request("/items?a=1", "true"));
         let refused_without_body = extract(&without_body, &request("/items?a=1", None, ""));
 
         assert_eq!(

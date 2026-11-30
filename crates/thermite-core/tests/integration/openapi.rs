@@ -109,6 +109,18 @@ fn documents_a_route_description_built_by_hand() -> Result<(), Box<dyn Error>> {
                     }
                 }
             },
+            "415": {
+                "description": "Unsupported Media Type",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "properties": { "detail": { "title": "Detail", "type": "string" } },
+                            "required": ["detail"],
+                            "type": "object"
+                        }
+                    }
+                }
+            },
             "422": {
                 "description": "Validation Error",
                 "content": {

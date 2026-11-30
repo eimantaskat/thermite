@@ -102,18 +102,21 @@ async fn parses_text_from_the_url_and_headers_but_keeps_the_types_of_a_json_body
     let typed = reqwest::Client::new()
         .post(server.url("/flags/3?ratio=-0.5e1"))
         .header("x-active", "1")
+        .header("content-type", "application/json")
         .body(r#"{"count": 3, "ratio": 2, "active": false}"#)
         .send()
         .await?;
     let as_text = reqwest::Client::new()
         .post(server.url("/flags/3?ratio=0.5"))
         .header("x-active", "true")
+        .header("content-type", "application/json")
         .body(r#"{"count": "3", "ratio": "0.5", "active": "true"}"#)
         .send()
         .await?;
     let lax_text = reqwest::Client::new()
         .post(server.url("/flags/+3?ratio=.5"))
         .header("x-active", "yes")
+        .header("content-type", "application/json")
         .body(r#"{"count": 3.0, "ratio": 0.5, "active": 1}"#)
         .send()
         .await?;

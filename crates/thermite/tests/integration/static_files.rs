@@ -174,6 +174,26 @@ async fn answers_404_for_what_is_missing_a_directory_and_a_path_climbing_out() -
 }
 
 #[tokio::test]
+async fn answers_400_for_a_path_with_a_bad_escape_or_bad_utf8() -> TestResult {
+    let site = Site::new()?;
+    let client = client(site.files()).await?;
+
+    for path in [
+        "/static/hello%zz.txt",
+        "/static/hello%FF.txt",
+        "/st%zzatic/hello.txt",
+    ] {
+        let response = client.get(path).send().await?;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+    }
+    let escaped = client.get("/static/hello%2Etxt").send().await?;
+    assert_eq!(escaped.text()?, "Hello, world!");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn following_symlinks_still_keeps_a_path_inside_the_directory() -> TestResult {
     let site = Site::new()?;
     let client = client(site.files().follow_symlink(true)).await?;
@@ -590,6 +610,7 @@ fn refuses_a_mount_it_could_never_serve() -> TestResult {
         .mount("/static/", site.files())?
         .mount("/static", site.files());
     let relative = App::new().mount("static", site.files());
+    let bad_escape = App::new().mount("/st%zz", site.files());
 
     let Err(error) = not_a_directory else {
         return Err("mounted a missing directory".into());
@@ -613,6 +634,12 @@ fn refuses_a_mount_it_could_never_serve() -> TestResult {
         relative.err(),
         Some(RouteError::InvalidMountPath {
             path: "static".to_owned()
+        })
+    );
+    assert_eq!(
+        bad_escape.err(),
+        Some(RouteError::InvalidMountPath {
+            path: "/st%zz".to_owned()
         })
     );
     Ok(())

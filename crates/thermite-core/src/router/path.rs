@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use crate::parse::percent_decode;
+use crate::parse::{EncodingError, percent_decode};
 use crate::route_error::RouteError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -43,7 +43,12 @@ impl Segment {
     fn parse(path: &str, text: &str) -> Result<Self, RouteError> {
         if !text.contains(['{', '}']) {
             // request segments are compared decoded, so a literal written in URL form must be too
-            return Ok(Self::Literal(percent_decode(text).into_owned()));
+            return percent_decode(text)
+                .map(|literal| Self::Literal(literal.into_owned()))
+                .map_err(|_| RouteError::InvalidPercentEncoding {
+                    path: path.to_owned(),
+                    segment: text.to_owned(),
+                });
         }
         text.strip_prefix('{')
             .and_then(|rest| rest.strip_suffix('}'))
@@ -125,24 +130,30 @@ impl PathPattern {
 
     pub(crate) fn parameters<'path>(
         &self,
-        segments: impl Iterator<Item = Cow<'path, str>>,
+        segments: &[Cow<'path, str>],
     ) -> PathParameters<'_, 'path> {
         PathParameters(
             self.segments
                 .iter()
                 .zip(segments)
-                .filter_map(|(pattern, value)| pattern.parameter_name().map(|name| (name, value)))
+                .filter_map(|(pattern, value)| {
+                    pattern.parameter_name().map(|name| (name, value.clone()))
+                })
                 .collect(),
         )
     }
 }
 
+// a request path's segments, decoded once on dispatch for the routes, the mounts and the path parameters
+pub(crate) type Segments<'path> = Vec<Cow<'path, str>>;
+
 // splitting before decoding keeps an encoded `%2F` inside its segment
-pub(crate) fn decoded_segments(path: &str) -> impl Iterator<Item = Cow<'_, str>> + Clone {
+pub(crate) fn decode_segments(path: &str) -> Result<Segments<'_>, EncodingError> {
     path.strip_prefix('/')
         .unwrap_or(path)
         .split('/')
         .map(percent_decode)
+        .collect()
 }
 
 #[cfg(test)]
@@ -185,6 +196,35 @@ mod tests {
                 name: "id".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn rejects_a_literal_with_an_invalid_percent_escape() {
+        for segment in ["100%", "%zz", "caf%E9"] {
+            let path = format!("/items/{segment}");
+            assert_eq!(
+                PathPattern::parse(&path),
+                Err(RouteError::InvalidPercentEncoding {
+                    path: path.clone(),
+                    segment: segment.to_owned()
+                }),
+                "accepted {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_each_segment_after_splitting() {
+        assert_eq!(
+            decode_segments("/a%2Fb/caf%C3%A9/"),
+            Ok(vec![
+                Cow::Borrowed("a/b"),
+                Cow::Borrowed("café"),
+                Cow::Borrowed("")
+            ])
+        );
+        assert_eq!(decode_segments("/a/%zz"), Err(EncodingError::InvalidEscape));
+        assert_eq!(decode_segments("/%FF/a"), Err(EncodingError::InvalidUtf8));
     }
 
     proptest! {

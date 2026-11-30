@@ -111,6 +111,7 @@ mod shown_tests {
 
         let response = client
             .post("/items")
+            .header("content-type", "application/json")
             .body(r#"{"description": "A very nice Item", "price": "cheap"}"#)
             .send()
             .await?;
@@ -144,6 +145,7 @@ mod shown_tests {
 
         let response = client
             .post("/items")
+            .header("content-type", "application/json")
             .body(r#"{"name": "Foo", "price": "45.2"}"#)
             .send()
             .await?;
@@ -163,6 +165,7 @@ mod shown_tests {
 
         let response = client
             .post("/items")
+            .header("content-type", "application/json")
             .body(r#"{"name": "Foo",}"#)
             .send()
             .await?;
@@ -191,6 +194,7 @@ mod shown_tests {
 
         let response = client
             .put("/items/5?q=x")
+            .header("content-type", "application/json")
             .body(r#"{"name": "Foo", "price": 45.2}"#)
             .send()
             .await?;

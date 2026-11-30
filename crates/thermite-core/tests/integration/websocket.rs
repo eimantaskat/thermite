@@ -8,10 +8,10 @@ use futures_util::{SinkExt, StreamExt};
 use http::header::{CONTENT_TYPE, SEC_WEBSOCKET_PROTOCOL};
 use http::{HeaderValue, Method, StatusCode, Version};
 use thermite_core::{
-    Arguments, BackgroundTasks, CloseCode, InProcessServer, InProcessWebSocket, InputLimits,
-    Message, Parameter, Request, RequestHandler, Response, RouteDescription, RouteError, Router,
-    Schema, WebSocket, WebSocketConnection, WebSocketDisconnect, WebSocketHandler,
-    WebSocketHandshake, attach_background_tasks,
+    ApiKeyLocation, Arguments, BackgroundTasks, CloseCode, InProcessServer, InProcessWebSocket,
+    InputLimits, Message, Parameter, Request, RequestHandler, Response, RouteDescription,
+    RouteError, Router, Schema, SecuritySchemeDescription, WebSocket, WebSocketConnection,
+    WebSocketDisconnect, WebSocketHandler, WebSocketHandshake, attach_background_tasks,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -1189,6 +1189,49 @@ async fn a_handshake_with_a_second_cookie_header_answers_400() -> TestResult {
     let response = denied(router(echo)?, request).await?;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_handshake_to_a_path_with_a_bad_escape_answers_400_and_a_bad_query_403() -> TestResult {
+    let route = || -> Result<Router, RouteError> {
+        let mut router = Router::new();
+        router.websocket(
+            RouteDescription::new(Method::GET, "/ws")
+                .parameter(Parameter::query("q", Schema::string())),
+            echo,
+        )?;
+        Ok(router)
+    };
+
+    let bad_path = denied(route()?, handshake("/ws%zz")).await?;
+    let bad_query = denied(route()?, handshake("/ws?q=%FF")).await?;
+
+    assert_eq!(bad_path.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(bad_query.status(), StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_handshake_reading_only_a_query_key_answers_403_to_a_query_that_does_not_decode()
+-> TestResult {
+    let route = || -> Result<Router, RouteError> {
+        let mut router = Router::new();
+        router.websocket(
+            RouteDescription::new(Method::GET, "/ws").security(SecuritySchemeDescription::api_key(
+                ApiKeyLocation::Query,
+                "key",
+            )),
+            echo,
+        )?;
+        Ok(router)
+    };
+
+    let bad_query = denied(route()?, handshake("/ws?key=a&other=%FF")).await?;
+    let good_query = connect(route()?, handshake("/ws?key=a&other=b")).await;
+
+    assert_eq!(bad_query.status(), StatusCode::FORBIDDEN);
+    assert!(good_query.is_ok());
     Ok(())
 }
 

@@ -64,11 +64,6 @@ async fn answers_missing_and_invalid_form_fields_with_fastapi_422() -> TestResul
         .form([("username", "ada"), ("password", ""), ("scopes", "x")])
         .send()
         .await?;
-    let json_body = client
-        .post("/login")
-        .json(&json!({"username": "ada", "password": "secret"}))
-        .send()
-        .await?;
 
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -88,11 +83,65 @@ async fn answers_missing_and_invalid_form_fields_with_fastapi_422() -> TestResul
             }
         ]})
     );
-    assert_eq!(json_body.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_415_to_a_json_body_or_a_form_without_its_media_type() -> TestResult {
+    let client = TestClient::start(login_app()?).await?;
+
+    let json_body = client
+        .post("/login")
+        .json(&json!({"username": "ada", "password": "secret"}))
+        .send()
+        .await?;
+    let untyped = client
+        .post("/login")
+        .body("username=ada&password=secret")
+        .send()
+        .await?;
+    let empty = client.post("/login").send().await?;
+
+    for response in [json_body, untyped] {
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(
+            response.json::<Value>()?,
+            json!({"detail": "Unsupported Media Type. Expected application/x-www-form-urlencoded or multipart/form-data."})
+        );
+    }
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_400_to_a_form_with_a_bad_escape_or_bad_utf8() -> TestResult {
+    let client = TestClient::start(login_app()?).await?;
+    let send = |body: &'static [u8]| {
+        client
+            .post("/login")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+    };
+
+    let bad_escape = send(b"username=ada&password=100%").await?;
+    let bad_utf8 = send(b"username=ada&password=%FF").await?;
+    let raw_latin1 = send(b"username=ad\xe9&password=x").await?;
+
+    assert_eq!(bad_escape.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
-        json_body.json::<Value>()?["detail"][0]["loc"],
-        json!(["body", "username"])
+        bad_escape.json::<Value>()?,
+        json!({"detail": "Invalid percent escape in the form."})
     );
+    for response in [bad_utf8, raw_latin1] {
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.json::<Value>()?,
+            json!({"detail": "Invalid UTF-8 in the form."})
+        );
+    }
     client.stop().await;
     Ok(())
 }

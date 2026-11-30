@@ -19,8 +19,18 @@ pub(super) struct Inputs {
     // like FastAPI, body errors follow the values of the group that declared the body
     pub(super) body_position: usize,
     // worked out once, so a route without a query parameter never reads the query
-    pub(super) reads_query: bool,
+    pub(super) query: QueryUse,
     pub(super) unknown_query: Option<UnknownQuery>,
+}
+
+// how much of the query string a route reads
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum QueryUse {
+    #[default]
+    None,
+    // only an API key, which its scheme finds by name later, so only the encoding is checked
+    KeyOnly,
+    Parameters,
 }
 
 // how a route refusing query parameters it doesn't declare tells them apart
@@ -66,11 +76,21 @@ pub(super) fn check_description(
     if forbids_unknown_query {
         inputs.unknown_query = Some(unknown_query(&inputs, &security));
     }
-    inputs.reads_query = inputs.unknown_query.is_some()
+    inputs.query = if inputs.unknown_query.is_some()
         || inputs
             .parameters
             .iter()
-            .any(|parameter| parameter.location() == ParameterLocation::Query);
+            .any(|parameter| parameter.location() == ParameterLocation::Query)
+    {
+        QueryUse::Parameters
+    } else if security
+        .iter()
+        .any(|scheme| scheme.query_api_key().is_some())
+    {
+        QueryUse::KeyOnly
+    } else {
+        QueryUse::None
+    };
     for parameter in &inputs.parameters {
         check_parameter(parameter, pattern, &path)?;
     }

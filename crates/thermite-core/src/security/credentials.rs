@@ -56,8 +56,9 @@ impl fmt::Debug for HttpAuthorizationCredentials {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidCredentials {
-    /// Basic credentials that are not `username:password` in ASCII, encoded as base64.
-    #[error("the basic credentials are not `username:password` in ASCII, encoded as base64")]
+    /// Basic credentials that are not `username:password` in ASCII, encoded as base64, or a
+    /// query holding an API key that has an invalid percent escape or invalid UTF-8.
+    #[error("the credentials cannot be decoded")]
     Undecodable,
     /// Credentials sent more than once: an API key repeated, or a second `Authorization` or `Cookie` header.
     #[error("the credentials are sent more than once")]
@@ -70,19 +71,16 @@ pub enum InvalidCredentials {
 ///
 /// Returns [`InvalidCredentials::Repeated`] when the name is in the query twice, the header
 /// comes twice, or the cookie is set twice or there is a second `Cookie` header, even when
-/// one of the values is empty.
+/// one of the values is empty. Returns [`InvalidCredentials::Undecodable`] when the key is in
+/// the query and a name or value there has an invalid percent escape or invalid UTF-8; the
+/// router answers such a query with 400 before a route reads its key.
 pub fn read_api_key(
     request: &Request,
     location: ApiKeyLocation,
     name: &str,
 ) -> Result<Option<String>, InvalidCredentials> {
     let key = match location {
-        // read lazily, so a long query keeps only the key
-        ApiKeyLocation::Query => at_most_one(
-            query_pairs(request.uri().query().unwrap_or(""))
-                .filter(|(found, _)| found == name)
-                .map(|(_, value)| value.into_owned()),
-        )?,
+        ApiKeyLocation::Query => query_key(request.uri().query().unwrap_or(""), name)?,
         ApiKeyLocation::Header => at_most_one(
             request
                 .headers()
@@ -185,6 +183,21 @@ fn authorization(request: &Request) -> Result<Option<Cow<'_, str>>, InvalidCrede
     )
 }
 
+// read lazily, so a long query keeps only the key
+fn query_key(query: &str, name: &str) -> Result<Option<String>, InvalidCredentials> {
+    let mut key = None;
+    for pair in query_pairs(query) {
+        let (found, value) = pair.map_err(|_| InvalidCredentials::Undecodable)?;
+        if found == name {
+            if key.is_some() {
+                return Err(InvalidCredentials::Repeated);
+            }
+            key = Some(value.into_owned());
+        }
+    }
+    Ok(key)
+}
+
 // the one item there is, if any, refusing a second
 fn at_most_one<T>(mut items: impl Iterator<Item = T>) -> Result<Option<T>, InvalidCredentials> {
     let first = items.next();
@@ -237,6 +250,21 @@ mod tests {
             Some("h")
         );
         assert_eq!(key(&request, ApiKeyLocation::Query, "Key"), None);
+    }
+
+    #[test]
+    fn refuses_a_query_that_does_not_decode_wherever_it_fails() {
+        for uri in ["/?key=%zz", "/?other=%FF&key=k", "/?key=k&other=100%"] {
+            assert_eq!(
+                read_api_key(&request(uri, &[]), ApiKeyLocation::Query, "key"),
+                Err(InvalidCredentials::Undecodable),
+                "{uri}"
+            );
+        }
+        assert_eq!(
+            key(&request("/?k%65y=%41", &[]), ApiKeyLocation::Query, "key").as_deref(),
+            Some("A")
+        );
     }
 
     #[test]

@@ -345,6 +345,11 @@ fn answers_the_body_limit_of_the_route_a_head_matches() -> TestResult {
     assert_eq!(router.body_limit(&head(Method::POST, "/items")?), None);
     assert_eq!(router.body_limit(&head(Method::PUT, "/uploads/a")?), None);
     assert_eq!(router.body_limit(&head(Method::POST, "/missing")?), None);
+    // the server's limit holds until the router answers the path with 400
+    assert_eq!(
+        router.body_limit(&head(Method::POST, "/uploads/%zz")?),
+        None
+    );
     assert_eq!(router.body_limit(&handshake), None);
     Ok(())
 }
@@ -475,9 +480,17 @@ async fn exchange(
     server: &RunningServer,
     head: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    exchange_with_body(server, head, "").await
+}
+
+async fn exchange_with_body(
+    server: &RunningServer,
+    head: &str,
+    body: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
     let mut stream = TcpStream::connect(server.address).await?;
     stream
-        .write_all(format!("{head}connection: close\r\n\r\n").as_bytes())
+        .write_all(format!("{head}connection: close\r\n\r\n{body}").as_bytes())
         .await?;
     let mut response = String::new();
     timeout(TEST_TIMEOUT, stream.read_to_string(&mut response)).await??;
@@ -519,5 +532,135 @@ async fn answers_400_on_the_wire_to_a_second_cookie_or_authorization_header() ->
             .ends_with(r#"{"detail":"The Authorization header must be sent only once."}"#)
     );
     assert!(once.starts_with("HTTP/1.1 200 OK\r\n"), "{once}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_400_to_a_path_with_a_bad_escape_or_bad_utf8_before_routing() -> TestResult {
+    let server = RunningServer::start(one_route(
+        with_text_parameter(Method::GET, "/items/{name}", "name"),
+        echoing_parameter("name"),
+    )?)
+    .await?;
+
+    let bad_escape = exchange(&server, "GET /items/%zz HTTP/1.1\r\nhost: x\r\n").await?;
+    let lone_percent = exchange(&server, "GET /items/100% HTTP/1.1\r\nhost: x\r\n").await?;
+    let bad_utf8 = exchange(&server, "GET /missing/%C3 HTTP/1.1\r\nhost: x\r\n").await?;
+    let decoded = exchange(&server, "GET /items/caf%C3%A9%2F HTTP/1.1\r\nhost: x\r\n").await?;
+
+    for response in [&bad_escape, &lone_percent] {
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "{response}"
+        );
+        assert!(response.ends_with(r#"{"detail":"Invalid percent escape in the path."}"#));
+    }
+    assert!(bad_utf8.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    assert!(bad_utf8.ends_with(r#"{"detail":"Invalid UTF-8 in the path."}"#));
+    assert!(decoded.ends_with("café/"), "{decoded}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_400_to_a_query_with_a_bad_escape_when_the_route_reads_it() -> TestResult {
+    let mut router = Router::new();
+    router.route(
+        described(Method::GET, "/search").parameter(Parameter::query("q", Schema::string())),
+        answering("search"),
+    )?;
+    router.route(described(Method::GET, "/plain"), answering("plain"))?;
+    let server = InProcessServer::start(router).await?;
+    let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
+
+    let read = server.send(get("/search?q=a&other=%FF")?).await?;
+    let ignored = server.send(get("/plain?q=%zz")?).await?;
+
+    assert_eq!(read.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        read.body(),
+        r#"{"detail":"Invalid UTF-8 in the query string."}"#
+    );
+    assert_eq!(ignored.body(), "plain");
+    Ok(())
+}
+
+#[test]
+fn refuses_a_route_path_with_a_bad_escape() {
+    let mut router = Router::new();
+
+    assert_eq!(
+        router
+            .route(described(Method::GET, "/items/100%"), answering("x"))
+            .err(),
+        Some(RouteError::InvalidPercentEncoding {
+            path: "/items/100%".to_owned(),
+            segment: "100%".to_owned()
+        })
+    );
+}
+
+fn with_json_body() -> RouteDescription {
+    described(Method::POST, "/items").body(Schema::integer())
+}
+
+#[tokio::test]
+async fn answers_415_on_the_wire_to_a_body_sent_without_a_json_media_type() -> TestResult {
+    let server = RunningServer::start(one_route(with_json_body(), answering("items"))?).await?;
+
+    let post = |content_type: &str, body: &'static str| {
+        format!(
+            "POST /items HTTP/1.1\r\nhost: x\r\n{content_type}content-length: {}\r\n",
+            body.len()
+        )
+    };
+    let without = exchange_with_body(&server, &post("", "5"), "5").await?;
+    let as_text =
+        exchange_with_body(&server, &post("content-type: text/plain\r\n", "5"), "5").await?;
+    let empty = exchange(&server, &post("content-type: text/plain\r\n", "")).await?;
+    let json = exchange_with_body(
+        &server,
+        &post("content-type: application/json\r\n", "5"),
+        "5",
+    )
+    .await?;
+
+    for response in [&without, &as_text] {
+        assert!(
+            response.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"),
+            "{response}"
+        );
+        assert!(
+            response
+                .ends_with(r#"{"detail":"Unsupported Media Type. Expected application/json."}"#)
+        );
+    }
+    assert!(
+        empty.starts_with("HTTP/1.1 422 Unprocessable Entity\r\n"),
+        "{empty}"
+    );
+    assert!(json.starts_with("HTTP/1.1 200 OK\r\n"), "{json}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_400_to_a_second_content_type_header() -> TestResult {
+    let server = InProcessServer::start(one_route(with_json_body(), answering("items"))?).await?;
+
+    let response = server
+        .send(
+            http::Request::builder()
+                .method(Method::POST)
+                .uri("/items")
+                .header("content-type", "application/json")
+                .header("content-type", "application/json")
+                .body(Bytes::from_static(b"5"))?,
+        )
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.body(),
+        r#"{"detail":"The Content-Type header must be sent only once."}"#
+    );
     Ok(())
 }

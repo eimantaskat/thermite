@@ -2,6 +2,8 @@ use std::fmt;
 
 use http::StatusCode;
 
+use super::percent::EncodingError;
+
 // a request's head or body refused before its values can be validated
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum InputError {
@@ -23,14 +25,62 @@ pub(crate) enum InputError {
     FileTooLarge(usize),
     #[error("The {0} header must be sent only once.")]
     RepeatedHeader(&'static str),
+    #[error("Invalid percent escape in the {0}.")]
+    InvalidEscape(TextPart),
+    #[error("Invalid UTF-8 in the {0}.")]
+    InvalidUtf8(TextPart),
+    #[error("Unsupported Media Type. Expected {0}.")]
+    UnsupportedMediaType(Expected),
 }
 
 impl InputError {
     pub(crate) fn status(self) -> StatusCode {
         match self {
             Self::FieldTooLarge(_) | Self::FileTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             _ => StatusCode::BAD_REQUEST,
         }
+    }
+
+    pub(crate) fn encoding(error: EncodingError, part: TextPart) -> Self {
+        match error {
+            EncodingError::InvalidEscape => Self::InvalidEscape(part),
+            EncodingError::InvalidUtf8 => Self::InvalidUtf8(part),
+        }
+    }
+}
+
+// where text that has to be UTF-8 once decoded was found
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextPart {
+    Path,
+    Query,
+    Form,
+}
+
+impl fmt::Display for TextPart {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Path => "path",
+            Self::Query => "query string",
+            Self::Form => "form",
+        })
+    }
+}
+
+// the media types a route reads its body from
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Expected {
+    Json,
+    Form,
+}
+
+impl fmt::Display for Expected {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Json => "application/json",
+            Self::Form => "application/x-www-form-urlencoded or multipart/form-data",
+        })
     }
 }
 
@@ -92,8 +142,43 @@ mod tests {
             InputError::TooManyQueryParameters(1),
             InputError::TooManyFields(1),
             InputError::TooManyFiles(1),
+            InputError::RepeatedHeader("Cookie"),
+            InputError::InvalidEscape(TextPart::Path),
+            InputError::InvalidUtf8(TextPart::Form),
         ] {
             assert_eq!(error.status(), StatusCode::BAD_REQUEST, "{error}");
         }
+    }
+
+    #[test]
+    fn answers_415_naming_the_media_types_a_route_reads() {
+        let json = InputError::UnsupportedMediaType(Expected::Json);
+        let form = InputError::UnsupportedMediaType(Expected::Form);
+
+        assert_eq!(json.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(
+            json.to_string(),
+            "Unsupported Media Type. Expected application/json."
+        );
+        assert_eq!(
+            form.to_string(),
+            "Unsupported Media Type. Expected application/x-www-form-urlencoded or multipart/form-data."
+        );
+    }
+
+    #[test]
+    fn says_what_could_not_be_decoded_and_where() {
+        assert_eq!(
+            InputError::encoding(EncodingError::InvalidEscape, TextPart::Query).to_string(),
+            "Invalid percent escape in the query string."
+        );
+        assert_eq!(
+            InputError::encoding(EncodingError::InvalidUtf8, TextPart::Path).to_string(),
+            "Invalid UTF-8 in the path."
+        );
+        assert_eq!(
+            InputError::InvalidUtf8(TextPart::Form).to_string(),
+            "Invalid UTF-8 in the form."
+        );
     }
 }

@@ -221,9 +221,21 @@ async fn every_extractor_rejects_with_a_status_the_docs_list() -> TestResult {
             ),
             (
                 "post",
+                "/json",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                client.post("/json").body("{}"),
+            ),
+            (
+                "post",
                 "/form",
                 INVALID,
                 client.post("/form").form([("other", "x")]),
+            ),
+            (
+                "post",
+                "/form",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                client.post("/form").json(&serde_json::json!({})),
             ),
             ("get", "/query", INVALID, client.get("/query")),
             ("get", "/header", INVALID, client.get("/header")),

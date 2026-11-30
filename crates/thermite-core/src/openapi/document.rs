@@ -240,12 +240,18 @@ fn describe_responses<'router>(
     for response in operation.responses {
         merge_declared(&mut documented, response, success, components)?;
     }
-    // answered by the server before the app, so only a route with a body can be reached by it
+    // the server's 413 and the router's 415 refuse a body, so only a route with one can be reached by them
     if operation.body.is_some() {
         merge(
             &mut documented,
             StatusCode::PAYLOAD_TOO_LARGE,
             "Content Too Large",
+            Some((JSON, Some(http_error()?))),
+        );
+        merge(
+            &mut documented,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Unsupported Media Type",
             Some((JSON, Some(http_error()?))),
         );
     }
@@ -817,7 +823,7 @@ mod tests {
                 .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing")),
         );
 
-        assert_eq!(statuses(&responses), ["201", "404", "413", "422"]);
+        assert_eq!(statuses(&responses), ["201", "404", "413", "415", "422"]);
         assert_eq!(
             responses["201"]["content"],
             json_content(json!({ "type": "integer" }))
@@ -893,7 +899,7 @@ mod tests {
                 ),
         );
 
-        assert_eq!(statuses(&responses), ["200", "422", "400", "413"]);
+        assert_eq!(statuses(&responses), ["200", "422", "400", "413", "415"]);
         assert_eq!(
             responses["422"],
             json!({
@@ -997,11 +1003,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_route_with_a_body_can_be_too_large() {
+    fn only_a_route_with_a_body_can_be_too_large_or_of_another_media_type() {
         let with_body = responses(items().body(Schema::string()));
         let with_parameters = responses(items().parameter(Parameter::query("q", Schema::string())));
 
-        assert_eq!(statuses(&with_body), ["200", "413", "422"]);
+        assert_eq!(statuses(&with_body), ["200", "413", "415", "422"]);
         assert_eq!(
             with_body["413"],
             json!({
@@ -1013,6 +1019,11 @@ mod tests {
                 }))
             })
         );
+        assert_eq!(
+            with_body["415"]["description"],
+            json!("Unsupported Media Type")
+        );
+        assert_eq!(with_body["415"]["content"], with_body["413"]["content"]);
         assert_eq!(statuses(&with_parameters), ["200", "422"]);
     }
 

@@ -35,6 +35,14 @@ pub enum RouteError {
         /// The segment as written in the path.
         segment: String,
     },
+    /// A path segment with a `%` not followed by two hex digits, or escapes that decode to invalid UTF-8.
+    #[error("path `{path}` has an invalid percent escape in segment `{segment}`")]
+    InvalidPercentEncoding {
+        /// The route's path, prefix included.
+        path: String,
+        /// The segment as written in the path.
+        segment: String,
+    },
     /// A path that names the same parameter twice.
     #[error("path `{path}` uses the parameter `{name}` more than once")]
     DuplicateParameter {
@@ -247,8 +255,10 @@ pub enum RouteError {
         /// The longest the setting takes.
         longest: Duration,
     },
-    /// A static files mount path that does not start with `/`, or holds a parameter or an empty segment.
-    #[error("the mount path `{path}` must start with `/` and hold no parameter or empty segment")]
+    /// A static files mount path that does not start with `/`, or holds a parameter, an empty segment or an invalid percent escape.
+    #[error(
+        "the mount path `{path}` must start with `/` and hold no parameter, empty segment or invalid percent escape"
+    )]
     InvalidMountPath {
         /// The route's path, prefix included.
         path: String,

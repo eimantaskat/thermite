@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 
 use super::{Content, named_values};
 use crate::parse::{
-    InputError, InputLimits, PartValue, TooManyPairs, decode_latin1, parse_multipart, parse_query,
+    Expected, InputError, InputLimits, PairsError, PartValue, TextPart, parse_multipart,
+    parse_query,
 };
 use crate::schema::{Field, Schema, UnknownFields};
 use crate::upload::{UploadedFile, without_index};
@@ -42,7 +43,7 @@ impl FormValue {
     }
 }
 
-// the declared fields as an object, and the files their markers stand for; like Starlette, a body of another content type is an empty form
+// the declared fields as an object, and the files their markers stand for
 pub(super) fn form_input(
     schema: &Schema,
     body: &Bytes,
@@ -51,11 +52,19 @@ pub(super) fn form_input(
 ) -> Result<(Value, Vec<UploadedFile>), InputError> {
     let fields = schema.fields().unwrap_or_default();
     let unknown_fields = schema.on_unknown_fields();
+    // an empty body is no body, whatever its content type says
+    if body.is_empty() {
+        return Ok((Value::Object(Map::new()), Vec::new()));
+    }
     match content {
         Content::Form => {
-            let text = decode_latin1(body);
-            let pairs = parse_query(&text, limits.form_field_limit())
-                .map_err(|TooManyPairs| InputError::TooManyFields(limits.form_field_limit()))?;
+            let text =
+                std::str::from_utf8(body).map_err(|_| InputError::InvalidUtf8(TextPart::Form))?;
+            let limit = limits.form_field_limit();
+            let pairs = parse_query(text, limit).map_err(|error| match error {
+                PairsError::TooMany => InputError::TooManyFields(limit),
+                PairsError::Encoding(error) => InputError::encoding(error, TextPart::Form),
+            })?;
             // the same limit as a multipart text field, counted in UTF-8 bytes once decoded
             if pairs
                 .iter()
@@ -101,7 +110,7 @@ pub(super) fn form_input(
             };
             Ok((object(fields, unknown_fields, &pairs, &part_reading), files))
         }
-        Content::Json | Content::Other => Ok((Value::Object(Map::new()), Vec::new())),
+        Content::Json | Content::Other => Err(InputError::UnsupportedMediaType(Expected::Form)),
     }
 }
 

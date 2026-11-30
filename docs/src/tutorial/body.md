@@ -50,6 +50,7 @@ answers:
 ```
 
 Thermite reads the body as JSON, checks it against the model, and only then builds the `Item` and calls the handler.
+The request says it is JSON with `Content-Type: application/json`, which `curl --json` sends and a browser's `fetch` sends when its `headers` say so; a body without it answers 415 `{"detail": "Unsupported Media Type. Expected application/json."}`, and an empty body is a missing one.
 A body that doesn't fit is answered with every problem at once:
 
 ```json

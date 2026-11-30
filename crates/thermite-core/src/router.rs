@@ -5,6 +5,7 @@ mod path;
 mod table;
 mod urls;
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
@@ -20,7 +21,7 @@ use crate::description::{
 };
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::http_error::HttpError;
-use crate::parse::{InputError, InputLimits, check_single_headers};
+use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
 use crate::schema::Schema;
@@ -34,7 +35,7 @@ use crate::websocket::{
 use check::{Checked, Inputs, check_description};
 use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
 use mount::Mount;
-use path::PathPattern;
+use path::{PathPattern, decode_segments};
 use table::{Lookup, RouteTable};
 pub use urls::{RouteUrls, UrlForError};
 
@@ -356,10 +357,16 @@ impl Router {
         if let Err(error) = check_single_headers(request.headers()) {
             return Dispatch::Respond(malformed(error));
         }
+        let segments = match decode_segments(request.uri().path()) {
+            Ok(segments) => segments,
+            Err(error) => {
+                return Dispatch::Respond(malformed(InputError::encoding(error, TextPart::Path)));
+            }
+        };
         if is_handshake(request) {
-            return self.dispatch_websocket(request);
+            return self.dispatch_websocket(request, &segments);
         }
-        match self.routes.lookup(request.method(), request.uri().path()) {
+        match self.routes.lookup(request.method(), &segments) {
             Lookup::Found {
                 value: route,
                 parameters,
@@ -386,9 +393,9 @@ impl Router {
                 }
             }
             Lookup::MethodNotAllowed { allowed } => self
-                .dispatch_files(request)
+                .dispatch_files(&segments)
                 .unwrap_or_else(|| Dispatch::Respond(method_not_allowed(&allowed))),
-            Lookup::NotFound => self.dispatch_files(request).unwrap_or_else(|| {
+            Lookup::NotFound => self.dispatch_files(&segments).unwrap_or_else(|| {
                 Dispatch::Respond(
                     HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response(),
                 )
@@ -396,24 +403,20 @@ impl Router {
         }
     }
 
-    fn dispatch_files(&self, request: &Request) -> Option<Dispatch<'_>> {
-        let path = request.uri().path();
+    fn dispatch_files(&self, segments: &[Cow<'_, str>]) -> Option<Dispatch<'_>> {
         self.mounts
             .iter()
-            .find_map(|mount| mount.find(path))
+            .find_map(|mount| mount.find(segments))
             .map(|(files, relative)| Dispatch::Files(files, relative))
     }
 
-    // whatever keeps a WebSocket from being accepted answers 403, as uvicorn does
-    fn dispatch_websocket(&self, request: &Request) -> Dispatch<'_> {
+    // whatever keeps a routed WebSocket from being accepted answers 403, as uvicorn does
+    fn dispatch_websocket(&self, request: &Request, segments: &[Cow<'_, str>]) -> Dispatch<'_> {
         let key = match check_handshake(request) {
             Ok(key) => key,
             Err(invalid) => return Dispatch::Respond(invalid.into_response()),
         };
-        match self
-            .websockets
-            .lookup(request.method(), request.uri().path())
-        {
+        match self.websockets.lookup(request.method(), segments) {
             Lookup::Found {
                 value: route,
                 parameters,
@@ -457,7 +460,10 @@ impl Router {
         if !self.has_body_limits || is_handshake_head(&head.method, &head.headers) {
             return None;
         }
-        match self.routes.lookup(&head.method, head.uri.path()) {
+        let Ok(segments) = decode_segments(head.uri.path()) else {
+            return None;
+        };
+        match self.routes.lookup(&head.method, &segments) {
             Lookup::Found { value: route, .. } => route.body_limit,
             Lookup::MethodNotAllowed { .. } | Lookup::NotFound => None,
         }

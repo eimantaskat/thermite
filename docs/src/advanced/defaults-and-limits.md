@@ -103,19 +103,20 @@ The same kind of refusal answers the same status wherever it happens:
 
 | Status | When |
 | --- | --- |
-| 400 | The request is malformed: a body that fails while it is read, a second `Cookie` or `Authorization` header, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key |
+| 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization` or `Content-Type` header, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key |
 | 401 | A [security scheme](../tutorial/security.md) finds no credentials, or finds them sent more than once, or a static file can't be read for lack of permission, as in Starlette |
-| 403 | A WebSocket handshake is refused, its parameters failing validation or its query past the query parameter limit included, as uvicorn answers |
+| 403 | A WebSocket handshake is refused, its parameters failing validation or its query past the query parameter limit or not decoding included, as uvicorn answers; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
 | 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD |
 | 408 | The body is slower to arrive than the body read timeout |
 | 413 | The body, a multipart field or a file is larger than its limit |
 | 414 | The request target is longer than the limit |
+| 415 | A body is sent without a `Content-Type`, or under one the route doesn't read: JSON (`application/json` or `+json`, in UTF-8) for a JSON body, urlencoded (in UTF-8) or multipart for a form; `{"detail": "Unsupported Media Type. Expected application/json."}` names what the route reads |
 | 416 | A range starts past the end of a static file |
 | 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON, a JSON object repeating a key, a single value sent more than once, and a field or query parameter its model doesn't have included |
 | 431 | The headers are more or larger than the limit |
 | 503 | The app is slower to answer than the request timeout |
 
-A body sent under a media type the route doesn't read answers 422 rather than 415, as in FastAPI: a JSON route validates it as text, and a form route reads it as an empty form.
+An empty body is no body whatever its `Content-Type`: a JSON body is missing (422), and a form is empty.
 
 ## A value given twice
 
@@ -126,7 +127,7 @@ A single value given more than once is refused wherever it is, rather than one o
 | --- | --- |
 | Query, header or cookie parameter, urlencoded or multipart form field | 422 `multiple_values`, with every value sent as its `input`, even an empty one |
 | A key of a JSON object in the body | 422 `json_invalid`, at the repeated key, with `duplicate key` as its `error` |
-| A second `Cookie` or `Authorization` header | 400, on any request the router answers, before the route is looked up |
+| A second `Cookie`, `Authorization` or `Content-Type` header | 400, on any request the router answers, before the route is looked up |
 | An API key in the query, a header or a cookie | 401, even for an optional scheme |
 
 Starlette takes the last query parameter, form field and cookie of a name, the first header, and only the first `Cookie` header; a JSON object's last key wins in Python.

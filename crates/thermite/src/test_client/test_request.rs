@@ -105,7 +105,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
-    /// Sends `body` as it is, with no `Content-Type` unless one is set as a header.
+    /// Sends `body` as it is, with no `Content-Type` unless one is set as a header; a route reading a body answers a body without one with 415.
     #[must_use]
     pub fn body(mut self, body: impl Into<Bytes>) -> Self {
         self.body = Ok(body.into());

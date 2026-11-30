@@ -130,6 +130,7 @@ async fn a_derived_model_reads_what_serde_deserializes() -> TestResult {
 
     let response = client
         .post(server.url("/orders?dry-run=true"))
+        .header("content-type", "application/json")
         .body(r#"{"itemName": "anvil"}"#)
         .send()
         .await?;
@@ -242,11 +243,13 @@ async fn a_model_inside_itself_validates_at_every_depth() -> TestResult {
 
     let counted = client
         .post(server.url("/comments"))
+        .header("content-type", "application/json")
         .body(thread)
         .send()
         .await?;
     let rejected = client
         .post(server.url("/comments"))
+        .header("content-type", "application/json")
         .body(broken)
         .send()
         .await?;

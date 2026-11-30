@@ -1,25 +1,38 @@
 use std::borrow::Cow;
 
-// lenient like Python's urllib.parse.unquote: bad escapes stay as they are, bad UTF-8 becomes U+FFFD
-pub(crate) fn percent_decode(text: &str) -> Cow<'_, str> {
+// why percent-encoded text could not be decoded
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EncodingError {
+    // a `%` not followed by two hex digits
+    InvalidEscape,
+    InvalidUtf8,
+}
+
+// stricter than Python's urllib.parse.unquote, which keeps a bad escape as it is and turns bad UTF-8 into U+FFFD
+pub(crate) fn percent_decode(text: &str) -> Result<Cow<'_, str>, EncodingError> {
     if !text.contains('%') {
-        return Cow::Borrowed(text);
+        return Ok(Cow::Borrowed(text));
     }
     let mut decoded = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((&byte, tail)) = rest.split_first() {
-        if byte == b'%'
-            && let [high, low, after @ ..] = tail
-            && let (Some(high), Some(low)) = (hex_value(*high), hex_value(*low))
-        {
-            decoded.push((high << 4) | low);
-            rest = after;
-        } else {
+        if byte != b'%' {
             decoded.push(byte);
             rest = tail;
+            continue;
         }
+        let [high, low, after @ ..] = tail else {
+            return Err(EncodingError::InvalidEscape);
+        };
+        let (Some(high), Some(low)) = (hex_value(*high), hex_value(*low)) else {
+            return Err(EncodingError::InvalidEscape);
+        };
+        decoded.push((high << 4) | low);
+        rest = after;
     }
-    Cow::Owned(String::from_utf8_lossy(&decoded).into_owned())
+    String::from_utf8(decoded)
+        .map(Cow::Owned)
+        .map_err(|_| EncodingError::InvalidUtf8)
 }
 
 // Python's urllib.parse.quote: UTF-8 bytes other than letters, digits, `_.-~` and `safe` become %XX
@@ -83,29 +96,60 @@ mod tests {
     }
 
     #[test]
-    fn keeps_malformed_escapes_as_they_are() {
-        assert_eq!(percent_decode("100%"), "100%");
-        assert_eq!(percent_decode("%zz%4"), "%zz%4");
-        assert_eq!(percent_decode("%+1"), "%+1");
-        assert_eq!(percent_decode("%FF"), "\u{FFFD}");
+    fn refuses_a_percent_sign_without_two_hex_digits() {
+        for text in ["100%", "%4", "%zz", "%+1", "%4g", "a%%20", "%\u{e9}9"] {
+            assert_eq!(
+                percent_decode(text),
+                Err(EncodingError::InvalidEscape),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_escapes_that_decode_to_invalid_utf8() {
+        for text in ["%FF", "%C3", "caf%C3%28", "%ED%A0%80"] {
+            assert_eq!(
+                percent_decode(text),
+                Err(EncodingError::InvalidUtf8),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_escapes_in_either_case() {
+        assert_eq!(
+            percent_decode("caf%c3%a9%2F%2f"),
+            Ok(Cow::Borrowed("café//"))
+        );
     }
 
     proptest! {
         #[test]
         fn decoding_reverses_encoding_with_nothing_safe(text in any::<String>()) {
             let encoded = percent_encode(&text, "");
-            prop_assert_eq!(percent_decode(&encoded), text.as_str());
+            prop_assert_eq!(percent_decode(&encoded), Ok(Cow::Borrowed(text.as_str())));
         }
 
         #[test]
         fn decoding_reverses_percent_encoding(text in any::<String>()) {
             let encoded = encode_every_byte(&text);
-            prop_assert_eq!(percent_decode(&encoded), text);
+            prop_assert_eq!(percent_decode(&encoded), Ok(Cow::Borrowed(text.as_str())));
         }
 
         #[test]
         fn text_without_escapes_is_borrowed_unchanged(text in "[^%]*") {
-            prop_assert!(matches!(percent_decode(&text), Cow::Borrowed(borrowed) if borrowed == text));
+            prop_assert!(matches!(percent_decode(&text), Ok(Cow::Borrowed(borrowed)) if borrowed == text));
+        }
+
+        #[test]
+        fn a_percent_sign_without_two_hex_digits_is_refused(
+            before in "[^%]*",
+            after in "([^0-9A-Fa-f%].?|[0-9A-Fa-f][^0-9A-Fa-f%])?",
+        ) {
+            let text = format!("{before}%{after}");
+            prop_assert_eq!(percent_decode(&text), Err(EncodingError::InvalidEscape));
         }
     }
 }

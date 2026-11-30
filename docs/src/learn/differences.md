@@ -27,13 +27,15 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 - Text from the path, the query, a header, a cookie or a form is read with JSON's grammar for numbers, so `+4`, `04`, ` 4` and, for an integer, `4.0` answer 422, where Pydantic trims the text and reads them. [Query parameters](../tutorial/query-params.md#booleans-and-numbers)
 - A boolean read from text is `true`, `false`, `1` or `0`; Pydantic also reads `on`, `yes`, `y`, `t` and their opposites in any case, so an HTML checkbox needs `value="true"`. [Query parameters](../tutorial/query-params.md#booleans-and-numbers), [Form data](../tutorial/request-forms.md)
 - Dates and times are read as RFC 3339 writes them: a `T` between the date and the time, seconds always, a fraction after `.`, an offset of `Z` or `+02:00`. Pydantic also reads a space or `_` for the `T`, a time without seconds, a `,` before the fraction, an offset without its colon, a date alone as a datetime, and a number of seconds since 1970 as a timestamp. `-00:00`, RFC 3339's unknown offset, is refused, where Pydantic reads it as UTC. [Extra data types](../tutorial/extra-data-types.md)
+- A body sent without a `Content-Type`, or under one the route doesn't read, answers 415 naming the media types it reads, where FastAPI answers 422 for a JSON route, validating the body as text, and reads a form route's body as an empty form. A body that says what it is can't be read as something else. JSON or an urlencoded form under a `charset` other than UTF-8 answers 415 too, which FastAPI reads anyway. An empty body is no body whatever its `Content-Type`, as in FastAPI. [Defaults and limits](../advanced/defaults-and-limits.md#one-answer-for-each-kind-of-refusal)
+- A `%` not followed by two hex digits, or escapes that decode to invalid UTF-8, answer 400 in the path, in the query of a route that reads it and in an urlencoded form, where Starlette keeps a bad escape as it is and turns bad UTF-8 into U+FFFD, so two different requests could read as the same text. An urlencoded form that isn't UTF-8 answers 400 too, where Starlette reads it as latin-1. A route or mount path with a bad escape is refused when it is added. [Defaults and limits](../advanced/defaults-and-limits.md#one-answer-for-each-kind-of-refusal)
 - No setting brings the lax mode back.
 
 ## Values given twice
 
 - A single value sent more than once answers 422 `multiple_values`, a type Pydantic doesn't have, for a query, header or cookie parameter or a form field, where Starlette takes the last value, or the first header. Picking one hides a client's mistake, and two parts of a stack picking differently can be used to slip one value past a check. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
 - A JSON body whose object repeats a key answers 422 `json_invalid`, where Python's JSON parser takes the last one. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
-- A second `Cookie` or `Authorization` header answers 400, where Starlette reads only the first, and a security scheme whose API key is sent twice answers 401, even an optional one. A client sends each of these headers once. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
+- A second `Cookie`, `Authorization` or `Content-Type` header answers 400, where Starlette reads only the first, and a security scheme whose API key is sent twice answers 401, even an optional one. A client sends each of these headers once. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
 
 ## Responses
 
@@ -70,7 +72,7 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 - An urlencoded form holds at most 1,000 fields, answered with 400, each value at most 1 MiB, answered with 413, as a multipart one does, and a query string at most 1,000 parameters, answered with 400; Starlette bounds neither. The form, file and query limits are settings of the app, where Starlette's are arguments of `request.form()` that FastAPI never passes. [Defaults and limits](../advanced/defaults-and-limits.md#forms-and-files)
 - There is no `bytes` parameter for a file's content; it is `UploadFile::content`.
 - A form model holding files is listed in the docs under `multipart/form-data`, where FastAPI lists it under `application/x-www-form-urlencoded`, which can't carry a file.
-- A multipart body cut short answers 400, where Starlette reads the parts before the cut. A preamble before the first boundary is skipped, where Starlette refuses it. A filename or field name that isn't UTF-8 isn't read as latin-1, and a `charset` on the request's content type is ignored.
+- A multipart body cut short answers 400, where Starlette reads the parts before the cut. A preamble before the first boundary is skipped, where Starlette refuses it. A filename, a field name or a text field that isn't UTF-8 isn't read as latin-1 (a text field answers 400), and a `charset` on the request's content type is ignored.
 
 ## Middleware
 
@@ -125,7 +127,7 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 
 - A handler's doc comment is its description as a docstring is in FastAPI, but nothing cuts it short as a `\f` does a docstring; `description = "..."` replaces it. A handler is marked deprecated with Rust's `#[deprecated]`, not a `deprecated` setting. [Route settings in the docs](../tutorial/path-operation-configuration.md)
 - A tag described twice with `App::tag` is listed once, the second replacing the first, where FastAPI lists both entries of `openapi_tags`. [Metadata and docs URLs](../tutorial/metadata.md#metadata-for-tags)
-- The docs list some answers FastAPI leaves out, read from the types: the 413 of every route reading a body, and the 401 of a route needing credentials.
+- The docs list some answers FastAPI leaves out, read from the types: the 413 and 415 of every route reading a body, and the 401 of a route needing credentials.
 
 ## Testing
 

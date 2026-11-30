@@ -5,7 +5,7 @@ use futures_util::FutureExt;
 use http::header::CONTENT_TYPE;
 
 use super::decode_latin1;
-use super::error::InputError;
+use super::error::{InputError, TextPart};
 use super::limits::InputLimits;
 use crate::upload::UploadedFile;
 
@@ -58,7 +58,10 @@ pub(crate) fn parse_multipart(
             None if content.len() > limits.field_size_limit() => {
                 return Err(InputError::FieldTooLarge(limits.field_size_limit()));
             }
-            None => PartValue::Text(decode_text(&content)),
+            None => PartValue::Text(
+                String::from_utf8(content.into())
+                    .map_err(|_| InputError::InvalidUtf8(TextPart::Form))?,
+            ),
         };
         parts.push((name, value));
     }
@@ -75,14 +78,6 @@ fn ready<T>(future: impl Future<Output = multer::Result<T>>) -> Result<T, InputE
         }
         // multer waits only on the stream, which holds the whole body and then ends
         None => Err(InputError::InvalidMultipart),
-    }
-}
-
-// like Starlette, text that is not UTF-8 is read as latin-1
-fn decode_text(content: &[u8]) -> String {
-    match std::str::from_utf8(content) {
-        Ok(text) => text.to_owned(),
-        Err(_) => decode_latin1(content).into_owned(),
     }
 }
 
@@ -168,11 +163,24 @@ mod tests {
     }
 
     #[test]
-    fn reads_text_as_utf8_and_falls_back_to_latin1() {
+    fn reads_text_as_utf8_and_refuses_text_that_is_not() {
         let name = text("name");
-        let parts = parse(&[(&[&name], "žė".as_bytes()), (&[&name], b"\xff\xfe")]).unwrap();
+        let parts = parse(&[(&[&name], "žė".as_bytes())]).unwrap();
         assert_eq!(parts[0].1, PartValue::Text("žė".to_owned()));
-        assert_eq!(parts[1].1, PartValue::Text("ÿþ".to_owned()));
+        assert_eq!(
+            parse(&[(&[&name], "a".as_bytes()), (&[&name], b"\xff\xfe")]),
+            Err(InputError::InvalidUtf8(TextPart::Form))
+        );
+    }
+
+    #[test]
+    fn keeps_a_file_that_is_not_utf8_as_it_was_sent() {
+        let upload = file("file", "a.bin");
+        let parts = parse(&[(&[&upload], b"\xff\xfe")]).unwrap();
+        assert_eq!(
+            as_file(&parts[0].1).unwrap().content().as_ref(),
+            b"\xff\xfe"
+        );
     }
 
     #[test]

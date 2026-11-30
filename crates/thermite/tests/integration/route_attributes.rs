@@ -291,7 +291,7 @@ async fn documents_the_status_and_responses_the_attribute_lists() -> TestResult 
     let created = responses("/items", "post");
     let deleted = responses("/items/{item_id}", "delete");
     let listed = responses("/items", "get");
-    assert_eq!(statuses(&created), ["201", "413", "422"]);
+    assert_eq!(statuses(&created), ["201", "413", "415", "422"]);
     assert_eq!(
         created["201"]["content"]["application/json"]["schema"],
         json!({"$ref": "#/components/schemas/Item"})

@@ -118,11 +118,13 @@ async fn validates_each_value_of_a_map_and_each_item_of_a_set() -> TestResult {
 
     let stored = client
         .post("/inventory")
+        .header("content-type", "application/json")
         .body(r#"{"counts": {"bolts": 12, "nuts": 3}, "labels": ["steel", "steel"], "serials": [18446744073709551615]}"#)
         .send()
         .await?;
     let invalid = client
         .post("/inventory")
+        .header("content-type", "application/json")
         .body(r#"{"counts": {"bolts": -1}, "labels": "steel"}"#)
         .send()
         .await?;

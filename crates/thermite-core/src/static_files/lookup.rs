@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -8,7 +7,7 @@ const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
 // `None` for a path climbing out of the directory or naming no plain file, which is a 404
 pub(crate) fn relative_path<'path>(
-    segments: impl IntoIterator<Item = Cow<'path, str>>,
+    segments: impl IntoIterator<Item = &'path str>,
 ) -> Option<PathBuf> {
     let mut path = PathBuf::new();
     let mut depth = 0_usize;
@@ -89,7 +88,7 @@ mod tests {
     use super::*;
 
     fn relative(path: &str) -> Option<PathBuf> {
-        relative_path(path.split('/').map(Cow::Borrowed))
+        relative_path(path.split('/'))
     }
 
     #[test]
@@ -114,12 +113,9 @@ mod tests {
 
     #[test]
     fn splits_a_segment_holding_an_encoded_slash() {
-        let segments = [
-            Cow::Borrowed("css"),
-            Cow::Owned("..%2F..".replace("%2F", "/")),
-        ];
+        let decoded = "..%2F..".replace("%2F", "/");
 
-        assert_eq!(relative_path(segments), None);
+        assert_eq!(relative_path(["css", decoded.as_str()]), None);
     }
 
     #[cfg(windows)]

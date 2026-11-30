@@ -27,6 +27,7 @@ async fn reads_rfc_3339_dates_and_any_uuid_form_into_chrono_and_uuid_types() -> 
 
     let booked = client
         .post("/bookings")
+        .header("content-type", "application/json")
         .body(
             json!({
                 "id": "{A8098C1A-F86E-11DA-BD1A-00112444BE1E}",
@@ -86,6 +87,7 @@ async fn refuses_dates_chrono_reads_but_rfc_3339_does_not() -> TestResult {
 
     let accepted = client
         .post("/bookings")
+        .header("content-type", "application/json")
         .body(valid.to_string())
         .send()
         .await?;
@@ -96,6 +98,7 @@ async fn refuses_dates_chrono_reads_but_rfc_3339_does_not() -> TestResult {
 
         let refused = client
             .post("/bookings")
+            .header("content-type", "application/json")
             .body(booking.to_string())
             .send()
             .await?;
@@ -140,6 +143,7 @@ async fn answers_pydantic_errors_for_dates_and_uuids() -> TestResult {
         .await?;
     let invalid = client
         .post("/bookings")
+        .header("content-type", "application/json")
         .body(
             json!({
                 "id": "a8098c1a",
@@ -234,6 +238,7 @@ async fn reads_a_uuid_alike_through_serde_and_through_validation() -> TestResult
     for (form, valid) in forms {
         let decoded = client
             .post("/tagged")
+            .header("content-type", "application/json")
             .body(json!({ "id": form }).to_string())
             .send()
             .await?;

@@ -5,7 +5,7 @@ use http::Method;
 
 use crate::route_error::RouteError;
 
-use super::path::{self, PathParameters, PathPattern, Segment};
+use super::path::{PathParameters, PathPattern, Segment};
 
 // knows methods and paths only, so routing never depends on what is stored per route
 pub(crate) struct RouteTable<T> {
@@ -52,9 +52,9 @@ impl Node {
     }
 
     // a literal is tried before the parameter, so matching patterns come most specific first
-    fn find<'node, 'path, Found>(
+    fn find<'node, 'segment, Found>(
         &'node self,
-        mut segments: impl Iterator<Item = Cow<'path, str>> + Clone,
+        mut segments: impl Iterator<Item = &'segment str> + Clone,
         visit: &mut impl FnMut(&'node [usize]) -> Option<Found>,
     ) -> Option<Found> {
         let Some(segment) = segments.next() else {
@@ -65,7 +65,7 @@ impl Node {
             };
         };
         self.literals
-            .binary_search_by(|(literal, _)| literal.as_str().cmp(&segment))
+            .binary_search_by(|(literal, _)| literal.as_str().cmp(segment))
             .ok()
             .and_then(|index| self.literals[index].1.find(segments.clone(), visit))
             .or_else(|| {
@@ -142,18 +142,22 @@ impl<T> RouteTable<T> {
             .map(|entry| (&entry.method, &entry.pattern, &entry.value))
     }
 
-    pub(crate) fn lookup<'path>(&self, method: &Method, path: &'path str) -> Lookup<'_, 'path, T> {
-        let segments = path::decoded_segments(path);
-
-        let found = self.root.find(segments.clone(), &mut |indices| {
-            // an explicit HEAD route beats the GET fallback, which hyper answers without the body
-            self.entries_at(indices)
-                .find(|entry| entry.method == method)
-                .or_else(|| {
-                    self.entries_at(indices)
-                        .find(|entry| *method == Method::HEAD && entry.method == Method::GET)
-                })
-        });
+    pub(crate) fn lookup<'path>(
+        &self,
+        method: &Method,
+        segments: &[Cow<'path, str>],
+    ) -> Lookup<'_, 'path, T> {
+        let found = self
+            .root
+            .find(segments.iter().map(AsRef::as_ref), &mut |indices| {
+                // an explicit HEAD route beats the GET fallback, which hyper answers without the body
+                self.entries_at(indices)
+                    .find(|entry| entry.method == method)
+                    .or_else(|| {
+                        self.entries_at(indices)
+                            .find(|entry| *method == Method::HEAD && entry.method == Method::GET)
+                    })
+            });
         if let Some(entry) = found {
             return Lookup::Found {
                 value: &entry.value,
@@ -162,11 +166,12 @@ impl<T> RouteTable<T> {
         }
 
         let mut allowed = Vec::new();
-        self.root.find(segments, &mut |indices| {
-            self.entries_at(indices)
-                .for_each(|entry| allow(&mut allowed, &entry.method));
-            None::<()>
-        });
+        self.root
+            .find(segments.iter().map(AsRef::as_ref), &mut |indices| {
+                self.entries_at(indices)
+                    .for_each(|entry| allow(&mut allowed, &entry.method));
+                None::<()>
+            });
         if allowed.is_empty() {
             Lookup::NotFound
         } else {
@@ -207,6 +212,13 @@ mod tests {
 
     use super::*;
     use crate::parse::encode_every_byte;
+    use crate::router::path;
+
+    impl<T> RouteTable<T> {
+        fn lookup_path<'path>(&self, method: &Method, path: &'path str) -> Lookup<'_, 'path, T> {
+            self.lookup(method, &path::decode_segments(path).unwrap())
+        }
+    }
 
     fn table(routes: &[(Method, &str)]) -> RouteTable<String> {
         let mut table = RouteTable::new();
@@ -223,14 +235,14 @@ mod tests {
     }
 
     fn found(table: &RouteTable<String>, method: &Method, path: &str) -> Option<String> {
-        match table.lookup(method, path) {
+        match table.lookup_path(method, path) {
             Lookup::Found { value, .. } => Some(value.clone()),
             _ => None,
         }
     }
 
     fn match_path(pattern: &str, path: &str) -> Option<HashMap<String, String>> {
-        match table(&[(Method::GET, pattern)]).lookup(&Method::GET, path) {
+        match table(&[(Method::GET, pattern)]).lookup_path(&Method::GET, path) {
             Lookup::Found { parameters, .. } => Some(
                 parameters
                     .iter()
@@ -348,7 +360,7 @@ mod tests {
         let table = table(&[(Method::GET, "/items/{id}")]);
 
         assert!(matches!(
-            table.lookup(&Method::GET, "/items/a%20b"),
+            table.lookup_path(&Method::GET, "/items/a%20b"),
             Lookup::Found { parameters, .. } if parameters.get("id") == Some("a b")
         ));
     }
@@ -362,11 +374,11 @@ mod tests {
         ]);
 
         assert!(matches!(
-            table.lookup(&Method::POST, "/items/all"),
+            table.lookup_path(&Method::POST, "/items/all"),
             Lookup::MethodNotAllowed { allowed } if allowed == [Method::GET, Method::HEAD]
         ));
         assert!(matches!(
-            table.lookup(&Method::GET, "/users"),
+            table.lookup_path(&Method::GET, "/users"),
             Lookup::NotFound
         ));
     }
@@ -477,7 +489,7 @@ mod tests {
                 .map(|segment| matches!(segment, Segment::Parameter(_)))
                 .collect::<Vec<_>>()
         });
-        let segments: Vec<_> = path::decoded_segments(path).collect();
+        let segments = path::decode_segments(path).unwrap();
         let matching: Vec<_> = sorted
             .into_iter()
             .filter(|(_, pattern)| pattern_matches(pattern, &segments))
@@ -501,7 +513,7 @@ mod tests {
             Some((candidate, pattern)) => format!(
                 "{candidate} {} {:?}",
                 pattern.as_str(),
-                pattern.parameters(segments.iter().cloned())
+                pattern.parameters(&segments)
             ),
             None if matching.is_empty() => "404".to_owned(),
             None => {
@@ -515,7 +527,7 @@ mod tests {
     }
 
     fn looked_up(table: &RouteTable<String>, method: &Method, path: &str) -> String {
-        match table.lookup(method, path) {
+        match table.lookup_path(method, path) {
             Lookup::Found { value, parameters } => format!("{value} {parameters:?}"),
             Lookup::MethodNotAllowed { allowed } => format!("405 {allowed:?}"),
             Lookup::NotFound => "404".to_owned(),

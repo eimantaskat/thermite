@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use http::HeaderMap;
-use http::header::{AUTHORIZATION, COOKIE};
+use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
 
 use super::InputError;
 
@@ -15,7 +15,11 @@ pub(crate) fn decode_latin1(bytes: &[u8]) -> Cow<'_, str> {
 
 // HTTP/1.1 sends each of these once, so a second one is refused rather than one picked
 pub(crate) fn check_single_headers(headers: &HeaderMap) -> Result<(), InputError> {
-    for (name, shown) in [(COOKIE, "Cookie"), (AUTHORIZATION, "Authorization")] {
+    for (name, shown) in [
+        (COOKIE, "Cookie"),
+        (AUTHORIZATION, "Authorization"),
+        (CONTENT_TYPE, "Content-Type"),
+    ] {
         if headers.get_all(name).iter().nth(1).is_some() {
             return Err(InputError::RepeatedHeader(shown));
         }
@@ -39,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_second_cookie_or_authorization_header() {
+    fn refuses_a_second_cookie_authorization_or_content_type_header() {
         assert_eq!(
             check_single_headers(&headers(&[("cookie", "a=1"), ("cookie", "b=2")])),
             Err(InputError::RepeatedHeader("Cookie"))
@@ -51,6 +55,13 @@ mod tests {
             ])),
             Err(InputError::RepeatedHeader("Authorization"))
         );
+        assert_eq!(
+            check_single_headers(&headers(&[
+                ("content-type", "application/json"),
+                ("content-type", "application/json")
+            ])),
+            Err(InputError::RepeatedHeader("Content-Type"))
+        );
     }
 
     #[test]
@@ -58,6 +69,7 @@ mod tests {
         let once = headers(&[
             ("cookie", "a=1; a=2"),
             ("authorization", "Bearer a"),
+            ("content-type", "application/json"),
             ("accept", "text/html"),
             ("accept", "application/json"),
         ]);
