@@ -31,6 +31,7 @@ mod route_limits;
 mod routers;
 mod schema_types;
 mod security;
+mod security_headers;
 mod security_schemes;
 mod security_scopes;
 mod state;

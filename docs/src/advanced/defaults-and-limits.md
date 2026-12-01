@@ -105,6 +105,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
 | Whether [static files](../tutorial/static-files.md#hidden-files) whose name starts with a dot are served | No, a 404; `.well-known` at the top of the directory is | `StaticFiles::serve_hidden_files` |
 | `X-Content-Type-Options` on a static file or a `FileResponse` | `nosniff` | Fixed |
+| Headers [`SecurityHeadersMiddleware`](middleware.md#the-middleware-thermite-provides) adds, when a response doesn't have them | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` | `SecurityHeadersMiddleware::content_type_options`, `frame_options`, `referrer_policy` |
 | Pages a browser may open a [WebSocket](websockets.md#which-pages-may-connect) from | The same origin; a handshake without `Origin` passes | `App::websocket_origins`, `Router::websocket_origins`, `Route::websocket_origins` |
 | Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` |
 | Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed; past it, `TestRequestError::TooManyRedirects` |

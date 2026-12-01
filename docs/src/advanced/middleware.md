@@ -58,7 +58,18 @@ These are Starlette's, as FastAPI's page on advanced middleware lists them, besi
 - `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443. The redirect is built from the `Host` header, so it takes the same host patterns and answers any other host's plain request, or one with no `Host` header, with the same 400, where Starlette's would send the client to whichever host it named; `*` redirects any host that a `Host` header names. A request already over `https` passes whatever its host, so `TrustedHostMiddleware` with the same patterns checks those.
 
 Both run on WebSocket handshakes too.
-The middleware added last runs first, so here the host is checked before the redirect, which also lets `TrustedHostMiddleware` send a bare host to its `www.` form before `HttpsRedirectMiddleware` would refuse it: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
+
+`SecurityHeadersMiddleware`, which Starlette doesn't have, adds three headers that tell a browser to treat the app's responses more strictly:
+
+- `X-Content-Type-Options: nosniff`, so a browser uses the `Content-Type` as given instead of guessing one.
+- `X-Frame-Options: DENY`, so no page, the app's own included, can show the app's pages in a frame.
+- `Referrer-Policy: no-referrer`, so a browser following a link out of the app doesn't tell the other site which URL it came from.
+
+A header the response already has is kept, so a route that is meant to be framed can answer with its own `X-Frame-Options: SAMEORIGIN`. `.frame_options(Some(FrameOptions::SameOrigin))` and `.referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin))` change a value for every route, and `None`, or `.content_type_options(false)`, sends none.
+It runs on what the middleware after it and the app answer, their 400s, 404s and 422s included, so it is added last to run first.
+Answers the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or 503 when a timeout runs out, or the 500 for a handler that panicked.
+
+The middleware added last runs first, so here the security headers wrap everything, and the host is checked before the redirect, which also lets `TrustedHostMiddleware` send a bare host to its `www.` form before `HttpsRedirectMiddleware` would refuse it: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
 `cargo run -p docs_src --bin provided_middleware` runs this app.
 Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddleware` needs the gateway among the [trusted proxies](behind-a-proxy.md#the-clients-address-and-scheme) to know a request was `https`; often the gateway does the redirect itself.
 

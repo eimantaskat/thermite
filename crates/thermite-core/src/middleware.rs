@@ -9,6 +9,7 @@ mod cors;
 mod gzip;
 mod host_patterns;
 mod https_redirect;
+mod security_headers;
 mod trusted_host;
 mod vary;
 
@@ -16,6 +17,7 @@ pub use cors::{CorsMiddleware, CorsMiddlewareBuilder, InvalidCors};
 pub use gzip::GZipMiddleware;
 pub use host_patterns::InvalidHostPattern;
 pub use https_redirect::HttpsRedirectMiddleware;
+pub use security_headers::{FrameOptions, ReferrerPolicy, SecurityHeadersMiddleware};
 pub use trusted_host::TrustedHostMiddleware;
 
 /// Code that runs around every request, like a FastAPI `http` middleware.

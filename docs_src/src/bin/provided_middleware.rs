@@ -1,6 +1,9 @@
 use std::error::Error;
 
-use thermite::{App, HttpsRedirectMiddleware, Server, TrustedHostMiddleware, get, routes};
+use thermite::{
+    App, HttpsRedirectMiddleware, SecurityHeadersMiddleware, Server, TrustedHostMiddleware, get,
+    routes,
+};
 
 #[get("/")]
 async fn main_page() -> &'static str {
@@ -13,6 +16,7 @@ fn app() -> Result<App, Box<dyn Error>> {
     let app = App::new()
         .middleware(HttpsRedirectMiddleware::new(hosts)?)
         .middleware(TrustedHostMiddleware::new(hosts)?)
+        .middleware(SecurityHeadersMiddleware::new())
         .routes(routes![main_page])?;
     Ok(app)
 }
@@ -28,7 +32,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 // the page describes these answers
 #[cfg(test)]
 mod tests {
-    use thermite::http::header::{HOST, LOCATION};
+    use thermite::http::header::{
+        HOST, LOCATION, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    };
     use thermite::{StatusCode, TestClient};
 
     use super::*;
@@ -48,12 +54,27 @@ mod tests {
             .await?;
 
         assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(refused.headers()[X_FRAME_OPTIONS], "DENY");
         assert_eq!(refused.text()?, "Invalid host header");
         assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(
             redirected.headers()[LOCATION],
             "https://api.example.com:8000/?q=1"
         );
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn adds_the_security_headers_to_what_the_app_answers() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let response = client.get("/").header(HOST, "example.com").send().await?;
+
+        assert_eq!(response.text()?, "Hello World");
+        assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(response.headers()[X_FRAME_OPTIONS], "DENY");
+        assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
         client.stop().await;
         Ok(())
     }
