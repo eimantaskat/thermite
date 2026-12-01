@@ -1,9 +1,11 @@
-use http::header::{HOST, LOCATION};
+use std::time::Duration;
+
+use http::header::{HOST, LOCATION, STRICT_TRANSPORT_SECURITY};
 use serde::Deserialize;
 use thermite::{
-    ApiServer, App, Error, HttpsRedirectMiddleware, InvalidHostPattern, Model, Path, RequestInfo,
-    StatusCode, TestClient, TestWebSocketError, TrustedHostMiddleware, TrustedProxies, Value,
-    WebSocket, WebSocketDisconnect, get, routes, websocket,
+    ApiServer, App, Error, Hsts, HttpsRedirectMiddleware, InvalidHostPattern, InvalidHsts, Model,
+    Path, RequestInfo, StatusCode, TestClient, TestWebSocketError, TrustedHostMiddleware,
+    TrustedProxies, Value, WebSocket, WebSocketDisconnect, get, routes, websocket,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -249,8 +251,9 @@ async fn https_redirect_answers_400_to_a_host_it_does_not_list_websockets_includ
 
 #[tokio::test]
 async fn https_redirect_lets_through_what_a_trusted_proxy_says_is_https() -> TestResult {
+    let hsts = Hsts::new(Duration::from_hours(1));
     let server = RunningServer::start_with(
-        app()?.middleware(HttpsRedirectMiddleware::new(["127.0.0.1"])?),
+        app()?.middleware(HttpsRedirectMiddleware::new(["127.0.0.1"])?.hsts(hsts)),
         |server| server.with_trusted_proxies(TrustedProxies::any()),
     )
     .await?;
@@ -266,6 +269,65 @@ async fn https_redirect_lets_through_what_a_trusted_proxy_says_is_https() -> Tes
     let plain = client.get(server.url("/items/5")).send().await?;
 
     assert_eq!(secure.status(), StatusCode::OK);
+    assert_eq!(secure.headers()[STRICT_TRANSPORT_SECURITY], "max-age=3600");
     assert_eq!(plain.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert!(plain.headers().get(STRICT_TRANSPORT_SECURITY).is_none());
     server.stop().await
+}
+
+#[tokio::test]
+async fn https_redirect_sends_hsts_on_what_it_lets_through_only() -> TestResult {
+    let with_hsts = || -> Result<App, Box<dyn std::error::Error>> {
+        let year = Duration::from_hours(365 * 24);
+        let hsts = Hsts::new(year).include_subdomains().preload()?;
+        Ok(app()?.middleware(HttpsRedirectMiddleware::new(["testserver"])?.hsts(hsts)))
+    };
+    let client = TestClient::start(with_hsts()?).await?;
+    let plain = TestClient::start(with_hsts()?)
+        .await?
+        .with_base_url("http://testserver");
+    let expected = "max-age=31536000; includeSubDomains; preload";
+
+    let item = client.get("/items/5").send().await?;
+    let missing = client.get("/users").send().await?;
+    let socket = client.websocket("/rooms/lobby").connect().await?;
+    let redirected = plain.get("/items/5").follow_redirects(false).send().await?;
+    let refused = plain
+        .get("/items/5")
+        .header(HOST, "evil.com")
+        .send()
+        .await?;
+
+    assert_eq!(item.headers()[STRICT_TRANSPORT_SECURITY], expected);
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers()[STRICT_TRANSPORT_SECURITY], expected);
+    assert_eq!(socket.headers()[STRICT_TRANSPORT_SECURITY], expected);
+    assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert!(
+        redirected
+            .headers()
+            .get(STRICT_TRANSPORT_SECURITY)
+            .is_none()
+    );
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert!(refused.headers().get(STRICT_TRANSPORT_SECURITY).is_none());
+    client.stop().await;
+    plain.stop().await;
+    Ok(())
+}
+
+#[test]
+fn hsts_refuses_preload_under_a_year_or_without_subdomains() {
+    let year = Duration::from_hours(365 * 24);
+    let short = Duration::from_secs(365 * 24 * 60 * 60 - 1);
+
+    assert!(Hsts::new(year).include_subdomains().preload().is_ok());
+    assert_eq!(
+        Hsts::new(short).include_subdomains().preload(),
+        Err(InvalidHsts::MaxAgeTooShort { max_age: short })
+    );
+    assert_eq!(
+        Hsts::new(year).preload(),
+        Err(InvalidHsts::SubdomainsNotIncluded)
+    );
 }

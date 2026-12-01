@@ -39,9 +39,10 @@ pub use description::{Parameter, ParameterLocation, ResponseDescription, RouteDe
 pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;
 pub use middleware::{
-    CorsMiddleware, CorsMiddlewareBuilder, FrameOptions, GZipMiddleware, HttpsRedirectMiddleware,
-    InvalidCors, InvalidHostPattern, Middleware, MiddlewareStack, Next, Pipeline, ReferrerPolicy,
-    SecurityHeadersMiddleware, TrustedHostMiddleware,
+    CorsMiddleware, CorsMiddlewareBuilder, FrameOptions, GZipMiddleware, Hsts,
+    HttpsRedirectMiddleware, InvalidCors, InvalidHostPattern, InvalidHsts, Middleware,
+    MiddlewareStack, Next, Pipeline, ReferrerPolicy, SecurityHeadersMiddleware,
+    TrustedHostMiddleware,
 };
 pub use openapi::{ApiServer, Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
 pub use parse::InputLimits;

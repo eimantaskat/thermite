@@ -1,3 +1,10 @@
+mod hsts;
+
+use http::header::STRICT_TRANSPORT_SECURITY;
+use http::{HeaderMap, HeaderValue};
+
+pub use hsts::{Hsts, InvalidHsts};
+
 use super::host_patterns::{HostPatterns, InvalidHostPattern, invalid_host, parsed_host};
 use super::{Middleware, Next};
 use crate::connection::{scheme, url_with};
@@ -14,18 +21,23 @@ use crate::response::Redirect;
 /// request already over `https` passes whatever its host. The port is dropped when it is 80 or
 /// 443. Behind a proxy that ends TLS, the server sees plain HTTP, so it needs the proxy among
 /// its [trusted proxies](crate::TrustedProxies) for `X-Forwarded-Proto` to tell it the request
-/// was `https`.
+/// was `https`. With [`hsts`](Self::hsts), the responses it lets through, over `https` or
+/// `wss`, also tell the browser to use only `https` from then on.
 ///
 /// ```
-/// use thermite_core::HttpsRedirectMiddleware;
+/// use std::time::Duration;
 ///
-/// let middleware = HttpsRedirectMiddleware::new(["example.com", "*.example.com"])?;
+/// use thermite_core::{Hsts, HttpsRedirectMiddleware};
+///
+/// let middleware = HttpsRedirectMiddleware::new(["example.com", "*.example.com"])?
+///     .hsts(Hsts::new(Duration::from_hours(365 * 24)));
 /// assert!(HttpsRedirectMiddleware::new(["example.*"]).is_err());
 /// # Ok::<(), thermite_core::InvalidHostPattern>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct HttpsRedirectMiddleware {
     hosts: HostPatterns,
+    hsts: Option<HeaderValue>,
 }
 
 impl HttpsRedirectMiddleware {
@@ -43,7 +55,28 @@ impl HttpsRedirectMiddleware {
     ) -> Result<Self, InvalidHostPattern> {
         Ok(Self {
             hosts: HostPatterns::new(patterns)?,
+            hsts: None,
         })
+    }
+
+    /// Sends `Strict-Transport-Security` on every response it lets through, those to requests over `https` and handshakes over `wss`; none is sent by default.
+    ///
+    /// A response that already has the header keeps its own, and a second call replaces the
+    /// first. The redirects and 400s over plain `http` get none, as a browser ignores it there,
+    /// and neither do the answers of a middleware added after this one, which runs before it,
+    /// nor those the server gives by itself, such as a 413 or a timeout's 408.
+    #[must_use]
+    pub fn hsts(mut self, hsts: Hsts) -> Self {
+        self.hsts = hsts.to_header_value();
+        self
+    }
+
+    fn add_hsts(&self, headers: &mut HeaderMap) {
+        if let Some(hsts) = &self.hsts {
+            headers
+                .entry(STRICT_TRANSPORT_SECURITY)
+                .or_insert_with(|| hsts.clone());
+        }
     }
 
     fn redirect(&self, request: &Request) -> Option<Response> {
@@ -68,10 +101,12 @@ impl HttpsRedirectMiddleware {
 
 impl Middleware for HttpsRedirectMiddleware {
     async fn call(&self, request: Request, next: Next) -> Response {
-        match self.redirect(&request) {
-            Some(response) => response,
-            None => next.run(request).await,
+        if let Some(response) = self.redirect(&request) {
+            return response;
         }
+        let mut response = next.run(request).await;
+        self.add_hsts(response.headers_mut());
+        response
     }
 
     fn runs_on_handshakes(&self) -> bool {
@@ -186,6 +221,30 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn adds_hsts_only_when_set_and_keeps_a_value_already_there() {
+        let year = std::time::Duration::from_hours(365 * 24);
+        let hsts = middleware().hsts(Hsts::new(year).include_subdomains());
+        let mut own = HeaderMap::new();
+        own.insert(
+            STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=0"),
+        );
+        let mut missing = HeaderMap::new();
+        let mut unset = HeaderMap::new();
+
+        hsts.add_hsts(&mut missing);
+        hsts.add_hsts(&mut own);
+        middleware().add_hsts(&mut unset);
+
+        assert_eq!(
+            missing[STRICT_TRANSPORT_SECURITY],
+            "max-age=31536000; includeSubDomains"
+        );
+        assert_eq!(own[STRICT_TRANSPORT_SECURITY], "max-age=0");
+        assert!(unset.is_empty());
     }
 
     #[test]

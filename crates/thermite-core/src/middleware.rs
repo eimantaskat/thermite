@@ -16,7 +16,7 @@ mod vary;
 pub use cors::{CorsMiddleware, CorsMiddlewareBuilder, InvalidCors};
 pub use gzip::GZipMiddleware;
 pub use host_patterns::InvalidHostPattern;
-pub use https_redirect::HttpsRedirectMiddleware;
+pub use https_redirect::{Hsts, HttpsRedirectMiddleware, InvalidHsts};
 pub use security_headers::{FrameOptions, ReferrerPolicy, SecurityHeadersMiddleware};
 pub use trusted_host::TrustedHostMiddleware;
 

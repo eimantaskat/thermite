@@ -1,8 +1,9 @@
 use std::error::Error;
+use std::time::Duration;
 
 use thermite::{
-    App, HttpsRedirectMiddleware, SecurityHeadersMiddleware, Server, TrustedHostMiddleware, get,
-    routes,
+    App, Hsts, HttpsRedirectMiddleware, SecurityHeadersMiddleware, Server, TrustedHostMiddleware,
+    get, routes,
 };
 
 #[get("/")]
@@ -13,8 +14,9 @@ async fn main_page() -> &'static str {
 // ANCHOR: provided
 fn app() -> Result<App, Box<dyn Error>> {
     let hosts = ["example.com", "*.example.com"];
+    let year = Duration::from_hours(365 * 24);
     let app = App::new()
-        .middleware(HttpsRedirectMiddleware::new(hosts)?)
+        .middleware(HttpsRedirectMiddleware::new(hosts)?.hsts(Hsts::new(year)))
         .middleware(TrustedHostMiddleware::new(hosts)?)
         .middleware(SecurityHeadersMiddleware::new())
         .routes(routes![main_page])?;
@@ -33,7 +35,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use thermite::http::header::{
-        HOST, LOCATION, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+        HOST, LOCATION, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
+        X_FRAME_OPTIONS,
     };
     use thermite::{StatusCode, TestClient};
 
@@ -61,12 +64,19 @@ mod tests {
             redirected.headers()[LOCATION],
             "https://api.example.com:8000/?q=1"
         );
+        assert!(
+            redirected
+                .headers()
+                .get(STRICT_TRANSPORT_SECURITY)
+                .is_none()
+        );
         client.stop().await;
         Ok(())
     }
 
     #[tokio::test]
-    async fn adds_the_security_headers_to_what_the_app_answers() -> Result<(), Box<dyn Error>> {
+    async fn adds_the_security_headers_and_hsts_to_what_the_app_answers()
+    -> Result<(), Box<dyn Error>> {
         let client = TestClient::start(app()?).await?;
 
         let response = client.get("/").header(HOST, "example.com").send().await?;
@@ -75,6 +85,10 @@ mod tests {
         assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(response.headers()[X_FRAME_OPTIONS], "DENY");
         assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
+        assert_eq!(
+            response.headers()[STRICT_TRANSPORT_SECURITY],
+            "max-age=31536000"
+        );
         client.stop().await;
         Ok(())
     }

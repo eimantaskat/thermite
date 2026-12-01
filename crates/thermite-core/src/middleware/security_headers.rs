@@ -11,7 +11,8 @@ use crate::handler::{Request, Response};
 /// framed. Each header can be changed, or turned off with `None` or `false`. Added after the
 /// other middleware, it runs first and so reaches every answer they and the app give. Answers
 /// the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or
-/// 503 when a timeout runs out, or the 500 for a handler that panicked.
+/// 503 when a timeout runs out, or the 500 for a handler that panicked. It sends no
+/// `Strict-Transport-Security`, which [`HttpsRedirectMiddleware::hsts`](crate::HttpsRedirectMiddleware::hsts) does.
 ///
 /// ```
 /// use thermite_core::{FrameOptions, ReferrerPolicy, SecurityHeadersMiddleware};

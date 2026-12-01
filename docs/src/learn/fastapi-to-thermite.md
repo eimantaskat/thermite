@@ -144,7 +144,7 @@ What changes on the way:
 | A Starlette `BaseHTTPMiddleware` class | A type implementing `Middleware`, [Advanced middleware](../advanced/middleware.md) |
 | `CORSMiddleware`, `GZipMiddleware` | `CorsMiddleware`, [CORS](../tutorial/cors.md); `GZipMiddleware`, [Middleware](../tutorial/middleware.md#gzip) |
 | `TrustedHostMiddleware`, `HTTPSRedirectMiddleware` | `TrustedHostMiddleware::new([...])?`, `HttpsRedirectMiddleware::new([...])?`, [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) |
-| Security headers set by hand in a middleware | `SecurityHeadersMiddleware::new()`, [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) |
+| Security headers set by hand in a middleware | `SecurityHeadersMiddleware::new()`, and `HttpsRedirectMiddleware::hsts` for `Strict-Transport-Security`, [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) |
 | `BackgroundTasks` | `BackgroundTasks`, [Background tasks](../tutorial/background-tasks.md) |
 | `app.state`, a module-level global | `App::state(value)` and `State<T>` |
 | `lifespan=` | A `Resource` added with `App::resource::<T>()`, [Lifespan events](../advanced/events.md) |
