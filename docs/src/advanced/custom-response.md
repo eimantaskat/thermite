@@ -50,6 +50,22 @@ The URL is percent-encoded as Starlette encodes it: `/a path?x=é` becomes `/a%2
 
 The docs list a redirect as the default 200, as FastAPI does for a `RedirectResponse` returned.
 
+### Redirects to a page the request names
+
+A login page often sends the user back to where they were, from a `?next=` in its URL.
+`Redirect::to(next)` would send them wherever that link says, so a link to the real login page can lead to another site that looks like it.
+`Redirect::try_to_local(next)` redirects only to a path on this site:
+
+```rust
+{{#include ../../../docs_src/src/bin/custom_response.rs:local_redirect}}
+```
+
+The target must start with a single `/`.
+It returns a `NotLocal` error for a whole URL such as `https://example.com`, a scheme such as `javascript:`, a relative path, `//example.com` and `/\example.com`, which browsers read as another host, and a control character anywhere, such as the tab in `/\t/example.com`, which browsers drop.
+The encoding alone would send `/\example.com` as `/%5Cexample.com` and a tab as `%09`, both on this site, but no page means such a target, so it is refused rather than guessed at.
+The check runs on the value once it is decoded, so `?next=%2F%2Fexample.com` is refused too.
+Here a refused target sends the user to `/`; answering 400 is the other choice.
+
 ## Files
 
 ```rust

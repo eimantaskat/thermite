@@ -1,13 +1,14 @@
 use std::fs;
 use std::path::PathBuf;
 
+use serde::Deserialize;
 use serde_json::json;
 use thermite::http::header::{
     CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use thermite::{
-    App, FileError, FileResponse, Handler, Html, HttpError, PlainText, Redirect, RequestInfo,
-    StatusCode, TestClient, Value,
+    App, FileError, FileResponse, Handler, Html, HttpError, Model, NotLocal, PlainText, Query,
+    Redirect, RequestInfo, StatusCode, TestClient, Value,
 };
 
 use crate::support::TestResult;
@@ -96,6 +97,57 @@ async fn redirects_with_the_location_encoded_as_starlette_does() -> TestResult {
         openapi["paths"]["/redirect"]["get"]["responses"]["200"]["content"],
         json!({"application/json": {"schema": {}}})
     );
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Next {
+    next: String,
+}
+
+#[tokio::test]
+async fn redirects_to_a_next_target_only_once_decoded_it_is_a_path_on_this_site() -> TestResult {
+    let app = App::new().get("/login", |Query(Next { next }): Query<Next>| async move {
+        Redirect::try_to_local(next)
+            .map_err(|error| HttpError::new(StatusCode::BAD_REQUEST, error.to_string()))
+    })?;
+    let client = TestClient::start(app).await?;
+
+    for (next, answer) in [
+        ("/account%3Ftab%3Dkeys", Ok("/account?tab=keys")),
+        ("/a%20b", Ok("/a%20b")),
+        ("/%252F%252Fevil.example", Ok("/%2F%2Fevil.example")),
+        ("%2F%2Fevil.example", Err(NotLocal::AnotherHost)),
+        ("/%5Cevil.example", Err(NotLocal::AnotherHost)),
+        ("/%09/evil.example", Err(NotLocal::ControlCharacter)),
+        ("/%0A/evil.example", Err(NotLocal::ControlCharacter)),
+        ("https%3A%2F%2Fevil.example", Err(NotLocal::NotAPath)),
+        ("+/evil.example", Err(NotLocal::NotAPath)),
+    ] {
+        let response = client
+            .get(format!("/login?next={next}"))
+            .follow_redirects(false)
+            .send()
+            .await?;
+
+        match answer {
+            Ok(location) => {
+                assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT, "{next}");
+                assert_eq!(response.headers()[LOCATION], location, "{next}");
+            }
+            Err(error) => {
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{next}");
+                assert!(response.headers().get(LOCATION).is_none(), "{next}");
+                assert_eq!(
+                    response.json::<Value>()?,
+                    json!({"detail": error.to_string()}),
+                    "{next}"
+                );
+            }
+        }
+    }
     client.stop().await;
     Ok(())
 }

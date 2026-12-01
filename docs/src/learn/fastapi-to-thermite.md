@@ -109,7 +109,7 @@ What changes on the way:
 | `response.set_cookie(...)`, `response.delete_cookie(...)` | `response.set_cookie(&SetCookie::new(...))?`, `response.delete_cookie(...)?` |
 | `Response`, `JSONResponse` | `Response`, built with `Response::new(Body::from(...))`, [Return a response directly](../advanced/response-directly.md) |
 | `HTMLResponse`, `PlainTextResponse`, `response_class=` | Return `Html(...)` or `PlainText(...)`, [Custom responses](../advanced/custom-response.md) |
-| `RedirectResponse(url)` | `Redirect::to(url)`, with `.with_status(...)` for `status_code=` |
+| `RedirectResponse(url)` | `Redirect::to(url)`, with `.with_status(...)` for `status_code=`; `Redirect::try_to_local(next)` for a target the request names |
 | `FileResponse(path, filename=...)` | `FileResponse::new(path).filename(...)` |
 | `StreamingResponse` | `StreamingResponse`, [Stream data](../advanced/stream-data.md) |
 | `EventSourceResponse` | `EventSourceResponse` of `ServerSentEvent`s, [Server-sent events](../advanced/server-sent-events.md) |

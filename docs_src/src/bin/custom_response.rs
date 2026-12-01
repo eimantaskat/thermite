@@ -1,8 +1,10 @@
 // ANCHOR: imports
 use std::error::Error;
 
+use serde::Deserialize;
 use thermite::{
-    App, FileResponse, Html, PlainText, Redirect, RouteError, Server, StatusCode, get, post, routes,
+    App, FileResponse, Html, Model, PlainText, Query, Redirect, RouteError, Server, StatusCode,
+    get, post, routes,
 };
 // ANCHOR_END: imports
 
@@ -41,6 +43,21 @@ async fn subscribe() -> Redirect {
 }
 // ANCHOR_END: redirect
 
+// ANCHOR: local_redirect
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct LoginQuery {
+    next: Option<String>,
+}
+
+#[post("/login")]
+async fn login(Query(LoginQuery { next }): Query<LoginQuery>) -> Redirect {
+    next.and_then(|next| Redirect::try_to_local(next).ok())
+        .unwrap_or_else(|| Redirect::to("/"))
+        .with_status(StatusCode::SEE_OTHER)
+}
+// ANCHOR_END: local_redirect
+
 // ANCHOR: file
 #[get("/hello")]
 async fn download() -> FileResponse {
@@ -55,6 +72,7 @@ fn app() -> Result<App, RouteError> {
         main_page,
         redirect_typer,
         subscribe,
+        login,
         download
     ])
 }
@@ -122,6 +140,26 @@ mod shown_tests {
         assert_eq!(text.text()?, "Hello World");
         assert_eq!(subscribed.status(), StatusCode::SEE_OTHER);
         assert_eq!(subscribed.headers()[LOCATION], "/welcome");
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_back_only_to_a_page_of_this_site() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        for (url, location) in [
+            ("/login?next=/account%3Ftab%3Dkeys", "/account?tab=keys"),
+            ("/login?next=//evil.example", "/"),
+            ("/login?next=https://evil.example", "/"),
+        ] {
+            let response = client.post(url).follow_redirects(false).send().await?;
+
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(response.headers()[LOCATION], location);
+        }
+        let without = client.post("/login").follow_redirects(false).send().await?;
+        assert_eq!(without.headers()[LOCATION], "/");
         client.stop().await;
         Ok(())
     }

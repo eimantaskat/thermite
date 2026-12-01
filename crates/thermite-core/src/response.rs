@@ -10,7 +10,7 @@ use http::{HeaderValue, StatusCode};
 
 use crate::body::Body;
 use crate::handler::Response;
-pub use redirect::Redirect;
+pub use redirect::{NotLocal, Redirect};
 pub use set_cookie::{InvalidCookie, SameSite, SetCookie};
 
 // 9999-12-31T23:59:59Z, the last moment an HTTP date can be written for
