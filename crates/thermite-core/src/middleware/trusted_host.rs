@@ -1,11 +1,8 @@
-use http::StatusCode;
-
+use super::host_patterns::{HostPatterns, InvalidHostPattern, invalid_host, parsed_host};
 use super::{Middleware, Next};
-use crate::connection::{host_header, scheme, url_with};
+use crate::connection::{scheme, url_with};
 use crate::handler::{Request, Response};
-use crate::response::{Redirect, plain_text};
-
-const INVALID_HOST: &str = "Invalid host header";
+use crate::response::Redirect;
 
 /// Starlette's `TrustedHostMiddleware`: answers 400 to a request whose `Host` header names none of the allowed hosts, guarding against Host header attacks.
 ///
@@ -22,26 +19,8 @@ const INVALID_HOST: &str = "Invalid host header";
 /// ```
 #[derive(Debug, Clone)]
 pub struct TrustedHostMiddleware {
-    // lowercased, as hosts are compared; none when any host is allowed
-    patterns: Option<Vec<String>>,
+    hosts: HostPatterns,
     www_redirect: bool,
-}
-
-/// A pattern for [`TrustedHostMiddleware`] with a `*` that is neither the whole pattern nor a leading `*.`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the allowed host `{pattern}` has a `*` that is not a domain wildcard, which must be like `*.example.com`"
-)]
-pub struct InvalidHostPattern {
-    pattern: String,
-}
-
-impl InvalidHostPattern {
-    /// The pattern as given.
-    #[must_use]
-    pub fn pattern(&self) -> &str {
-        &self.pattern
-    }
 }
 
 impl TrustedHostMiddleware {
@@ -49,28 +28,16 @@ impl TrustedHostMiddleware {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidHostPattern`] for a pattern with a `*` anywhere but alone or at the
-    /// start of `*.`, where Starlette fails an assertion.
+    /// Returns [`InvalidHostPattern::MisplacedWildcard`] for a pattern with a `*` anywhere but
+    /// alone or at the start of `*.`, where Starlette fails an assertion.
+    /// Returns [`InvalidHostPattern::NotAHost`] for a pattern that is not a host without a port,
+    /// such as `example.com:8000` or `*.`, [`InvalidHostPattern::EmptyPattern`] for a pattern `""`, which no host matches, and
+    /// [`InvalidHostPattern::NoHosts`] when `patterns` is empty.
     pub fn new<Pattern: AsRef<str>>(
         patterns: impl IntoIterator<Item = Pattern>,
     ) -> Result<Self, InvalidHostPattern> {
-        let mut listed = Vec::new();
-        let mut any = false;
-        for pattern in patterns {
-            let pattern = pattern.as_ref();
-            let wildcard_elsewhere = pattern.chars().skip(1).any(|character| character == '*');
-            if wildcard_elsewhere
-                || (pattern.starts_with('*') && pattern != "*" && !pattern.starts_with("*."))
-            {
-                return Err(InvalidHostPattern {
-                    pattern: pattern.to_owned(),
-                });
-            }
-            any |= pattern == "*";
-            listed.push(pattern.to_lowercase());
-        }
         Ok(Self {
-            patterns: (!any).then_some(listed),
+            hosts: HostPatterns::new(patterns)?,
             www_redirect: true,
         })
     }
@@ -82,41 +49,27 @@ impl TrustedHostMiddleware {
         self
     }
 
-    fn answer(&self, patterns: &[String], request: &Request) -> Option<Response> {
-        let Some((header, host)) = parsed_host(request) else {
-            return Some(plain_text(StatusCode::BAD_REQUEST, INVALID_HOST));
-        };
-        let mut www_allowed = false;
-        for pattern in patterns {
-            let wildcard = pattern
-                .strip_prefix('*')
-                .is_some_and(|domain| host.ends_with(domain));
-            if *pattern == host || wildcard {
-                return None;
-            }
-            www_allowed |= pattern.strip_prefix("www.") == Some(host.as_str());
+    fn answer(&self, request: &Request) -> Option<Response> {
+        if self.hosts.allows_any() {
+            return None;
         }
-        if www_allowed && self.www_redirect {
+        let Some((header, host, _)) = parsed_host(request) else {
+            return Some(invalid_host());
+        };
+        if self.hosts.allows(&host) {
+            return None;
+        }
+        if self.www_redirect && self.hosts.lists_www_of(&host) {
             let url = url_with(request, scheme(request), &format!("www.{header}"));
             return Some(Redirect::to(url).into_response());
         }
-        Some(plain_text(StatusCode::BAD_REQUEST, INVALID_HOST))
+        Some(invalid_host())
     }
-}
-
-// the Host header as sent and its host lowercased without the port
-fn parsed_host(request: &Request) -> Option<(&str, String)> {
-    let (header, authority) = host_header(request)?;
-    Some((header, authority.host().to_lowercase()))
 }
 
 impl Middleware for TrustedHostMiddleware {
     async fn call(&self, request: Request, next: Next) -> Response {
-        let refused = self
-            .patterns
-            .as_ref()
-            .and_then(|patterns| self.answer(patterns, &request));
-        match refused {
+        match self.answer(&request) {
             Some(response) => response,
             None => next.run(request).await,
         }
@@ -131,6 +84,7 @@ impl Middleware for TrustedHostMiddleware {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use bytes::Bytes;
+    use http::StatusCode;
     use http::header::{HOST, LOCATION};
 
     use super::*;
@@ -143,7 +97,7 @@ mod tests {
         }
         let mut request = builder.body(Bytes::new()).unwrap();
         RootPath::new("/api").unwrap().add_to(&mut request);
-        middleware.answer(middleware.patterns.as_deref().unwrap_or_default(), &request)
+        middleware.answer(&request)
     }
 
     #[test]
@@ -176,7 +130,7 @@ mod tests {
         ] {
             let response = answer(&middleware, host).unwrap_or_default();
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{host:?}");
-            assert_eq!(response.body().as_bytes().unwrap(), INVALID_HOST);
+            assert_eq!(response.body().as_bytes().unwrap(), "Invalid host header");
         }
     }
 
@@ -196,22 +150,15 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_wildcard_that_is_not_a_leading_domain() {
-        for pattern in ["a.*.com", "*example.com", "example.*", "**", "\u{e9}*"] {
-            assert_eq!(
-                TrustedHostMiddleware::new([pattern]).unwrap_err().pattern(),
-                pattern
-            );
-        }
-        assert!(
-            TrustedHostMiddleware::new(["*"])
-                .unwrap()
-                .patterns
-                .is_none()
-        );
+    fn lets_any_request_through_for_a_lone_star() {
+        let middleware = TrustedHostMiddleware::new(["*"]).unwrap();
+
+        assert!(answer(&middleware, Some("evil.com")).is_none());
+        assert!(answer(&middleware, None).is_none());
+        assert!(TrustedHostMiddleware::new(["example.*"]).is_err());
         assert_eq!(
-            TrustedHostMiddleware::new(["a*"]).unwrap_err().to_string(),
-            "the allowed host `a*` has a `*` that is not a domain wildcard, which must be like `*.example.com`"
+            TrustedHostMiddleware::new::<&str>([]).unwrap_err(),
+            InvalidHostPattern::NoHosts
         );
     }
 }

@@ -296,7 +296,7 @@ async fn every_provided_middleware_passes_on_a_request_it_lets_through() -> Test
     )
     .await?;
     passes_through(GZipMiddleware::new()).await?;
-    passes_through(HttpsRedirectMiddleware::new()).await?;
+    passes_through(HttpsRedirectMiddleware::new(["testserver"])?).await?;
     passes_through(TrustedHostMiddleware::new(["testserver"])?).await?;
     Ok(())
 }

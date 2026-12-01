@@ -54,11 +54,11 @@ It then gets the handshake as a `GET` request; passing it on to `next` lets the 
 
 These are Starlette's, as FastAPI's page on advanced middleware lists them, beside [`CorsMiddleware`](../tutorial/cors.md) and [`GZipMiddleware`](../tutorial/middleware.md#gzip):
 
-- `TrustedHostMiddleware` answers a 400 `Invalid host header` in plain text to a request whose `Host` header is none of the allowed hosts, guarding against Host header attacks. `*.example.com` allows every subdomain, `*` any host, and a `*` anywhere else is refused when the middleware is built. A request for `example.com` is redirected to `www.example.com` when only that is allowed, unless `.www_redirect(false)`.
-- `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443.
+- `TrustedHostMiddleware` answers a 400 `Invalid host header` in plain text to a request whose `Host` header is none of the allowed hosts, guarding against Host header attacks. `*.example.com` allows every subdomain, `*` any host, and a `*` anywhere else, a pattern that is not a bare host (`example.com:8000`, `https://example.com`), an empty pattern `""` or an empty list is refused when the middleware is built. A request for `example.com` is redirected to `www.example.com` when only that is allowed, unless `.www_redirect(false)`.
+- `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443. The redirect is built from the `Host` header, so it takes the same host patterns and answers any other host's plain request, or one with no `Host` header, with the same 400, where Starlette's would send the client to whichever host it named; `*` redirects any host that a `Host` header names. A request already over `https` passes whatever its host, so `TrustedHostMiddleware` with the same patterns checks those.
 
 Both run on WebSocket handshakes too.
-The middleware added last runs first, so here the host is checked before the redirect: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
+The middleware added last runs first, so here the host is checked before the redirect, which also lets `TrustedHostMiddleware` send a bare host to its `www.` form before `HttpsRedirectMiddleware` would refuse it: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
 `cargo run -p docs_src --bin provided_middleware` runs this app.
 Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddleware` needs the gateway among the [trusted proxies](behind-a-proxy.md#the-clients-address-and-scheme) to know a request was `https`; often the gateway does the redirect itself.
 

@@ -1,9 +1,9 @@
 use http::header::{HOST, LOCATION};
 use serde::Deserialize;
 use thermite::{
-    ApiServer, App, Error, HttpsRedirectMiddleware, Model, Path, RequestInfo, StatusCode,
-    TestClient, TestWebSocketError, TrustedHostMiddleware, TrustedProxies, Value, WebSocket,
-    WebSocketDisconnect, get, routes, websocket,
+    ApiServer, App, Error, HttpsRedirectMiddleware, InvalidHostPattern, Model, Path, RequestInfo,
+    StatusCode, TestClient, TestWebSocketError, TrustedHostMiddleware, TrustedProxies, Value,
+    WebSocket, WebSocketDisconnect, get, routes, websocket,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -155,12 +155,42 @@ async fn trusted_host_refuses_other_hosts_websockets_included() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn host_middlewares_refuse_host_lists_that_cannot_match_when_built() {
+    let no_hosts: [&str; 0] = [];
+    let empty_host = ["example.com", ""];
+
+    assert_eq!(
+        TrustedHostMiddleware::new(no_hosts).err(),
+        Some(InvalidHostPattern::NoHosts)
+    );
+    assert_eq!(
+        HttpsRedirectMiddleware::new(no_hosts).err(),
+        Some(InvalidHostPattern::NoHosts)
+    );
+    assert_eq!(
+        TrustedHostMiddleware::new(empty_host).err(),
+        Some(InvalidHostPattern::EmptyPattern)
+    );
+    assert_eq!(
+        HttpsRedirectMiddleware::new(empty_host).err(),
+        Some(InvalidHostPattern::EmptyPattern)
+    );
+    assert_eq!(
+        HttpsRedirectMiddleware::new(["example.com:8000"]).err(),
+        Some(InvalidHostPattern::NotAHost {
+            pattern: "example.com:8000".to_owned()
+        })
+    );
+}
+
 #[tokio::test]
 async fn https_redirect_sends_plain_requests_and_handshakes_to_their_secure_scheme() -> TestResult {
-    let client = TestClient::start(app()?.middleware(HttpsRedirectMiddleware::new()))
-        .await?
-        .with_base_url("http://testserver")
-        .with_root_path("/api");
+    let client =
+        TestClient::start(app()?.middleware(HttpsRedirectMiddleware::new(["testserver"])?))
+            .await?
+            .with_base_url("http://testserver")
+            .with_root_path("/api");
 
     let redirected = client
         .get("/items/5?q=1")
@@ -186,9 +216,41 @@ async fn https_redirect_sends_plain_requests_and_handshakes_to_their_secure_sche
 }
 
 #[tokio::test]
+async fn https_redirect_answers_400_to_a_host_it_does_not_list_websockets_included() -> TestResult {
+    let client =
+        TestClient::start(app()?.middleware(HttpsRedirectMiddleware::new(["example.com"])?))
+            .await?
+            .with_base_url("http://testserver");
+
+    let refused = client
+        .get("/items/5")
+        .follow_redirects(false)
+        .send()
+        .await?;
+    let listed = client
+        .get("/items/5")
+        .header(HOST, "example.com")
+        .follow_redirects(false)
+        .send()
+        .await?;
+    let denied = client.websocket("/rooms/lobby").connect().await;
+
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(refused.text()?, "Invalid host header");
+    assert!(refused.headers().get(LOCATION).is_none());
+    assert_eq!(listed.headers()[LOCATION], "https://example.com/items/5");
+    let Err(TestWebSocketError::Denied(denial)) = denied else {
+        return Err("the handshake was accepted".into());
+    };
+    assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn https_redirect_lets_through_what_a_trusted_proxy_says_is_https() -> TestResult {
     let server = RunningServer::start_with(
-        app()?.middleware(HttpsRedirectMiddleware::new()),
+        app()?.middleware(HttpsRedirectMiddleware::new(["127.0.0.1"])?),
         |server| server.with_trusted_proxies(TrustedProxies::any()),
     )
     .await?;

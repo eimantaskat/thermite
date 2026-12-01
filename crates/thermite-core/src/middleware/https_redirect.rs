@@ -1,56 +1,74 @@
-use std::borrow::Cow;
-
-use http::StatusCode;
-use http::uri::Authority;
-
+use super::host_patterns::{HostPatterns, InvalidHostPattern, invalid_host, parsed_host};
 use super::{Middleware, Next};
-use crate::connection::{host, scheme, url_with};
+use crate::connection::{scheme, url_with};
 use crate::handler::{Request, Response};
-use crate::response::{Redirect, plain_text};
+use crate::response::Redirect;
 
-/// Starlette's `HTTPSRedirectMiddleware`: redirects every `http` request to `https`, and every `ws` handshake to `wss`, with a `307`.
+/// Starlette's `HTTPSRedirectMiddleware`, for the hosts it is given: redirects every `http` request to `https`, and every `ws` handshake to `wss`, with a `307`.
 ///
-/// The port is dropped when it is 80 or 443. Behind a proxy that ends TLS, the server sees
-/// plain HTTP, so it needs the proxy among its [trusted proxies](crate::TrustedProxies) for
-/// `X-Forwarded-Proto` to tell it the request was `https`.
+/// The redirect is built from the `Host` header, so the middleware takes the same host patterns
+/// as [`TrustedHostMiddleware`](crate::TrustedHostMiddleware) and answers a plain request for
+/// any other host, or with no `Host` header, with a 400 `Invalid host header`, where Starlette
+/// would redirect it to whatever host it names. `*` allows any host, so the redirect may then
+/// lead wherever the client's `Host` says. A
+/// request already over `https` passes whatever its host. The port is dropped when it is 80 or
+/// 443. Behind a proxy that ends TLS, the server sees plain HTTP, so it needs the proxy among
+/// its [trusted proxies](crate::TrustedProxies) for `X-Forwarded-Proto` to tell it the request
+/// was `https`.
 ///
 /// ```
 /// use thermite_core::HttpsRedirectMiddleware;
 ///
-/// let middleware = HttpsRedirectMiddleware::new();
+/// let middleware = HttpsRedirectMiddleware::new(["example.com", "*.example.com"])?;
+/// assert!(HttpsRedirectMiddleware::new(["example.*"]).is_err());
+/// # Ok::<(), thermite_core::InvalidHostPattern>(())
 /// ```
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HttpsRedirectMiddleware;
-
-impl HttpsRedirectMiddleware {
-    /// The middleware, which has no settings.
-    #[must_use]
-    pub fn new() -> Self {
-        Self
-    }
+#[derive(Debug, Clone)]
+pub struct HttpsRedirectMiddleware {
+    hosts: HostPatterns,
 }
 
-fn redirect(request: &Request) -> Option<Response> {
-    let secure = match scheme(request) {
-        "http" => "https",
-        "ws" => "wss",
-        _ => return None,
-    };
-    let Some(host) = host(request).filter(|host| !host.is_empty()) else {
-        return Some(plain_text(StatusCode::BAD_REQUEST, "Invalid host header"));
-    };
-    let host = match host.parse::<Authority>() {
-        Ok(authority) if matches!(authority.port_u16(), Some(80 | 443)) => {
-            Cow::Owned(authority.host().to_owned())
+impl HttpsRedirectMiddleware {
+    /// Redirects plain requests for the hosts matching `patterns`, written as for [`TrustedHostMiddleware::new`](crate::TrustedHostMiddleware::new).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidHostPattern::MisplacedWildcard`] for a pattern with a `*` anywhere but
+    /// alone or at the start of `*.`.
+    /// Returns [`InvalidHostPattern::NotAHost`] for a pattern that is not a host without a port,
+    /// such as `example.com:8000` or `*.`, [`InvalidHostPattern::EmptyPattern`] for a pattern `""`, which no host matches, and
+    /// [`InvalidHostPattern::NoHosts`] when `patterns` is empty.
+    pub fn new<Pattern: AsRef<str>>(
+        patterns: impl IntoIterator<Item = Pattern>,
+    ) -> Result<Self, InvalidHostPattern> {
+        Ok(Self {
+            hosts: HostPatterns::new(patterns)?,
+        })
+    }
+
+    fn redirect(&self, request: &Request) -> Option<Response> {
+        let secure = match scheme(request) {
+            "http" => "https",
+            "ws" => "wss",
+            _ => return None,
+        };
+        let Some((header, host, port)) = parsed_host(request) else {
+            return Some(invalid_host());
+        };
+        if !self.hosts.allows(&host) {
+            return Some(invalid_host());
         }
-        _ => host,
-    };
-    Some(Redirect::to(url_with(request, secure, &host)).into_response())
+        let host = match port {
+            Some(80 | 443) => header.rsplit_once(':').map_or(header, |(host, _)| host),
+            _ => header,
+        };
+        Some(Redirect::to(url_with(request, secure, host)).into_response())
+    }
 }
 
 impl Middleware for HttpsRedirectMiddleware {
     async fn call(&self, request: Request, next: Next) -> Response {
-        match redirect(&request) {
+        match self.redirect(&request) {
             Some(response) => response,
             None => next.run(request).await,
         }
@@ -65,6 +83,7 @@ impl Middleware for HttpsRedirectMiddleware {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use bytes::Bytes;
+    use http::StatusCode;
     use http::header::{CONNECTION, HOST, LOCATION, UPGRADE};
 
     use super::*;
@@ -82,27 +101,63 @@ mod tests {
         request
     }
 
-    fn location(request: &Request) -> String {
-        let response = redirect(request).unwrap();
+    fn middleware() -> HttpsRedirectMiddleware {
+        HttpsRedirectMiddleware::new(["Example.com", "*.example.com", "[::1]"]).unwrap()
+    }
+
+    fn location(middleware: &HttpsRedirectMiddleware, request: &Request) -> String {
+        let response = middleware.redirect(request).unwrap();
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
         response.headers()[LOCATION].to_str().unwrap().to_owned()
     }
 
     #[test]
-    fn redirects_to_https_dropping_the_default_ports() {
+    fn redirects_a_listed_host_to_https_dropping_the_default_ports() {
         for (host, expected) in [
-            (Some("example.com"), "https://example.com/items/5?a=1"),
-            (Some("example.com:80"), "https://example.com/items/5?a=1"),
-            (Some("example.com:443"), "https://example.com/items/5?a=1"),
-            (
-                Some("example.com:8080"),
-                "https://example.com:8080/items/5?a=1",
-            ),
-            (Some("[::1]:80"), "https://[::1]/items/5?a=1"),
-            (None, "https://127.0.0.1/items/5?a=1"),
+            ("example.com", "https://example.com/items/5?a=1"),
+            ("EXAMPLE.com", "https://EXAMPLE.com/items/5?a=1"),
+            ("example.com:80", "https://example.com/items/5?a=1"),
+            ("example.com:443", "https://example.com/items/5?a=1"),
+            ("example.com:8080", "https://example.com:8080/items/5?a=1"),
+            ("api.example.com", "https://api.example.com/items/5?a=1"),
+            ("[::1]:80", "https://[::1]/items/5?a=1"),
         ] {
-            assert_eq!(location(&request(host, Scheme::Http)), expected, "{host:?}");
+            let request = request(Some(host), Scheme::Http);
+            assert_eq!(location(&middleware(), &request), expected, "{host}");
         }
+    }
+
+    #[test]
+    fn answers_400_to_a_plain_request_for_any_other_host() {
+        for host in [
+            Some("evil.com"),
+            Some("example.com.evil"),
+            Some("evil.com:80"),
+            Some(""),
+            Some("example.com:abc"),
+            Some("a@example.com"),
+            Some("example.com/evil"),
+            None,
+        ] {
+            let response = middleware().redirect(&request(host, Scheme::Http)).unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{host:?}");
+            assert_eq!(response.body().as_bytes().unwrap(), "Invalid host header");
+            assert!(response.headers().get(LOCATION).is_none());
+        }
+    }
+
+    #[test]
+    fn redirects_any_host_for_a_lone_star() {
+        let any = HttpsRedirectMiddleware::new(["*"]).unwrap();
+
+        assert_eq!(
+            location(&any, &request(Some("evil.com"), Scheme::Http)),
+            "https://evil.com/items/5?a=1"
+        );
+        assert_eq!(
+            any.redirect(&request(None, Scheme::Http)).unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[test]
@@ -116,17 +171,29 @@ mod tests {
             .insert(UPGRADE, "websocket".parse().unwrap());
         RootPath::new("/api").unwrap().add_to(&mut handshake);
 
-        assert_eq!(location(&handshake), "wss://example.com/api/items/5?a=1");
+        assert_eq!(
+            location(&middleware(), &handshake),
+            "wss://example.com/api/items/5?a=1"
+        );
     }
 
     #[test]
-    fn lets_a_secure_request_through_and_refuses_one_without_a_host() {
-        let unreceived = http::Request::new(Bytes::new());
+    fn lets_a_secure_request_through_whatever_its_host() {
+        for host in [Some("example.com"), Some("evil.com"), None] {
+            assert!(
+                middleware()
+                    .redirect(&request(host, Scheme::Https))
+                    .is_none()
+            );
+        }
+    }
 
-        assert!(redirect(&request(Some("example.com"), Scheme::Https)).is_none());
+    #[test]
+    fn refuses_a_misplaced_wildcard_and_an_empty_list() {
+        assert!(HttpsRedirectMiddleware::new(["example.*"]).is_err());
         assert_eq!(
-            redirect(&unreceived).unwrap().status(),
-            StatusCode::BAD_REQUEST
+            HttpsRedirectMiddleware::new::<&str>([]).unwrap_err(),
+            InvalidHostPattern::NoHosts
         );
     }
 }

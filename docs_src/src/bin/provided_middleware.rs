@@ -9,12 +9,10 @@ async fn main_page() -> &'static str {
 
 // ANCHOR: provided
 fn app() -> Result<App, Box<dyn Error>> {
+    let hosts = ["example.com", "*.example.com"];
     let app = App::new()
-        .middleware(HttpsRedirectMiddleware::new())
-        .middleware(TrustedHostMiddleware::new([
-            "example.com",
-            "*.example.com",
-        ])?)
+        .middleware(HttpsRedirectMiddleware::new(hosts)?)
+        .middleware(TrustedHostMiddleware::new(hosts)?)
         .routes(routes![main_page])?;
     Ok(app)
 }
