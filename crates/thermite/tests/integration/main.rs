@@ -44,4 +44,5 @@ mod test_client_settings;
 mod unknown_fields;
 mod uploads;
 mod websocket_limits;
+mod websocket_origins;
 mod websockets;

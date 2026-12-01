@@ -41,7 +41,7 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 
 - A single value sent more than once answers 422 `multiple_values`, a type Pydantic doesn't have, for a query, header or cookie parameter or a form field, where Starlette takes the last value, or the first header. Picking one hides a client's mistake, and two parts of a stack picking differently can be used to slip one value past a check. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
 - A JSON body whose object repeats a key answers 422 `json_invalid`, where Python's JSON parser takes the last one. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
-- A second `Cookie`, `Authorization` or `Content-Type` header answers 400, where Starlette reads only the first, and a security scheme whose API key is sent twice answers 401, even an optional one. A client sends each of these headers once. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
+- A second `Cookie`, `Authorization`, `Content-Type` or `Host` header answers 400, where Starlette reads only the first, and a security scheme whose API key is sent twice answers 401, even an optional one. A client sends each of these headers once. [Defaults and limits](../advanced/defaults-and-limits.md#a-value-given-twice)
 
 ## Responses
 
@@ -103,6 +103,7 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 ## WebSockets
 
 - A handshake refused by a dependency is answered with the dependency's rejection, such as a 403 with a JSON body, where FastAPI's example raises `WebSocketException`, answered with a 403 without one. A path, query, header or cookie that fails validation answers an empty 403, as in FastAPI. [WebSockets](../advanced/websockets.md)
+- A handshake from a page of another origin is refused with 403 unless the route allows it with `WebSocketOrigins`, where FastAPI, Starlette and uvicorn accept a handshake from any page, so a page of another origin can talk to the app with the cookies the browser sends it, or reach an app on the user's network. The same origin compares the host and port of `Origin` and `Host` and not the scheme, so a proxy that ends TLS still passes; a handshake without `Origin`, from a client that isn't a browser, is let through. [WebSockets](../advanced/websockets.md#which-pages-may-connect)
 - A message from the client is limited to 1 MiB, where uvicorn's `ws_max_size` is 16 MiB, so an app can't be made to hold 16 MiB per connection without asking for it. [WebSockets](../advanced/websockets.md#message-size-pings-and-idle-clients)
 - A client that sends no message for 5 minutes is closed with 1001, where uvicorn keeps it as long as it answers pings, so a client can't hold a connection open by answering pings alone.
 - The server reads one message ahead of the handler, where uvicorn queues up to 32, and a message the handler doesn't take within 5 minutes closes the connection with 1011. While it waits nothing more is read, so without that bound a handler that never receives would hold a gone client for good. [WebSockets](../advanced/websockets.md#message-size-pings-and-idle-clients)

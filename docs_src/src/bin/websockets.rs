@@ -8,7 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use serde::Deserialize;
 use thermite::{
     App, Cookie, Dependency, Depends, HttpError, Json, Model, Path, Query, RouteError, Server,
-    State, StatusCode, WebSocket, WebSocketDisconnect, WebSocketLimits, get, routes, websocket,
+    State, StatusCode, WebSocket, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, get,
+    routes, websocket,
 };
 // ANCHOR_END: imports
 
@@ -161,6 +162,15 @@ async fn ticks(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
 }
 // ANCHOR_END: limits
 
+// ANCHOR: origins
+#[websocket("/prices", websocket_origins = WebSocketOrigins::any())]
+async fn prices(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
+    let mut connection = socket.accept().await?;
+    connection.send_text("THRM 42.00").await?;
+    Ok(())
+}
+// ANCHOR_END: origins
+
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
     App::new()
@@ -171,7 +181,8 @@ fn app() -> Result<App, RouteError> {
             item_websocket,
             chat,
             chat_log,
-            ticks
+            ticks,
+            prices
         ])
 }
 // ANCHOR_END: app
@@ -238,6 +249,43 @@ mod limits_tests {
         }
 
         assert_eq!(ticks, ["tick 1", "tick 2", "tick 3"]);
+        client.stop().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod origins_tests {
+    use thermite::{TestClient, TestWebSocketError};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn refuses_a_page_from_another_site_but_on_the_prices() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let echo = client
+            .websocket("/ws")
+            .header("origin", "https://elsewhere.example.com")
+            .connect()
+            .await;
+        let mut prices = client
+            .websocket("/prices")
+            .header("origin", "https://elsewhere.example.com")
+            .connect()
+            .await?;
+        let same_site = client
+            .websocket("/ws")
+            .header("origin", "https://testserver")
+            .connect()
+            .await;
+
+        let Err(TestWebSocketError::Denied(refused)) = echo else {
+            return Err("the handshake was accepted".into());
+        };
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert_eq!(prices.receive_text().await?, "THRM 42.00");
+        assert!(same_site.is_ok());
         client.stop().await;
         Ok(())
     }

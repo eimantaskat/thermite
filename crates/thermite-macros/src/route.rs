@@ -45,6 +45,12 @@ pub(crate) fn expand(
                     "only a WebSocket route takes WebSocket limits",
                 ));
             }
+            if let Some((setting, _)) = &arguments.limits.websocket_origins {
+                return Err(Error::new(
+                    setting.span(),
+                    "only a WebSocket route takes WebSocket origins",
+                ));
+            }
             let limits = limit_settings(&arguments.limits);
             quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #limits #docs }
         }
@@ -121,6 +127,9 @@ fn limit_settings(settings: &LimitSettings) -> TokenStream {
     }
     if let Some((_, limits)) = &settings.websocket {
         calls.extend(quote!(.websocket_limits(#limits)));
+    }
+    if let Some((_, origins)) = &settings.websocket_origins {
+        calls.extend(quote!(.websocket_origins(#origins)));
     }
     calls
 }
@@ -561,6 +570,34 @@ mod tests {
             error,
             "a WebSocket route takes no body limit, since a handshake has no body"
         );
+    }
+
+    #[test]
+    fn only_a_websocket_route_takes_websocket_origins() {
+        let expanded = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", websocket_origins = WebSocketOrigins::any()),
+            quote!(
+                async fn chat(socket: WebSocket) {}
+            ),
+        )
+        .unwrap()
+        .to_string();
+        let error = expand(
+            RouteKind::Method("GET"),
+            quote!("/items", websocket_origins = WebSocketOrigins::any()),
+            quote!(
+                async fn read_items() {}
+            ),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            expanded.contains(". websocket_origins (WebSocketOrigins :: any ())"),
+            "{expanded}"
+        );
+        assert_eq!(error, "only a WebSocket route takes WebSocket origins");
     }
 
     #[test]

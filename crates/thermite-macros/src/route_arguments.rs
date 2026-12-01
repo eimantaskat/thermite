@@ -7,7 +7,7 @@ use syn::{
     token,
 };
 
-pub(crate) const EXPECTED_SETTING: &str = "expected `status`, `responses`, `dependencies`, `scopes`, `body_limit`, `input_limits`, `websocket_limits`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
+pub(crate) const EXPECTED_SETTING: &str = "expected `status`, `responses`, `dependencies`, `scopes`, `body_limit`, `input_limits`, `websocket_limits`, `websocket_origins`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
 const EXPECTED_STATUS: &str = "a status is a number from 100 to 999";
 
 // what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key), scopes("items"), summary = "..."`
@@ -42,6 +42,8 @@ pub(crate) struct LimitSettings {
     pub(crate) body: Option<(Ident, Expr)>,
     pub(crate) input: Option<(Ident, Expr)>,
     pub(crate) websocket: Option<(Ident, Expr)>,
+    // not a limit, but set and refused on an HTTP route the same way
+    pub(crate) websocket_origins: Option<(Ident, Expr)>,
 }
 
 pub(crate) enum Status {
@@ -150,6 +152,7 @@ impl LimitSettings {
             "body_limit" => &mut self.body,
             "input_limits" => &mut self.input,
             "websocket_limits" => &mut self.websocket,
+            "websocket_origins" => &mut self.websocket_origins,
             _ => return Ok(false),
         };
         if setting.is_some() {

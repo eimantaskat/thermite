@@ -238,6 +238,14 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// An HTTP route given [`WebSocketOrigins`](crate::WebSocketOrigins), which only a WebSocket route has.
+    #[error("the route {method} `{path}` has WebSocket origins, which only a WebSocket route has")]
+    WebSocketOriginsOnHttpRoute {
+        /// The method of the route being added.
+        method: Method,
+        /// The route's path, prefix included.
+        path: String,
+    },
     /// A WebSocket timeout outside the range it takes, given to a route, a router or the app.
     #[error(
         "the WebSocket {setting} of {timeout:?}{} is outside the range it takes, {shortest:?} to {longest:?}",

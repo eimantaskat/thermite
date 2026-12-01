@@ -1,7 +1,7 @@
 use std::fmt;
 
 use http::Method;
-use thermite_core::{InputLimits, RouteDescription, RouteError, WebSocketLimits};
+use thermite_core::{InputLimits, RouteDescription, RouteError, WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{RouteDependencies, RouteDependency};
 use crate::handler::{Handler, HandlerEndpoint, RequestSetup};
@@ -31,6 +31,8 @@ pub struct Route {
     // outermost router's first, as in FastAPI
     tags: Vec<String>,
     limits: RouteLimits,
+    // the route's own, or else the innermost router's that sets them, taken whole
+    websocket_origins: Option<WebSocketOrigins>,
     requirements: Requirements,
     add: AddRoute,
 }
@@ -92,6 +94,7 @@ impl Route {
             description: handler.describe(RouteDescription::new(method, path)),
             tags: Vec::new(),
             limits: RouteLimits::default(),
+            websocket_origins: None,
             requirements,
             add: Box::new(move |router, description, setup, dependencies| {
                 router.route(
@@ -115,6 +118,7 @@ impl Route {
             description: handler.describe(RouteDescription::new(Method::GET, path)),
             tags: Vec::new(),
             limits: RouteLimits::default(),
+            websocket_origins: None,
             requirements,
             add: Box::new(move |router, description, setup, dependencies| {
                 router.websocket(
@@ -261,6 +265,33 @@ impl Route {
         self
     }
 
+    /// The pages a browser may open this WebSocket route from, in place of its router's or the app's [`WebSocketOrigins`](crate::App::websocket_origins).
+    ///
+    /// They are taken whole: the route's replace those of the routers around it and the app's.
+    /// The WebSocket attribute takes it as `websocket_origins = ...`. A later call replaces an
+    /// earlier one. Only a WebSocket route has them: adding an HTTP route with them fails with
+    /// [`RouteError::WebSocketOriginsOnHttpRoute`].
+    ///
+    /// ```
+    /// use thermite::{App, Route, WebSocket, WebSocketOrigins};
+    ///
+    /// async fn chat(socket: WebSocket) {
+    ///     # let _ = socket;
+    /// }
+    ///
+    /// fn app() -> Result<App, Box<dyn std::error::Error>> {
+    ///     // the chat is embedded in the partner's site too
+    ///     let origins = WebSocketOrigins::same_origin().with("https://partner.example.com")?;
+    ///     Ok(App::new().routes([Route::websocket("/chat", chat).websocket_origins(origins)])?)
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
+        self.websocket_origins = Some(origins);
+        self
+    }
+
     pub(crate) fn nest_in(
         mut self,
         prefix: &str,
@@ -268,6 +299,7 @@ impl Route {
         dependencies: &[RouteDependency],
         scopes: &[String],
         mut limits: RouteLimits,
+        websocket_origins: Option<&WebSocketOrigins>,
     ) -> Self {
         self.description = self
             .description
@@ -277,7 +309,12 @@ impl Route {
         self.requirements.add_route_dependencies_first(dependencies);
         // a router's body limit is for the routes that read a body, which a handshake has not
         match self.kind {
-            Kind::WebSocket => limits.body = None,
+            Kind::WebSocket => {
+                limits.body = None;
+                if self.websocket_origins.is_none() {
+                    self.websocket_origins = websocket_origins.cloned();
+                }
+            }
             Kind::Http => limits.websocket = None,
         }
         self.limits = self.limits.or(limits);
@@ -298,7 +335,10 @@ impl Route {
             .tags
             .into_iter()
             .fold(description, RouteDescription::with_tag);
-        let description = self.limits.add_to(description);
+        let mut description = self.limits.add_to(description);
+        if let Some(origins) = self.websocket_origins {
+            description = description.with_websocket_origins(origins);
+        }
         let needed_by = shown(self.kind, &description);
         let scope = self.requirements.request_scope();
         if !scope.security_scopes && !description.scopes().is_empty() {

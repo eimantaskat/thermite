@@ -105,6 +105,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
 | Whether [static files](../tutorial/static-files.md#hidden-files) whose name starts with a dot are served | No, a 404; `.well-known` at the top of the directory is | `StaticFiles::serve_hidden_files` |
 | `X-Content-Type-Options` on a static file or a `FileResponse` | `nosniff` | Fixed |
+| Pages a browser may open a [WebSocket](websockets.md#which-pages-may-connect) from | The same origin; a handshake without `Origin` passes | `App::websocket_origins`, `Router::websocket_origins`, `Route::websocket_origins` |
 | Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` |
 | Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed; past it, `TestRequestError::TooManyRedirects` |
 | Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed, tungstenite's; past it the connection closes with 1009 |
@@ -122,9 +123,9 @@ The same kind of refusal answers the same status wherever it happens:
 
 | Status | When |
 | --- | --- |
-| 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization` or `Content-Type` header, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key |
+| 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization`, `Content-Type` or `Host` header, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key, or an `Origin` header that isn't an origin or is sent twice, or without a valid `Host` header to check the same origin against |
 | 401 | A [security scheme](../tutorial/security.md) finds no credentials, or finds them sent more than once, or a static file can't be read for lack of permission, as in Starlette |
-| 403 | A WebSocket handshake is refused, its parameters failing validation or its query past the query parameter limit or not decoding included, as uvicorn answers; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
+| 403 | A WebSocket handshake is refused, its `Origin` not allowed, its parameters failing validation or its query past the query parameter limit or not decoding included, as uvicorn answers; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
 | 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD, and a hidden file answers 404 |
 | 408 | The body is slower to arrive than the body read timeout |
 | 413 | The body, a multipart field or a file is larger than its limit |
@@ -146,7 +147,7 @@ A single value given more than once is refused wherever it is, rather than one o
 | --- | --- |
 | Query, header or cookie parameter, urlencoded or multipart form field | 422 `multiple_values`, with every value sent as its `input`, even an empty one |
 | A key of a JSON object in the body | 422 `json_invalid`, at the repeated key, with `duplicate key` as its `error` |
-| A second `Cookie`, `Authorization` or `Content-Type` header | 400, on any request the router answers, before the route is looked up |
+| A second `Cookie`, `Authorization`, `Content-Type` or `Host` header | 400, on any request the router answers, before the route is looked up |
 | An API key in the query, a header or a cookie | 401, even for an optional scheme |
 
 Starlette takes the last query parameter, form field and cookie of a name, the first header, and only the first `Cookie` header; a JSON object's last key wins in Python.

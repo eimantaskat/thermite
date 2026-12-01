@@ -10,3 +10,4 @@ mod support;
 mod validation;
 mod websocket;
 mod websocket_limits;
+mod websocket_origins;

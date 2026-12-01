@@ -12,6 +12,7 @@ The CORS middleware adds the headers that allow it, as FastAPI's `CORSMiddleware
 
 The settings have Starlette's names and defaults, and the [Middleware](middleware.md) page covers `App::middleware`.
 `CorsMiddleware::builder()` takes them, and `build()` checks them and makes the middleware.
+CORS doesn't cover WebSockets, which a browser opens from any page; the origins a WebSocket accepts are set with [`WebSocketOrigins`](../advanced/websockets.md#which-pages-may-connect).
 
 - `allow_origins` lists the origins allowed; `"*"` among them allows any.
 - `allow_any_method` and `allow_any_header` are `allow_methods=["*"]` and `allow_headers=["*"]`.

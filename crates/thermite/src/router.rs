@@ -1,5 +1,5 @@
 use http::Method;
-use thermite_core::{InputLimits, RouteError, StaticFiles, WebSocketLimits};
+use thermite_core::{InputLimits, RouteError, StaticFiles, WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
@@ -39,6 +39,7 @@ pub struct Router {
     dependencies: Vec<RouteDependency>,
     scopes: Vec<String>,
     limits: RouteLimits,
+    websocket_origins: Option<WebSocketOrigins>,
     routes: Vec<Route>,
     mounts: Vec<Mount>,
     // from a router included in this one, reported when this one is included in the app
@@ -152,6 +153,17 @@ impl Router {
     #[must_use]
     pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Self {
         self.limits.websocket = Some(limits);
+        self
+    }
+
+    /// The pages a browser may open every WebSocket route of the router from, for those without [their own](Route::websocket_origins).
+    ///
+    /// They are taken whole: a route's own come first, then the innermost router's, then the
+    /// app's [`WebSocketOrigins`](crate::App::websocket_origins). They reach the routers included
+    /// in this one too; HTTP routes are left as they are. A later call replaces an earlier one.
+    #[must_use]
+    pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
+        self.websocket_origins = Some(origins);
         self
     }
 
@@ -290,6 +302,7 @@ impl Router {
             dependencies,
             scopes,
             limits,
+            websocket_origins,
             routes,
             mounts,
             invalid,
@@ -303,9 +316,16 @@ impl Router {
             .into_iter()
             .map(|mount| mount.nest_in(&prefix))
             .collect();
-        let routes = routes
-            .into_iter()
-            .map(move |route| route.nest_in(&prefix, &tags, &dependencies, &scopes, limits));
+        let routes = routes.into_iter().map(move |route| {
+            route.nest_in(
+                &prefix,
+                &tags,
+                &dependencies,
+                &scopes,
+                limits,
+                websocket_origins.as_ref(),
+            )
+        });
         (routes, mounts, invalid)
     }
 }

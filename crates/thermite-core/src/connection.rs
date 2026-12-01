@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use http::header::HOST;
 use http::uri::Authority;
 
+use crate::parse::parse_authority;
 use crate::websocket::is_handshake;
 
 pub(crate) use root_path::RootPath;
@@ -201,18 +202,12 @@ pub(crate) fn url_with<Body>(request: &http::Request<Body>, scheme: &str, host: 
 
 // the Host header and its parsed form, when it is a host and an optional numeric port, as Starlette's parse_host_header asks
 pub(crate) fn host_header<Body>(request: &http::Request<Body>) -> Option<(&str, Authority)> {
-    let header = request.headers().get(HOST)?.to_str().ok()?;
-    if header.contains('@') {
+    let mut headers = request.headers().get_all(HOST).iter();
+    let (Some(header), None) = (headers.next(), headers.next()) else {
         return None;
-    }
-    let authority: Authority = header.parse().ok()?;
-    // http keeps a port it can't read as none, so what follows the host is checked here
-    let port = header.get(authority.host().len()..).unwrap_or_default();
-    let numeric_port = port.is_empty()
-        || port.strip_prefix(':').is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        });
-    numeric_port.then_some((header, authority))
+    };
+    let header = header.to_str().ok()?;
+    Some((header, parse_authority(header)?))
 }
 
 // the Host header when it is a host and port, else the server's address, as Starlette's URL reads the scope
@@ -278,7 +273,13 @@ mod tests {
     fn ignores_a_host_header_that_is_not_a_host_and_port() {
         let server = "10.0.0.1:8000".parse().unwrap();
 
-        for host in ["evil.com/phish?", "user@evil.com", "a b", "evil.com:x"] {
+        for host in [
+            "evil.com/phish?",
+            "user@evil.com",
+            "a b",
+            "evil.com:x",
+            "evil.com:65536",
+        ] {
             assert_eq!(
                 base_url(&received(Some(host), server)),
                 "http://10.0.0.1:8000/",
@@ -289,6 +290,18 @@ mod tests {
             base_url(&received(Some("[::1]:8080"), server)),
             "http://[::1]:8080/"
         );
+    }
+
+    #[test]
+    fn ignores_a_host_header_sent_twice() {
+        let server = "10.0.0.1:8000".parse().unwrap();
+        let mut request = received(Some("example.com"), server);
+        request
+            .headers_mut()
+            .append(HOST, http::HeaderValue::from_static("evil.com"));
+
+        assert_eq!(host_header(&request), None);
+        assert_eq!(base_url(&request), "http://10.0.0.1:8000/");
     }
 
     #[test]

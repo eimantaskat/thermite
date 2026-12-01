@@ -30,7 +30,8 @@ use crate::static_files::{self, StaticFiles};
 use crate::validation::validation_failed;
 use crate::websocket::{
     AcceptKey, BoxedWebSocketHandler, LONGEST_TIMEOUT, SHORTEST_TIMEOUT, WebSocketHandler,
-    WebSocketLimits, check_handshake, is_handshake, is_handshake_head, open, refusal,
+    WebSocketLimits, WebSocketOrigins, check_handshake, is_handshake, is_handshake_head, open,
+    refusal,
 };
 use check::{Checked, Inputs, check_description};
 use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
@@ -52,6 +53,7 @@ pub struct Router {
     mounts: Vec<Mount>,
     limits: InputLimits,
     websocket_limits: WebSocketLimits,
+    websocket_origins: WebSocketOrigins,
     // so a router whose routes all keep the server's body limit looks nothing up for it
     has_body_limits: bool,
 }
@@ -114,6 +116,8 @@ struct WebSocketRoute {
     inputs: Inputs,
     input_limits: Resolved<InputLimits>,
     websocket_limits: Resolved<WebSocketLimits>,
+    // the router's when the route has none of its own
+    websocket_origins: Option<WebSocketOrigins>,
     // the handler's future outlives the request once the connection is upgraded
     handler: Arc<dyn BoxedWebSocketHandler>,
 }
@@ -153,6 +157,7 @@ impl Default for Router {
             mounts: Vec::new(),
             limits: InputLimits::default(),
             websocket_limits: WebSocketLimits::default(),
+            websocket_origins: WebSocketOrigins::default(),
             has_body_limits: false,
         }
     }
@@ -197,6 +202,14 @@ impl Router {
         Ok(())
     }
 
+    /// Sets the pages a browser may open every WebSocket route from, the same origin by default.
+    ///
+    /// A route with [its own](RouteDescription::with_websocket_origins) origins keeps those,
+    /// whether it was added before or after.
+    pub fn set_websocket_origins(&mut self, origins: WebSocketOrigins) {
+        self.websocket_origins = origins;
+    }
+
     /// Adds a route answered by `handler`.
     ///
     /// # Errors
@@ -205,7 +218,7 @@ impl Router {
     /// requests as one already added; the router is then left as it was.
     pub fn route(
         &mut self,
-        description: RouteDescription,
+        mut description: RouteDescription,
         handler: impl RouteHandler,
     ) -> Result<(), RouteError> {
         let pattern = parse_path(&description)?;
@@ -216,6 +229,12 @@ impl Router {
         let body_limit = description.body_limit();
         if description.websocket_limits().is_some() {
             return Err(RouteError::WebSocketLimitsOnHttpRoute {
+                method,
+                path: description.path().to_owned(),
+            });
+        }
+        if description.take_websocket_origins().is_some() {
+            return Err(RouteError::WebSocketOriginsOnHttpRoute {
                 method,
                 path: description.path().to_owned(),
             });
@@ -256,7 +275,7 @@ impl Router {
     /// it matches the same handshakes as a WebSocket route already added.
     pub fn websocket(
         &mut self,
-        description: RouteDescription,
+        mut description: RouteDescription,
         handler: impl WebSocketHandler,
     ) -> Result<(), RouteError> {
         let pattern = parse_path(&description)?;
@@ -277,6 +296,7 @@ impl Router {
             self.websocket_limits,
         );
         check_websocket_limits(&websocket_limits.resolved, Some(&path))?;
+        let websocket_origins = description.take_websocket_origins();
         let Checked { inputs, .. } = check_description(description, &pattern)?;
         if inputs.body.is_some() {
             return Err(RouteError::WebSocketBody { path });
@@ -289,6 +309,7 @@ impl Router {
                 inputs,
                 input_limits,
                 websocket_limits,
+                websocket_origins,
                 handler: Arc::new(handler),
             },
         )
@@ -423,6 +444,13 @@ impl Router {
                 value: route,
                 parameters,
             } => {
+                let origins = route
+                    .websocket_origins
+                    .as_ref()
+                    .unwrap_or(&self.websocket_origins);
+                if let Err(status) = origins.check(request.headers()) {
+                    return Dispatch::Respond(refusal(status));
+                }
                 let limits = &route.input_limits.resolved;
                 let arguments = read_query(&route.inputs, request, limits)
                     .ok()
@@ -613,6 +641,7 @@ mod tests {
                 "Router { routes: [POST /items], websockets: [], mounts: [], ",
                 "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, ",
                 "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
+                "websocket_origins: WebSocketOrigins(Only { same_origin: Allowed, listed: [] }), ",
                 "has_body_limits: false }"
             )
         );
@@ -642,6 +671,7 @@ mod tests {
                 "Router { routes: [], websockets: [], mounts: [], ",
                 "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, ",
                 "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
+                "websocket_origins: WebSocketOrigins(Only { same_origin: Allowed, listed: [] }), ",
                 "has_body_limits: false }"
             )
         );

@@ -101,6 +101,40 @@ A route that only sends, like this one, expects a quiet client, so it turns the 
 As with [input limits](defaults-and-limits.md#forms-and-files), each limit is the route's own if it sets one, then the innermost router's that does, then the app's, then the default, so this route keeps the app's 64 KiB.
 `None` turns a timeout off, and a timeout of zero or over a year is refused when the route, router or app is set up, with `RouteError::WebSocketTimeoutOutOfRange`.
 
+## Which pages may connect
+
+A browser lets any page open a WebSocket to any server.
+FastAPI, Starlette and uvicorn accept the handshake whatever page it comes from, so a page of another origin can talk to the app as the user.
+It has the cookies the browser sends with its handshake: every cookie for a page on another subdomain of the same site, and the `SameSite=None` ones for a page on another site.
+It also reaches what the user's browser can, such as an app on `localhost` or on an intranet.
+Thermite checks the handshake's `Origin` header, which a browser always sends, and by default accepts only a page from the same origin: an `http` or `https` page served from the host and port the `Host` header names.
+The scheme isn't compared, so a page served over `https` through a proxy that ends TLS still passes.
+
+A handshake from another origin is refused with 403, as is `Origin: null`, which a sandboxed page or a local file sends.
+One without `Origin` comes from a client that isn't a browser, such as a script or a mobile app, which no other site can drive, so it is let through.
+An `Origin` that isn't an origin, or one sent twice, is refused with 400, as is a same-origin check without a valid `Host` header to compare with.
+
+The same origin is judged by the `Host` header, which a page can choose: one that points a host name of its own at the app's address, which is called DNS rebinding, sends that name as both `Origin` and `Host`, and passes.
+An app reached by its place on the network rather than by its name, such as one on `localhost`, adds [`TrustedHostMiddleware`](middleware.md) with its own host names; it runs on handshakes before the origin is checked, and answers 400 to any other host.
+
+`WebSocketOrigins` says which pages may connect:
+
+- `WebSocketOrigins::same_origin()`, the default.
+- `WebSocketOrigins::listed(["https://app.example.com"])`, only the origins listed, compared with their scheme. The same origin isn't among them unless it is listed.
+- `WebSocketOrigins::same_origin().with("https://app.example.com")`, the same origin and the one added.
+- `WebSocketOrigins::any()`, every page, for a WebSocket that gives nothing a cookie or the user's place on the network would.
+
+`listed` and `with` return `Err(InvalidOrigin)` for something that isn't an origin, such as `app.example.com` without a scheme or `https://app.example.com/` with a path, which no browser sends and so would never match.
+A route that sends public prices to any page that asks:
+
+```rust
+{{#include ../../../docs_src/src/bin/websockets.rs:origins}}
+```
+
+`websocket_origins = ...` on the attribute is `Route::websocket_origins`, a `Router` takes `.websocket_origins(...)` for its WebSocket routes, and `App::websocket_origins` sets them for every WebSocket route.
+Unlike the limits, they are taken whole: a route's own, else the innermost router's that sets them, else the app's.
+An HTTP route given them is refused when the route, router or app is set up, with `RouteError::WebSocketOriginsOnHttpRoute`.
+
 ## How it differs from HTTP routes
 
 - Middleware skips a handshake, as in FastAPI, where HTTP middleware skips WebSockets, unless it [runs on handshakes](middleware.md#websocket-handshakes), as `TrustedHostMiddleware` and `HttpsRedirectMiddleware` do.
@@ -120,5 +154,6 @@ Compression (`permessage-deflate`), extra headers on accept, `WebSocketException
 
 `client.websocket(path).connect().await?` opens a WebSocket to the app, and the `TestWebSocket` it gives has the same `send_*` and `receive_*` methods as the handler's connection, plus `close(code, reason)`.
 A refused handshake is `Err(TestWebSocketError::Denied(response))`, holding the response the app answered.
-`.header(name, value)` before `connect` sends a header, such as a `Cookie`.
+`.header(name, value)` before `connect` sends a header, such as a `Cookie`, or an `Origin` to connect as a page from another site would.
+The test client sends no `Origin` of its own, so its handshakes pass whichever origins a route allows.
 The test client answers the server's pings only while it is reading, so a test that leaves a `TestWebSocket` unread for longer than the ping interval and timeout together sees it dropped.

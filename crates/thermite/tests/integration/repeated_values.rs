@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use thermite::http::header::{AUTHORIZATION, COOKIE};
+use thermite::http::header::{AUTHORIZATION, COOKIE, HOST};
 use thermite::{
     App, Cookie, Form, Header, HttpBasicCredentials, Json, Model, Query, SecurityScheme,
     StatusCode, TestClient, TestMultipart,
@@ -206,7 +206,8 @@ async fn a_multipart_field_sent_twice_answers_422() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_second_cookie_or_authorization_header_answers_400_wherever_it_is_sent() -> TestResult {
+async fn a_second_cookie_authorization_or_host_header_answers_400_wherever_it_is_sent() -> TestResult
+{
     let client = client().await?;
 
     let cookies = client
@@ -227,6 +228,12 @@ async fn a_second_cookie_or_authorization_header_answers_400_wherever_it_is_sent
         .header(COOKIE, "b=2")
         .send()
         .await?;
+    let hosts = client
+        .get("/session")
+        .header(HOST, "testserver")
+        .header(HOST, "evil.example.com")
+        .send()
+        .await?;
 
     assert_eq!(cookies.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
@@ -239,6 +246,11 @@ async fn a_second_cookie_or_authorization_header_answers_400_wherever_it_is_sent
         r#"{"detail":"The Authorization header must be sent only once."}"#
     );
     assert_eq!(elsewhere.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(hosts.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        hosts.text()?,
+        r#"{"detail":"The Host header must be sent only once."}"#
+    );
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use http::HeaderMap;
-use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
+use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HOST};
 
 use super::InputError;
 
@@ -19,6 +19,7 @@ pub(crate) fn check_single_headers(headers: &HeaderMap) -> Result<(), InputError
         (COOKIE, "Cookie"),
         (AUTHORIZATION, "Authorization"),
         (CONTENT_TYPE, "Content-Type"),
+        (HOST, "Host"),
     ] {
         if headers.get_all(name).iter().nth(1).is_some() {
             return Err(InputError::RepeatedHeader(shown));
@@ -61,6 +62,14 @@ mod tests {
                 ("content-type", "application/json")
             ])),
             Err(InputError::RepeatedHeader("Content-Type"))
+        );
+    }
+
+    #[test]
+    fn refuses_a_second_host_header() {
+        assert_eq!(
+            check_single_headers(&headers(&[("host", "example.com"), ("host", "evil.com")])),
+            Err(InputError::RepeatedHeader("Host"))
         );
     }
 

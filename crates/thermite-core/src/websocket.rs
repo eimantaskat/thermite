@@ -2,6 +2,7 @@ mod connection;
 mod driver;
 mod handshake;
 mod limits;
+mod origins;
 mod session;
 mod socket;
 
@@ -14,6 +15,7 @@ pub use connection::{WebSocket, WebSocketConnection, WebSocketHandler};
 pub(crate) use handshake::{AcceptKey, check_handshake, is_handshake, is_handshake_head, refusal};
 pub(crate) use limits::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 pub use limits::{WebSocketLimits, WebSocketSetting};
+pub use origins::{InvalidOrigin, WebSocketOrigins};
 pub(crate) use session::{Session, take_session};
 pub(crate) use socket::{CLOSE_TIMEOUT, Shutdown, Socket};
 

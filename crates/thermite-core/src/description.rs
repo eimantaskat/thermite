@@ -10,7 +10,7 @@ use crate::parse::InputLimits;
 use crate::response::allows_body;
 use crate::schema::{Field, Schema, UnknownFields};
 use crate::security::SecuritySchemeDescription;
-use crate::websocket::WebSocketLimits;
+use crate::websocket::{WebSocketLimits, WebSocketOrigins};
 pub use response::ResponseDescription;
 pub(crate) use response::SUCCESSFUL_RESPONSE;
 
@@ -35,6 +35,7 @@ pub struct RouteDescription {
     body_limit: Option<usize>,
     input_limits: InputLimits,
     websocket_limits: Option<WebSocketLimits>,
+    websocket_origins: Option<WebSocketOrigins>,
 }
 
 // what the docs show of a route beside what it reads and answers
@@ -150,6 +151,7 @@ impl RouteDescription {
             body_limit: None,
             input_limits: InputLimits::default(),
             websocket_limits: None,
+            websocket_origins: None,
         }
     }
 
@@ -195,6 +197,17 @@ impl RouteDescription {
     #[must_use]
     pub fn with_websocket_limits(mut self, limits: WebSocketLimits) -> Self {
         self.websocket_limits = Some(limits);
+        self
+    }
+
+    /// The pages a browser may open this WebSocket route from, in place of the router's [`WebSocketOrigins`].
+    ///
+    /// Unlike limits, the origins are taken whole: the route's replace the router's. Only a
+    /// WebSocket route has them, so adding an HTTP route with them fails with
+    /// [`RouteError::WebSocketOriginsOnHttpRoute`](crate::RouteError::WebSocketOriginsOnHttpRoute).
+    #[must_use]
+    pub fn with_websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
+        self.websocket_origins = Some(origins);
         self
     }
 
@@ -486,6 +499,10 @@ impl RouteDescription {
 
     pub(crate) fn websocket_limits(&self) -> Option<WebSocketLimits> {
         self.websocket_limits
+    }
+
+    pub(crate) fn take_websocket_origins(&mut self) -> Option<WebSocketOrigins> {
+        self.websocket_origins.take()
     }
 
     pub(crate) fn invalid_prefix(&self) -> Option<&str> {

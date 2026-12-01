@@ -1,3 +1,4 @@
+mod authority;
 mod cookie;
 mod error;
 mod header;
@@ -7,6 +8,7 @@ mod multipart;
 mod percent;
 mod query;
 
+pub(crate) use authority::parse_authority;
 pub(crate) use cookie::{parse_cookies, strip};
 pub(crate) use error::{Expected, InputError, TextPart};
 pub(crate) use header::{check_single_headers, decode_latin1};

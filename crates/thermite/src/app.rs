@@ -7,7 +7,7 @@ use http::Method;
 use thermite_core::{
     ApiServer, Contact, Docs, InputLimits, License, Middleware, MiddlewareStack, Next, OpenApi,
     Pipeline, Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls,
-    StaticFiles, Tag, WebSocketLimits,
+    StaticFiles, Tag, WebSocketLimits, WebSocketOrigins,
 };
 use tokio::sync::OnceCell;
 
@@ -255,6 +255,29 @@ impl App {
     pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Result<Self, RouteError> {
         self.router.set_websocket_limits(limits)?;
         Ok(self)
+    }
+
+    /// Sets the pages a browser may open any WebSocket route from, the same origin by default.
+    ///
+    /// A handshake whose `Origin` is not allowed is refused with 403, as
+    /// [`WebSocketOrigins`] describes; one without `Origin`, from a client that is not a
+    /// browser, is let through. A route or router that sets [its own](Route::websocket_origins)
+    /// keeps those, whether this is called before or after the route is added.
+    ///
+    /// ```
+    /// use thermite::{App, InvalidOrigin, WebSocketOrigins};
+    ///
+    /// fn app() -> Result<App, InvalidOrigin> {
+    ///     // the front-end is served from its own host
+    ///     let origins = WebSocketOrigins::listed(["https://app.example.com"])?;
+    ///     Ok(App::new().websocket_origins(origins))
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
+        self.router.set_websocket_origins(origins);
+        self
     }
 
     /// Adds a middleware, which wraps everything the app answers, the docs and 404s included, as in Starlette.
