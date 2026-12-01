@@ -125,6 +125,12 @@ The routes are listed in `app()`, and `main` is the same as in [First steps](fir
 
 `cargo run -p docs_src --bin security` runs this page's app.
 
+## In production
+
+The token goes with every request in the `Authorization` header and the password with the login form, so anyone who can read the traffic can use them: a deployed app is served over HTTPS only.
+[In production](../deployment/index.md#in-production) lists what a deployed app adds: HTTPS at a gateway, with its redirect and `Strict-Transport-Security`, `TrustedHostMiddleware` and `SecurityHeadersMiddleware`.
+A token kept in a [cookie](../advanced/response-parts.md#cookies) rather than a header is `Secure` and `HttpOnly` already, so the browser sends it only over HTTPS and the page's scripts cannot read it.
+
 ## Testing it
 
 ```rust

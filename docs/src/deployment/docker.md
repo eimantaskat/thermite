@@ -26,6 +26,7 @@ docker run -p 8000:8000 -v full-app-data:/data full-app
 ```
 
 `-v full-app-data:/data` keeps the database in a named volume, so it survives a new container.
+The app answers only `localhost` and `127.0.0.1` unless `ALLOWED_HOSTS` says otherwise, so opening it by another name or address, such as the server's IP, needs `-e ALLOWED_HOSTS=...` with that name.
 A `.dockerignore` at the root leaves `target/` and `.git` out of what Docker sends to the build.
 It also leaves out `rust-toolchain.toml`, so the build uses the image's toolchain instead of downloading the pinned one.
 

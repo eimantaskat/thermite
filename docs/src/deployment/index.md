@@ -40,7 +40,7 @@ Thermite has no settings helper, and a function reading `std::env::var` is enoug
 {{#include ../../../examples/full-app/src/settings.rs:settings}}
 ```
 
-Each setting has a default suited to running on your own machine, and a deployment overrides it, as the [Dockerfile](docker.md) does with `ADDRESS` and `DATABASE_URL`.
+Each setting has a default suited to running on your own machine, and a deployment overrides it, as the [Dockerfile](docker.md) does with `ADDRESS` and `DATABASE_URL`, and the [Compose file](https.md#the-app-behind-caddy) with `ALLOWED_HOSTS`.
 `from_lookup` takes the lookup as a function, so tests pass their own variables without changing the process's environment, which every test in the process shares.
 A value that does not parse stops the app before it starts, naming the variable:
 
@@ -49,6 +49,29 @@ Error: SettingsError { name: "DATABASE_MAX_CONNECTIONS", value: "none", expected
 ```
 
 Secrets such as a database password are set the same way, through the environment or the secret store of your platform, and never written into the image.
+
+## In production
+
+Thermite starts closed where it can: cookies are `Secure` and `HttpOnly`, no CORS origin is allowed, no proxy is trusted, and requests and connections have limits.
+What it cannot know is where the app is served, so a deployed app adds that itself:
+
+- **HTTPS**, from the gateway in front, which also redirects plain requests and sends `Strict-Transport-Security`, as [HTTPS](https.md#redirects-and-hsts) shows. Tokens and passwords go with every request, so nothing is served over plain HTTP.
+- **`TrustedHostMiddleware`** with the hosts the app is reached by, so a request naming another host is answered 400. Without it, the URLs the app builds from the `Host` header, `url_for`'s and `base_url()`, name whatever host the request sent, and a page on another site can reach an app on a private network through a name of its own that it points at the app's address, which is DNS rebinding.
+- **`SecurityHeadersMiddleware`**, added last so it runs first and its headers are on every answer the app and the other middleware give, their 400s included. The server's own answers, such as a 413 for a body past its limit or a 503 for a timeout, go out without them.
+- **Trusted proxies**: only the gateway, and only when the app needs the client's address or scheme, as [Behind a proxy](../advanced/behind-a-proxy.md#the-clients-address-and-scheme) explains.
+- **The docs pages**: `/docs`, `/redoc` and `/openapi.json` are served unless turned off, which `.without_openapi()` does for an API whose shape is nobody else's business, as [Docs URLs](../tutorial/metadata.md#docs-urls) shows.
+
+[Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) describes each middleware, and [Defaults and limits](../advanced/defaults-and-limits.md) lists the limits to check against what the app expects.
+
+The complete app reads its hosts from `ALLOWED_HOSTS`, a list separated by commas such as `example.com,*.example.com`, which defaults to `localhost,127.0.0.1` for running it on your own machine:
+
+```rust
+{{#include ../../../examples/full-app/src/lib.rs:app}}
+```
+
+`Settings` builds the `TrustedHostMiddleware` while reading the environment, so a list it cannot use stops the app before it starts, naming the variable, as any other setting does.
+A host name followed by a space, as in `example.com, api.example.com`, is one of those: the value is taken as it is written.
+The app is given a copy of the middleware with `.clone()`, as `settings` itself moves into the app's state on the next lines.
 
 ## Logs
 

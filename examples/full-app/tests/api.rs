@@ -5,6 +5,7 @@ use std::error::Error;
 
 use full_app::{Settings, app};
 use serde_json::{Value, json};
+use thermite::http::header::{HOST, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
 use thermite::{ServerError, StatusCode, TestClient, TestResponse};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -12,7 +13,10 @@ type TestResult = Result<(), Box<dyn Error>>;
 // ANCHOR: helpers
 fn settings(overrides: &[(&str, &str)]) -> Settings {
     // sqlx gives each pool an in-memory database of its own, so each test starts from an empty one
-    let mut variables = HashMap::from([("DATABASE_URL", "sqlite::memory:")]);
+    let mut variables = HashMap::from([
+        ("DATABASE_URL", "sqlite::memory:"),
+        ("ALLOWED_HOSTS", "testserver"),
+    ]);
     variables.extend(overrides.iter().copied());
     Settings::from_lookup(|name| variables.get(name).map(|value| (*value).to_owned())).unwrap()
 }
@@ -467,6 +471,80 @@ async fn the_docs_list_every_route_with_its_security() -> TestResult {
         schema["paths"]["/items"]["get"]["security"],
         json!([{"OAuth2PasswordBearer": []}])
     );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_only_the_hosts_it_is_told_to_serve() -> TestResult {
+    let client = start(&[("ALLOWED_HOSTS", "api.example.com,*.internal")]).await?;
+
+    let listed = client
+        .get("/utils/health-check")
+        .header(HOST, "api.example.com")
+        .send()
+        .await?;
+    let subdomain = client
+        .get("/utils/health-check")
+        .header(HOST, "app.internal:8000")
+        .send()
+        .await?;
+    let other = client
+        .get("/utils/health-check")
+        .header(HOST, "evil.example")
+        .send()
+        .await?;
+
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(subdomain.status(), StatusCode::OK);
+    assert_eq!(other.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(other.text()?, "Invalid host header");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn serves_localhost_and_127_0_0_1_by_default() -> TestResult {
+    let settings = Settings::from_lookup(|name| {
+        (name == "DATABASE_URL").then(|| "sqlite::memory:".to_owned())
+    })?;
+    let client = TestClient::start(app(settings)?).await?;
+
+    for (host, status) in [
+        ("localhost", StatusCode::OK),
+        ("127.0.0.1:8000", StatusCode::OK),
+        ("testserver", StatusCode::BAD_REQUEST),
+        ("example.com", StatusCode::BAD_REQUEST),
+    ] {
+        let response = client
+            .get("/utils/health-check")
+            .header(HOST, host)
+            .send()
+            .await?;
+
+        assert_eq!(response.status(), status, "{host}");
+    }
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_answer_carries_the_security_headers() -> TestResult {
+    let client = start(&[]).await?;
+
+    let found = client.get("/utils/health-check").send().await?;
+    let unauthorized = client.get("/users/me").send().await?;
+    let other_host = client
+        .get("/utils/health-check")
+        .header(HOST, "evil.example")
+        .send()
+        .await?;
+
+    for response in [found, unauthorized, other_host] {
+        assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(response.headers()[X_FRAME_OPTIONS], "DENY");
+        assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
+    }
     client.stop().await;
     Ok(())
 }

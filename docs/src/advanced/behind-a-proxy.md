@@ -76,6 +76,7 @@ Uvicorn trusts `127.0.0.1` and `::1` by default; Thermite trusts no one until to
 
 The gateway holds the certificate and talks HTTPS with clients, and the app speaks plain HTTP to the gateway, which suits Thermite, since its server has no TLS.
 With the gateway trusted, `X-Forwarded-Proto` makes `request.scheme()` `https`, so `url_for` writes `https://` links, and `HttpsRedirectMiddleware`, on [Advanced middleware](middleware.md#the-middleware-thermite-provides), lets the request through.
+Often the gateway redirects plain requests and sends `Strict-Transport-Security` itself, as [HTTPS](../deployment/https.md#redirects-and-hsts) does with Caddy.
 
 ## The server behind a gateway
 

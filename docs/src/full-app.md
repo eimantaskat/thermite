@@ -51,10 +51,11 @@ The app is a library with a small `main`, so tests build the same app with `app(
 ## The app
 
 ```rust
-{{#include ../../examples/full-app/src/lib.rs}}
+{{#include ../../examples/full-app/src/lib.rs:lib}}
 ```
 
 The settings go into state, where the database and the login handler read them, and each module gives a `Router` with its prefix and tag.
+The app answers only the hosts in `ALLOWED_HOSTS` and adds the security headers to its answers, as [In production](deployment/index.md#in-production) explains.
 
 ## The database
 
@@ -127,6 +128,7 @@ The tests build the app with an in-memory database, so each test starts from an 
 
 For `sqlite::memory:`, sqlx makes one in-memory database for the pool, which its connections share, and a new one for each pool, so the tests do not see each other's users.
 The database is gone once its last connection closes, which is why the pool never closes connections for being idle or old.
+`ALLOWED_HOSTS` is `testserver`, the host `TestClient` sends, and the tests of the hosts themselves set a `Host` header of their own.
 `tests/binary.rs` runs the built executable with its settings in the environment, sends it a request and, on Linux and macOS, stops it with `SIGTERM`.
 
 `cargo test -p full-app` runs both.

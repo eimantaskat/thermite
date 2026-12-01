@@ -74,6 +74,7 @@ It sends no `Strict-Transport-Security`, which `HttpsRedirectMiddleware::hsts` d
 The middleware added last runs first, so here the security headers wrap everything, and the host is checked before the redirect, which also lets `TrustedHostMiddleware` send a bare host to its `www.` form before `HttpsRedirectMiddleware` would refuse it: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
 `cargo run -p docs_src --bin provided_middleware` runs this app.
 Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddleware` needs the gateway among the [trusted proxies](behind-a-proxy.md#the-clients-address-and-scheme) to know a request was `https`; often the gateway does the redirect itself.
+[In production](../deployment/index.md#in-production) says which of them a deployed app adds.
 
 ## What a middleware can do
 

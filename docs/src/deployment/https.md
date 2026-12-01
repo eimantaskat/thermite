@@ -27,7 +27,24 @@ docker compose -f examples/full-app/compose.yaml up --build
 
 `https://localhost/docs` shows the app's docs, and `http://localhost` redirects to HTTPS.
 Only Caddy publishes ports; the app is reachable only inside the network that Compose creates, under the name `app`.
-For a real server, write its domain in place of `localhost`, point the domain's DNS at the server, and Caddy gets a certificate from Let's Encrypt when it starts.
+For a real server, write its domain in place of `localhost`, in the `Caddyfile` and in `ALLOWED_HOSTS`, point the domain's DNS at the server, and Caddy gets a certificate from Let's Encrypt when it starts.
+Caddy passes the `Host` header on as the client sent it, so the app's [`TrustedHostMiddleware`](index.md#in-production) sees the domain. Caddy answers only the names in its site blocks, so the app's check is a second line: it answers 400 to a request under another name that gets past Caddy, such as one from inside the Compose network, or through a site block with a wildcard.
+
+## Redirects and HSTS
+
+Caddy redirects a plain request to `https` by itself, so the app needs no `HttpsRedirectMiddleware`.
+It sends no `Strict-Transport-Security`, the header that keeps a browser on `https` for a host once it has visited, without the plain first request a redirect needs.
+For a real domain, one line in the site block of the `Caddyfile` adds it:
+
+```text
+header Strict-Transport-Security "max-age=300"
+```
+
+A browser keeps it for the whole max-age, so start with minutes, check that every page works over `https`, then raise it to a year, `max-age=31536000`.
+The `Caddyfile` here sends none, since `localhost` is shared by everything else you serve on your machine.
+
+A gateway that can do neither leaves both to the app: [`HttpsRedirectMiddleware`](../advanced/middleware.md#the-middleware-thermite-provides) with `.hsts(...)`, given the same hosts as `TrustedHostMiddleware`, and the gateway among the [trusted proxies](../advanced/behind-a-proxy.md#the-clients-address-and-scheme), so the app knows which requests came over `https`.
+Each is done in one place, the gateway or the app, so there is one answer to change when it needs to.
 
 ## Idle connections
 

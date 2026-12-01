@@ -3,10 +3,13 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
 
+use thermite::TrustedHostMiddleware;
+
 // ANCHOR: settings
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub address: String,
+    pub allowed_hosts: TrustedHostMiddleware,
     pub keep_alive_timeout: Option<Duration>,
     pub database_url: String,
     pub database_max_connections: u32,
@@ -18,7 +21,7 @@ pub struct Settings {
 pub struct SettingsError {
     name: &'static str,
     value: String,
-    expected: &'static str,
+    expected: String,
 }
 
 impl Settings {
@@ -33,6 +36,7 @@ impl Settings {
             parse(&lookup, "KEEP_ALIVE_TIMEOUT_SECONDS", "a number of seconds")?.unwrap_or(30);
         Ok(Self {
             address: lookup("ADDRESS").unwrap_or_else(|| "127.0.0.1:8000".to_owned()),
+            allowed_hosts: allowed_hosts(lookup("ALLOWED_HOSTS"))?,
             // 0 is for a gateway whose idle connections to the app outlast any timeout; 30 outlasts the Caddyfile's 25
             keep_alive_timeout: (keep_alive_seconds > 0)
                 .then(|| Duration::from_secs(keep_alive_seconds)),
@@ -48,6 +52,17 @@ impl Settings {
     }
 }
 
+fn allowed_hosts(value: Option<String>) -> Result<TrustedHostMiddleware, SettingsError> {
+    let value = value.unwrap_or_else(|| "localhost,127.0.0.1".to_owned());
+    TrustedHostMiddleware::new(value.split(',')).map_err(|error| SettingsError {
+        name: "ALLOWED_HOSTS",
+        value,
+        expected: format!(
+            "hosts separated by commas, such as example.com,*.example.com, but {error}"
+        ),
+    })
+}
+
 fn parse<T: FromStr>(
     lookup: &impl Fn(&str) -> Option<String>,
     name: &'static str,
@@ -58,7 +73,7 @@ fn parse<T: FromStr>(
             value.parse().map_err(|_| SettingsError {
                 name,
                 value,
-                expected,
+                expected: expected.to_owned(),
             })
         })
         .transpose()
@@ -112,6 +127,35 @@ mod tests {
 
         assert_eq!(settings.keep_alive_timeout, None);
         Ok(())
+    }
+
+    #[test]
+    fn refuses_a_host_list_the_middleware_cannot_use() {
+        for (value, reason) in [
+            ("", "an allowed host is empty"),
+            ("example.com,", "an allowed host is empty"),
+            (
+                "example.com, api.example.com",
+                "the allowed host ` api.example.com` is not a host without a port",
+            ),
+            (
+                "a.example.com,b.example.com:8000",
+                "the allowed host `b.example.com:8000` is not a host without a port",
+            ),
+        ] {
+            let error = settings(&[("ALLOWED_HOSTS", value)]).map(|_| ());
+
+            let message = error
+                .map_err(|error| error.to_string())
+                .err()
+                .unwrap_or_default();
+            assert!(
+                message.starts_with(&format!(
+                    "ALLOWED_HOSTS is {value:?}, expected hosts separated by commas, such as example.com,*.example.com, but {reason}"
+                )),
+                "{message}"
+            );
+        }
     }
 
     #[test]
