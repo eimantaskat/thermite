@@ -80,6 +80,7 @@ impl OAuth2Flow {
         }
     }
 
+    #[cfg(feature = "openapi")]
     // `flows` in the key order of FastAPI's models: the refresh URL and scopes come first
     pub(super) fn json_schema(&self) -> Value {
         let mut flow = Map::new();
@@ -112,10 +113,12 @@ impl OAuth2Flow {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "openapi")]
     use serde_json::json;
 
     use super::*;
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn documents_each_flow_as_fastapi_does() {
         let password = OAuth2Flow::password("token")
@@ -141,6 +144,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn a_scope_given_again_keeps_its_place_with_the_new_description() {
         let flow = OAuth2Flow::password("token")

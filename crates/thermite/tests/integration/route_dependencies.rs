@@ -5,6 +5,7 @@ use std::future::{Ready, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
+#[cfg(feature = "openapi")]
 use serde_json::{Value, json};
 use thermite::{
     App, Closes, Dependency, Depends, Handler, Header, HttpError, Model, Outcome, Router,
@@ -12,7 +13,7 @@ use thermite::{
     WebSocketHandler as _, get, routes, websocket,
 };
 
-use crate::support::TestResult;
+use crate::support::{DOCS_STATUS, TestResult};
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<String>>>);
@@ -180,24 +181,27 @@ async fn the_handler_gets_the_value_the_route_dependency_resolved_once() -> Test
 async fn documents_the_dependency_on_each_route_ahead_of_the_handler() -> TestResult {
     let client = TestClient::start(guarded(&Log::default())?).await?;
 
-    let openapi: Value = client.get("/openapi.json").send().await?.json()?;
     let missing = client
         .get("/agent")
         .header("user-agent", "tests")
         .send()
         .await?;
 
-    let names: Vec<&Value> = openapi["paths"]["/agent"]["get"]["parameters"]
-        .as_array()
-        .ok_or("no parameters")?
-        .iter()
-        .map(|parameter| &parameter["name"])
-        .collect();
-    assert_eq!(names, [&json!("x-token"), &json!("user-agent")]);
-    assert_eq!(
-        openapi["paths"]["/token"]["get"]["parameters"][0]["name"],
-        "x-token"
-    );
+    #[cfg(feature = "openapi")]
+    {
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+        let names: Vec<&Value> = openapi["paths"]["/agent"]["get"]["parameters"]
+            .as_array()
+            .ok_or("no parameters")?
+            .iter()
+            .map(|parameter| &parameter["name"])
+            .collect();
+        assert_eq!(names, [&json!("x-token"), &json!("user-agent")]);
+        assert_eq!(
+            openapi["paths"]["/token"]["get"]["parameters"][0]["name"],
+            "x-token"
+        );
+    }
     assert_eq!(missing.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         missing.text()?,
@@ -270,7 +274,7 @@ async fn the_docs_and_unknown_paths_run_no_app_dependency() -> TestResult {
     let missing = client.get("/nowhere").send().await?;
     let reports = client.get("/reports").send().await?;
 
-    assert_eq!(docs.status(), StatusCode::OK);
+    assert_eq!(docs.status(), DOCS_STATUS);
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     assert_eq!(reports.status(), StatusCode::UNPROCESSABLE_ENTITY);
     client.stop().await;

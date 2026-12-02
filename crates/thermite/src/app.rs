@@ -1,3 +1,7 @@
+#[cfg(feature = "openapi")]
+mod docs;
+
+#[cfg(feature = "openapi")]
 use std::any::TypeId;
 use std::error::Error as StdError;
 use std::future::Future;
@@ -6,10 +10,11 @@ use std::sync::Arc;
 use http::Method;
 #[cfg(feature = "static-files")]
 use thermite_core::StaticFiles;
+#[cfg(feature = "openapi")]
+use thermite_core::{Docs, OpenApi, RequestValidationError};
 use thermite_core::{
-    ApiServer, Contact, Docs, InputLimits, License, Middleware, MiddlewareStack, Next, OpenApi,
-    Pipeline, Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls,
-    Tag, WebSocketLimits, WebSocketOrigins,
+    InputLimits, Middleware, MiddlewareStack, Next, Pipeline, Request, RequestHandler, Response,
+    RouteError, RouteUrls, WebSocketLimits, WebSocketOrigins,
 };
 use tokio::sync::OnceCell;
 
@@ -25,12 +30,12 @@ use crate::route::Route;
 use crate::router::Router;
 use crate::websocket::WebSocketHandler;
 
-/// An app, like FastAPI's `FastAPI`: its routes, state, resources, middleware and docs.
+/// An app, like FastAPI's `FastAPI`: its routes, state, resources, middleware and, with the `openapi` feature, docs.
 ///
 /// Handlers are added with [`routes`](Self::routes) and the [`routes!`](crate::routes) macro,
 /// or by method with [`get`](Self::get) and the others; a [`Server`](crate::Server) serves the
-/// app, and a [`TestClient`](crate::TestClient) tests it. Its OpenAPI document is at
-/// `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`.
+/// app, and a [`TestClient`](crate::TestClient) tests it. With the `openapi` feature, its
+/// OpenAPI document is at `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`.
 ///
 /// ```
 /// use serde::Serialize;
@@ -50,7 +55,7 @@ use crate::websocket::WebSocketHandler;
 /// }
 ///
 /// fn app() -> Result<App, RouteError> {
-///     App::new().title("Greeter").routes(routes![root])
+///     App::new().routes(routes![root])
 /// }
 ///
 /// # #[tokio::main(flavor = "current_thread")]
@@ -69,15 +74,17 @@ pub struct App {
     lifespan: Lifespan,
     middleware: MiddlewareStack,
     exception_handlers: ExceptionHandlers,
+    #[cfg(feature = "openapi")]
     openapi: OpenApi,
     dependencies: Vec<RouteDependency>,
     // built when the app starts, once every route is added
+    #[cfg(feature = "openapi")]
     docs: OnceCell<Docs>,
     urls: OnceCell<RouteUrls>,
 }
 
 impl App {
-    /// An app with no routes, titled `Thermite`, version `0.1.0`.
+    /// An app with no routes; with the `openapi` feature, its docs title it `Thermite`, version `0.1.0`.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -89,120 +96,6 @@ impl App {
     #[must_use]
     pub fn state<T: Send + Sync + 'static>(mut self, value: T) -> Self {
         self.lifespan.add_state(value);
-        self
-    }
-
-    /// The app's title, shown at the top of the docs.
-    #[must_use]
-    pub fn title(mut self, title: impl Into<String>) -> Self {
-        self.openapi = self.openapi.title(title);
-        self
-    }
-
-    /// A short summary of the app, shown under its title.
-    #[must_use]
-    pub fn summary(mut self, summary: impl Into<String>) -> Self {
-        self.openapi = self.openapi.summary(summary);
-        self
-    }
-
-    /// A description of the app, in Markdown, shown at the top of the docs.
-    #[must_use]
-    pub fn description(mut self, description: impl Into<String>) -> Self {
-        self.openapi = self.openapi.description(description);
-        self
-    }
-
-    /// The app's version, shown beside its title.
-    #[must_use]
-    pub fn version(mut self, version: impl Into<String>) -> Self {
-        self.openapi = self.openapi.version(version);
-        self
-    }
-
-    /// A URL to the terms of service of the API, like FastAPI's `terms_of_service`.
-    #[must_use]
-    pub fn terms_of_service(mut self, url: impl Into<String>) -> Self {
-        self.openapi = self.openapi.terms_of_service(url);
-        self
-    }
-
-    /// Who to contact about the API, like FastAPI's `contact`.
-    #[must_use]
-    pub fn contact(mut self, contact: Contact) -> Self {
-        self.openapi = self.openapi.contact(contact);
-        self
-    }
-
-    /// The API's license, like FastAPI's `license_info`.
-    #[must_use]
-    pub fn license(mut self, license: License) -> Self {
-        self.openapi = self.openapi.license(license);
-        self
-    }
-
-    /// Describes a tag in the docs, like an entry of FastAPI's `openapi_tags`; the docs list the tags in the order added.
-    ///
-    /// A tag added again under the same name replaces the first, keeping its place.
-    #[must_use]
-    pub fn tag(mut self, tag: Tag) -> Self {
-        self.openapi = self.openapi.tag(tag);
-        self
-    }
-
-    /// Lists `server` in the docs after those added before it, like an entry of FastAPI's `servers`, so Swagger UI can send its requests there.
-    #[must_use]
-    pub fn server(mut self, server: ApiServer) -> Self {
-        self.openapi = self.openapi.server(server);
-        self
-    }
-
-    /// Leaves the [root path](crate::Server::with_root_path) out of the servers in the docs, like FastAPI's `root_path_in_servers=False`.
-    #[must_use]
-    pub fn without_root_path_in_servers(mut self) -> Self {
-        self.openapi = self.openapi.without_root_path_in_servers();
-        self
-    }
-
-    /// Serves the OpenAPI document at `path` in place of `/openapi.json`.
-    #[must_use]
-    pub fn openapi_path(mut self, path: impl Into<String>) -> Self {
-        self.openapi = self.openapi.openapi_path(path);
-        self
-    }
-
-    /// Serves Swagger UI at `path` in place of `/docs`.
-    #[must_use]
-    pub fn docs_path(mut self, path: impl Into<String>) -> Self {
-        self.openapi = self.openapi.docs_path(path);
-        self
-    }
-
-    /// Serves ReDoc at `path` in place of `/redoc`.
-    #[must_use]
-    pub fn redoc_path(mut self, path: impl Into<String>) -> Self {
-        self.openapi = self.openapi.redoc_path(path);
-        self
-    }
-
-    /// Serves no OpenAPI document, and so neither docs page, which both read it, like FastAPI's `openapi_url=None`.
-    #[must_use]
-    pub fn without_openapi(mut self) -> Self {
-        self.openapi = self.openapi.without_openapi();
-        self
-    }
-
-    /// Serves no Swagger UI, keeping the OpenAPI document and ReDoc, like FastAPI's `docs_url=None`.
-    #[must_use]
-    pub fn without_docs(mut self) -> Self {
-        self.openapi = self.openapi.without_docs();
-        self
-    }
-
-    /// Serves no ReDoc, keeping the OpenAPI document and Swagger UI, like FastAPI's `redoc_url=None`.
-    #[must_use]
-    pub fn without_redoc(mut self) -> Self {
-        self.openapi = self.openapi.without_redoc();
         self
     }
 
@@ -282,7 +175,7 @@ impl App {
         self
     }
 
-    /// Adds a middleware, which wraps everything the app answers, the docs and 404s included, as in Starlette.
+    /// Adds a middleware, which wraps everything the app answers, the docs (with `openapi`) and 404s included, as in Starlette.
     ///
     /// The middleware added last runs first.
     #[must_use]
@@ -294,10 +187,12 @@ impl App {
     /// Answers every response carrying an error of type `E` with what `handler` makes of it, like FastAPI's `exception_handler`.
     ///
     /// `handler` gets the request and the error, as FastAPI's `(request, exc)`. `E` can be
-    /// [`HttpError`](crate::HttpError), [`RequestValidationError`], or an error type of the app's
-    /// own that its handlers return. Exception handlers run inside the middleware, which sees the
-    /// replaced response, as in Starlette. [`exception_handlers`](crate::exception_handlers)
-    /// holds the default ones, to answer as they do.
+    /// [`HttpError`](crate::HttpError),
+    /// [`RequestValidationError`](crate::RequestValidationError), or an error type of the
+    /// app's own that its handlers return. Exception handlers run inside the middleware, which
+    /// sees the replaced response, as in Starlette.
+    /// [`exception_handlers`](crate::exception_handlers) holds the default ones, to answer as
+    /// they do.
     ///
     /// ```
     /// use thermite::{App, HttpError, RequestInfo};
@@ -316,6 +211,7 @@ impl App {
         Output: IntoResponse,
     {
         // only the validation error is known to come from every route that reads input
+        #[cfg(feature = "openapi")]
         if TypeId::of::<E>() == TypeId::of::<RequestValidationError>() {
             self.openapi = self.openapi.validation_responses(Output::describe());
         }
@@ -555,6 +451,7 @@ impl Pipeline for App {
     }
 
     async fn endpoint(&self, request: Request) -> Response {
+        #[cfg(feature = "openapi")]
         if let Some(response) = self.docs.get().and_then(|docs| docs.respond(&request)) {
             return response;
         }
@@ -583,6 +480,7 @@ impl RequestHandler for App {
 
     // the docs first, since they start nothing that would need stopping when they fail
     async fn startup(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        #[cfg(feature = "openapi")]
         self.docs
             .get_or_try_init(|| async { Docs::new(&self.openapi, &self.router) })
             .await?;

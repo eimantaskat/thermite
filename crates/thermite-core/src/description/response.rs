@@ -20,6 +20,7 @@ enum Described {
     Success,
 }
 
+#[cfg(feature = "openapi")]
 /// What the docs call a route's success unless the route says otherwise, as in FastAPI.
 pub(crate) const SUCCESSFUL_RESPONSE: &str = "Successful Response";
 
@@ -96,6 +97,7 @@ impl ResponseDescription {
         self.status
     }
 
+    #[cfg(feature = "openapi")]
     // `success` describes the route's own success
     pub(crate) fn description<'text>(&'text self, success: &'text str) -> &'text str {
         match &self.description {
@@ -108,6 +110,7 @@ impl ResponseDescription {
         self.schema.as_ref()
     }
 
+    #[cfg(feature = "openapi")]
     pub(crate) fn media_type(&self) -> &str {
         &self.media_type
     }
@@ -117,6 +120,7 @@ impl ResponseDescription {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn the_route_success_takes_the_description_it_is_given() {
         let success = ResponseDescription::success(StatusCode::CREATED);
@@ -134,6 +138,7 @@ mod tests {
         let moved = success.with_status(StatusCode::CREATED);
 
         assert_eq!(moved.status(), StatusCode::CREATED);
+        #[cfg(feature = "openapi")]
         assert_eq!(
             moved.description(SUCCESSFUL_RESPONSE),
             "Successful Response"

@@ -2,8 +2,8 @@
 //!
 //! Handlers are async functions whose arguments say what they read from a request, such as
 //! [`Path`], [`Query`] and [`Json`], and whose output says what they answer. From those types
-//! Thermite validates every request, answering FastAPI's 422 when it does not match, and writes
-//! the app's OpenAPI document and Swagger UI docs.
+//! Thermite validates every request, answering FastAPI's 422 when it does not match, and, with
+//! the `openapi` feature, writes the app's OpenAPI document and Swagger UI docs.
 //!
 //! ```no_run
 //! use serde::Serialize;
@@ -41,6 +41,9 @@
 //! - `gzip`: `GZipMiddleware`
 //! - `multipart`: forms sent as `multipart/form-data`, and `UploadFile` fields in them; without
 //!   it a `Form` reads only an urlencoded body, and adding a route whose form takes a file fails
+//! - `openapi`: the OpenAPI document at `/openapi.json`, Swagger UI at `/docs` and ReDoc at
+//!   `/redoc`, and the app's settings for them, such as `App::title`; routes keep their
+//!   summaries, tags and descriptions without it, which only the document shows
 //! - `regex`: a field's `pattern`, as `#[model(pattern = "^[a-z]+$")]` or [`Schema::pattern`];
 //!   without it the derive refuses one and adding a route with one fails. [`Schema::exact`]
 //!   needs no feature
@@ -120,19 +123,20 @@ pub use thermite_core::GZipMiddleware;
 #[cfg(feature = "static-files")]
 pub use thermite_core::StaticFiles;
 pub use thermite_core::{
-    ApiKeyLocation, ApiServer, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
-    Contact, CorsMiddleware, CorsMiddlewareBuilder, ExternalDocs, Field, FileError, FileResponse,
-    FrameOptions, Hsts, HttpAuthorizationCredentials, HttpBasicCredentials, HttpError,
-    HttpsRedirectMiddleware, InputLimits, InvalidCookie, InvalidCors, InvalidCredentials,
-    InvalidHostPattern, InvalidHsts, InvalidOrigin, InvalidProxy, License, Limit, Message,
-    Middleware, Next, NotLocal, OAuth2Flow, OpenApiError, Parameter, ParameterLocation, Redirect,
-    ReferrerPolicy, Request, RequestValidationError, Response, ResponseDescription,
-    RouteDescription, RouteError, SameSite, Schema, SchemaLocation, SchemaProblem,
-    SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError, ServerSetting,
-    SetCookie, Tag, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value,
-    WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, WebSocketSetting, read_api_key,
+    ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
+    CorsMiddleware, CorsMiddlewareBuilder, Field, FileError, FileResponse, FrameOptions, Hsts,
+    HttpAuthorizationCredentials, HttpBasicCredentials, HttpError, HttpsRedirectMiddleware,
+    InputLimits, InvalidCookie, InvalidCors, InvalidCredentials, InvalidHostPattern, InvalidHsts,
+    InvalidOrigin, InvalidProxy, Limit, Message, Middleware, Next, NotLocal, OAuth2Flow, Parameter,
+    ParameterLocation, Redirect, ReferrerPolicy, Request, RequestValidationError, Response,
+    ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
+    SchemaProblem, SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError,
+    ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError,
+    Value, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, WebSocketSetting, read_api_key,
     read_authorization, read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
+#[cfg(feature = "openapi")]
+pub use thermite_core::{ApiServer, Contact, ExternalDocs, License, OpenApiError, Tag};
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,
 };

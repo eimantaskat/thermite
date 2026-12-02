@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
-use serde_json::{Value, json};
+#[cfg(feature = "openapi")]
+use serde_json::Value;
+use serde_json::json;
 use thermite::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING};
 use thermite::{
     App, BackgroundTasks, EventSourceResponse, ServerSentEvent, StatusCode, StreamingResponse,
@@ -337,6 +339,7 @@ async fn an_endless_event_stream_is_read_event_by_event() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_a_streamed_route_as_a_successful_response() -> TestResult {
     let client = TestClient::start(events_app()?).await?;

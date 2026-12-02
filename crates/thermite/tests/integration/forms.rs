@@ -169,6 +169,7 @@ async fn a_browser_form_post_reaches_the_handler_over_the_wire() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_a_form_body_under_its_media_type() -> TestResult {
     let client = TestClient::start(login_app()?).await?;

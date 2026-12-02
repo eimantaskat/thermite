@@ -158,6 +158,7 @@ async fn a_form_of_text_reads_a_multipart_body_too() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_a_form_holding_files_as_multipart() -> TestResult {
     let client = TestClient::start(upload_app()?).await?;

@@ -4,10 +4,12 @@ mod oauth2_flow;
 use http::header::InvalidHeaderValue;
 use http::header::WWW_AUTHENTICATE;
 use http::{HeaderName, HeaderValue, StatusCode};
+#[cfg(feature = "openapi")]
 use serde_json::Value;
 
 use crate::description::ResponseDescription;
 use crate::http_error::HttpError;
+#[cfg(feature = "openapi")]
 use crate::schema::{JsonSchema, entries};
 
 pub use credentials::{
@@ -27,6 +29,7 @@ pub enum ApiKeyLocation {
     Cookie,
 }
 
+#[cfg(feature = "openapi")]
 impl ApiKeyLocation {
     fn as_str(self) -> &'static str {
         match self {
@@ -210,6 +213,7 @@ impl SecuritySchemeDescription {
         self
     }
 
+    #[cfg(feature = "openapi")]
     pub(crate) fn scheme_name(&self) -> &str {
         &self.scheme_name
     }
@@ -246,6 +250,7 @@ impl SecuritySchemeDescription {
         }
     }
 
+    #[cfg(feature = "openapi")]
     // only OAuth2 and OpenID Connect take scopes in a requirement, as OpenAPI 3.0 has it
     pub(crate) fn takes_scopes(&self) -> bool {
         matches!(self.kind, Kind::OAuth2(_) | Kind::OpenIdConnect { .. })
@@ -275,6 +280,7 @@ impl SecuritySchemeDescription {
             .with_header(WWW_AUTHENTICATE, challenge)
     }
 
+    #[cfg(feature = "openapi")]
     // in the key order of FastAPI's models
     pub(crate) fn json_schema(&self) -> JsonSchema {
         let kind = match self.kind {
@@ -316,14 +322,17 @@ impl SecuritySchemeDescription {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "openapi")]
     use serde_json::json;
 
     use super::*;
 
+    #[cfg(feature = "openapi")]
     fn schema(description: &SecuritySchemeDescription) -> Value {
         Value::Object(description.json_schema())
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn documents_each_kind_of_scheme_as_fastapi_does() {
         assert_eq!(
@@ -359,6 +368,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn lists_the_bearer_format_after_the_scheme_and_leaves_the_realm_out() {
         let bearer =
@@ -425,6 +435,7 @@ mod tests {
         assert_eq!(basic.invalid_realm(), None);
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn only_oauth2_and_open_id_connect_take_scopes() {
         let takes = [
@@ -440,6 +451,7 @@ mod tests {
         assert_eq!(takes, [false, false, false, true, true, true]);
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn puts_the_description_after_the_type() {
         let described = SecuritySchemeDescription::api_key(ApiKeyLocation::Query, "key")
@@ -454,6 +466,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn names_each_scheme_after_its_fastapi_class_unless_renamed() {
         let names = [
@@ -511,6 +524,7 @@ mod tests {
         let response = SecuritySchemeDescription::not_authenticated_response();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        #[cfg(feature = "openapi")]
         assert_eq!(response.description(""), "Not authenticated");
         assert_eq!(response.schema(), Some(&HttpError::text_schema()));
     }

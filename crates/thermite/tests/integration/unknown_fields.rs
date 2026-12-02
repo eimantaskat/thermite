@@ -154,6 +154,7 @@ async fn a_form_with_a_field_the_model_does_not_have_answers_422() -> TestResult
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn the_docs_list_a_model_forbidding_unknown_fields_with_additional_properties_false()
 -> TestResult {
@@ -433,14 +434,16 @@ async fn a_body_model_ignoring_unknown_fields_drops_them() -> TestResult {
         .form([("text", "hi"), ("colour", "black")])
         .send()
         .await?;
-    let document: Value = client.get("/openapi.json").send().await?.json()?;
-
     assert_eq!(json.text()?, "hi");
     assert_eq!(form.text()?, "hi");
-    assert_eq!(
-        document["components"]["schemas"]["Note"].get("additionalProperties"),
-        None
-    );
+    #[cfg(feature = "openapi")]
+    {
+        let document: Value = client.get("/openapi.json").send().await?.json()?;
+        assert_eq!(
+            document["components"]["schemas"]["Note"].get("additionalProperties"),
+            None
+        );
+    }
     client.stop().await;
     Ok(())
 }

@@ -7,7 +7,7 @@ use thermite::{
     App, Model, Query, ReferrerPolicy, Response, SecurityHeadersMiddleware, StatusCode, TestClient,
 };
 
-use crate::support::{RunningServer, TestResult};
+use crate::support::{DOCS_STATUS, RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -45,7 +45,7 @@ async fn sends_the_default_headers_on_routes_404s_422s_and_the_docs() -> TestRes
         ("/items?limit=5", StatusCode::OK),
         ("/items?limit=many", StatusCode::UNPROCESSABLE_ENTITY),
         ("/users", StatusCode::NOT_FOUND),
-        ("/openapi.json", StatusCode::OK),
+        ("/openapi.json", DOCS_STATUS),
     ] {
         let response = reqwest::get(server.url(path)).await?;
 

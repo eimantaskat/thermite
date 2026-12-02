@@ -20,7 +20,7 @@ use thermite::{
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use crate::support::TestResult;
+use crate::support::{DOCS_STATUS, TestResult};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -243,7 +243,7 @@ async fn refuses_what_fastapi_refuses_with_403_and_plain_requests_with_404() -> 
         assert!(response.body().is_empty());
     }
     assert_eq!(plain.status(), StatusCode::NOT_FOUND);
-    assert_eq!(client.get("/docs").send().await?.status(), StatusCode::OK);
+    assert_eq!(client.get("/docs").send().await?.status(), DOCS_STATUS);
     Ok(())
 }
 
@@ -447,6 +447,7 @@ async fn routers_attributes_dependencies_and_state_work_as_for_http_routes() -> 
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn the_docs_leave_websocket_routes_out_like_fastapi() -> TestResult {
     let app = App::new()

@@ -2,6 +2,7 @@ mod coerce;
 mod constraints;
 mod date_time;
 mod echo;
+#[cfg(feature = "openapi")]
 mod json_schema;
 mod pattern;
 mod uuid;
@@ -21,6 +22,7 @@ pub(crate) use echo::echo_unknown;
 use pattern::Pattern;
 
 pub use constraints::Limit;
+#[cfg(feature = "openapi")]
 pub(crate) use json_schema::{Components, JsonSchema, NameConflict, entries, title};
 
 /// The shape of a value, which validation checks and coerces against and the docs show as JSON Schema.

@@ -192,7 +192,7 @@ async fn checks_the_constraints_of_path_query_and_header_parameters() -> TestRes
     Ok(())
 }
 
-#[cfg(feature = "regex")]
+#[cfg(all(feature = "openapi", feature = "regex"))]
 #[tokio::test]
 async fn documents_the_constraints_beside_each_type() -> TestResult {
     let app = App::new()

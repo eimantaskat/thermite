@@ -18,15 +18,17 @@ use http::{HeaderValue, Method, StatusCode};
 
 use crate::arguments::Arguments;
 use crate::connection::Protocol;
-use crate::description::{
-    BodyEncoding, OperationDocs, Parameter, ResponseDescription, RouteDescription,
-};
+use crate::description::RouteDescription;
+#[cfg(feature = "openapi")]
+use crate::description::{BodyEncoding, OperationDocs, Parameter, ResponseDescription};
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::http_error::HttpError;
 use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
+#[cfg(feature = "openapi")]
 use crate::schema::Schema;
+#[cfg(feature = "openapi")]
 use crate::security::SecuritySchemeDescription;
 #[cfg(feature = "static-files")]
 use crate::static_files::{self, StaticFiles};
@@ -68,16 +70,23 @@ const LARGE_BODY: usize = 64 * 1024;
 
 struct Route {
     name: Option<String>,
-    tags: Vec<String>,
-    docs: OperationDocs,
     // shared with the thread that reads a large body
     inputs: Arc<Inputs>,
     body_limit: Option<usize>,
     input_limits: Resolved<InputLimits>,
+    #[cfg(feature = "openapi")]
+    documented: Documented,
+    endpoint: Box<dyn Endpoint>,
+}
+
+// what only the docs show of a route
+#[cfg(feature = "openapi")]
+struct Documented {
+    tags: Vec<String>,
+    docs: OperationDocs,
     responses: Vec<ResponseDescription>,
     security: Vec<SecuritySchemeDescription>,
     scopes: Vec<String>,
-    endpoint: Box<dyn Endpoint>,
 }
 
 // a set of limits a route takes field by field from its router where it sets none of its own
@@ -128,6 +137,7 @@ struct WebSocketRoute {
 }
 
 // what the docs show of a route
+#[cfg(feature = "openapi")]
 pub(crate) struct Operation<'router> {
     pub(crate) method: &'router Method,
     pub(crate) path: &'router str,
@@ -231,8 +241,8 @@ impl Router {
         let pattern = parse_path(&description)?;
         let method = description.method().clone();
         let name = description.name().map(str::to_owned);
-        let tags = description.tags().to_vec();
-        let docs = description.docs().clone();
+        #[cfg(feature = "openapi")]
+        let (tags, docs) = (description.tags().to_vec(), description.docs().clone());
         let body_limit = description.body_limit();
         if description.websocket_limits().is_some() {
             return Err(RouteError::WebSocketLimitsOnHttpRoute {
@@ -249,8 +259,11 @@ impl Router {
         let input_limits = Resolved::new(description.input_limits(), self.limits);
         let Checked {
             inputs,
+            #[cfg(feature = "openapi")]
             responses,
+            #[cfg(feature = "openapi")]
             security,
+            #[cfg(feature = "openapi")]
             scopes,
         } = check_description(description, &pattern)?;
         self.routes.insert(
@@ -258,14 +271,17 @@ impl Router {
             pattern,
             Route {
                 name,
-                tags,
-                docs,
                 inputs: Arc::new(inputs),
                 body_limit,
                 input_limits,
-                responses,
-                security,
-                scopes,
+                #[cfg(feature = "openapi")]
+                documented: Documented {
+                    tags,
+                    docs,
+                    responses,
+                    security,
+                    scopes,
+                },
                 endpoint: Box::new(handler),
             },
         )?;
@@ -360,6 +376,7 @@ impl Router {
         RouteUrls::new(routes.chain(websockets))
     }
 
+    #[cfg(feature = "openapi")]
     pub(crate) fn operations(&self) -> Vec<Operation<'_>> {
         self.routes
             .iter()
@@ -367,17 +384,17 @@ impl Router {
                 method,
                 path: pattern.as_str(),
                 name: route.name.as_deref(),
-                tags: &route.tags,
-                docs: &route.docs,
+                tags: &route.documented.tags,
+                docs: &route.documented.docs,
                 parameters: &route.inputs.parameters,
                 body: route
                     .inputs
                     .body
                     .as_ref()
                     .map(|schema| (schema, &route.inputs.encoding)),
-                responses: &route.responses,
-                security: &route.security,
-                scopes: &route.scopes,
+                responses: &route.documented.responses,
+                security: &route.documented.security,
+                scopes: &route.documented.scopes,
             })
             .collect()
     }
@@ -641,7 +658,7 @@ fn method_not_allowed(allowed: &[Method]) -> Response {
 mod tests {
 
     use super::*;
-    use crate::security::ApiKeyLocation;
+    use crate::security::{ApiKeyLocation, SecuritySchemeDescription};
 
     // a router with these routes and nothing else set, its mounts and file limits listed only with their features
     fn unchanged_router_with(listed: &str) -> String {

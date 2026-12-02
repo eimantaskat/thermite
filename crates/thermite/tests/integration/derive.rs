@@ -294,9 +294,7 @@ mod second {
 // a reference names the model by its short name, so validation could not tell the two apart
 #[test]
 fn two_models_of_one_name_in_a_body_fail_when_the_route_is_registered() {
-    let registered = App::new()
-        .without_openapi()
-        .post("/items", |_: Json<first::Item>| async {});
+    let registered = App::new().post("/items", |_: Json<first::Item>| async {});
 
     assert_eq!(
         registered.err(),

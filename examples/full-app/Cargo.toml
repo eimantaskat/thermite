@@ -12,7 +12,7 @@ base64.workspace = true
 getrandom.workspace = true
 serde = { workspace = true, features = ["derive"] }
 sqlx.workspace = true
-thermite.workspace = true
+thermite = { workspace = true, features = ["openapi"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync"] }
 tracing.workspace = true

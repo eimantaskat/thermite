@@ -185,6 +185,7 @@ async fn answers_pydantic_errors_for_dates_and_uuids() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_dates_and_uuids_with_their_formats() -> TestResult {
     let client = TestClient::start(App::new().post("/bookings", book)?).await?;

@@ -14,6 +14,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 gzip = ["dep:flate2"]
 multipart = ["dep:multer"]
+openapi = []
 regex = ["dep:regex"]
 static-files = []
 

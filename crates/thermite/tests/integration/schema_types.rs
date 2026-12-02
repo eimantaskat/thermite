@@ -149,6 +149,7 @@ async fn validates_each_value_of_a_map_and_each_item_of_a_set() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_enums_widths_maps_and_sets_as_pydantic_does() -> TestResult {
     let app = App::new()

@@ -2,6 +2,7 @@
 
 Beside its path, FastAPI's decorator takes what the docs show of a route: its tags, a summary, a description and more.
 The route attributes take the same settings after the path.
+They need no feature, but only the `openapi` feature's document shows them; without it a route keeps them and answers as it would with it.
 
 ```rust
 {{#include ../../../docs_src/src/bin/path_operation_configuration.rs:imports}}

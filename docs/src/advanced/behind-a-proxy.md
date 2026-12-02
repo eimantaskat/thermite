@@ -46,7 +46,7 @@ In nginx, `proxy_pass http://app:8000/;` with a `/` after the address strips the
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:servers}}
 ```
 
-`App::server` adds an entry to the document's `servers`, FastAPI's `servers=[...]`, and Swagger UI offers each in a menu above the routes.
+`App::server` adds an entry to the document's `servers`, FastAPI's `servers=[...]`, and Swagger UI offers each in a menu above the routes; like the document, it needs the `openapi` feature.
 The root path is put first, unless one of the servers already has its URL; `App::without_root_path_in_servers()` leaves it out, as `root_path_in_servers=False` does.
 
 ## The client's address and scheme

@@ -2,7 +2,7 @@ use thermite::http::header::AUTHORIZATION;
 use thermite::http::{HeaderName, HeaderValue};
 use thermite::{App, IntoResponse, Middleware, Next, Request, Response, StatusCode};
 
-use crate::support::{RunningServer, TestResult};
+use crate::support::{DOCS_STATUS, RunningServer, TestResult};
 
 const SEEN_BY: HeaderName = HeaderName::from_static("x-seen-by");
 
@@ -25,7 +25,7 @@ async fn a_function_middleware_wraps_routes_404s_and_the_docs() -> TestResult {
     for (path, status) in [
         ("/items", StatusCode::OK),
         ("/users", StatusCode::NOT_FOUND),
-        ("/openapi.json", StatusCode::OK),
+        ("/openapi.json", DOCS_STATUS),
     ] {
         let response = reqwest::get(server.url(path)).await?;
 

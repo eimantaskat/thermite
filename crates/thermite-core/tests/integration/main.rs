@@ -2,6 +2,7 @@ mod background;
 mod background_limits;
 mod in_process;
 mod large_body;
+#[cfg(feature = "openapi")]
 mod openapi;
 mod router;
 mod server;

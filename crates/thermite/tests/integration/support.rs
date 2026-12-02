@@ -3,12 +3,19 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use thermite::{App, Server, ServerError};
+use thermite::{App, Server, ServerError, StatusCode};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 pub type TestResult = Result<(), Box<dyn Error>>;
+
+// what the document and the docs pages answer, which only the `openapi` feature serves
+pub const DOCS_STATUS: StatusCode = if cfg!(feature = "openapi") {
+    StatusCode::OK
+} else {
+    StatusCode::NOT_FOUND
+};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 

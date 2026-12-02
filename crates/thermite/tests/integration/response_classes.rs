@@ -7,9 +7,10 @@ use thermite::http::header::{
     CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use thermite::{
-    App, FileError, FileResponse, Handler, Html, HttpError, Model, NotLocal, PlainText, Query,
-    Redirect, RequestInfo, StatusCode, TestClient, Value,
+    App, FileError, FileResponse, HttpError, Model, NotLocal, Query, Redirect, RequestInfo,
+    StatusCode, TestClient, Value,
 };
+use thermite::{Handler, Html, PlainText};
 
 use crate::support::TestResult;
 
@@ -44,25 +45,28 @@ async fn sends_html_and_text_and_lists_their_media_types_in_the_docs() -> TestRe
 
     let html = client.get("/html").send().await?;
     let text = client.post("/text").send().await?;
-    let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 
     assert_eq!(html.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
     assert_eq!(html.text()?, "<p>hi</p>");
     assert_eq!(text.status(), StatusCode::CREATED);
     assert_eq!(text.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
-    assert_eq!(
-        openapi["paths"]["/html"]["get"]["responses"],
-        json!({
-            "200": {
-                "description": "Successful Response",
-                "content": {"text/html": {"schema": {"type": "string"}}}
-            }
-        })
-    );
-    assert_eq!(
-        openapi["paths"]["/text"]["post"]["responses"]["201"]["content"],
-        json!({"text/plain": {"schema": {"type": "string"}}})
-    );
+    #[cfg(feature = "openapi")]
+    {
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+        assert_eq!(
+            openapi["paths"]["/html"]["get"]["responses"],
+            json!({
+                "200": {
+                    "description": "Successful Response",
+                    "content": {"text/html": {"schema": {"type": "string"}}}
+                }
+            })
+        );
+        assert_eq!(
+            openapi["paths"]["/text"]["post"]["responses"]["201"]["content"],
+            json!({"text/plain": {"schema": {"type": "string"}}})
+        );
+    }
     client.stop().await;
     Ok(())
 }
@@ -86,17 +90,19 @@ async fn redirects_with_the_location_encoded_as_starlette_does() -> TestResult {
         .follow_redirects(false)
         .send()
         .await?;
-    let openapi: Value = client.get("/openapi.json").send().await?.json()?;
-
     assert_eq!(redirect.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(redirect.headers()[LOCATION], "/a%20path?x=1%202&y=%C3%A9");
     assert_eq!(redirect.headers()[CONTENT_LENGTH], "0");
     assert!(redirect.headers().get(CONTENT_TYPE).is_none());
     assert_eq!(posted.status(), StatusCode::SEE_OTHER);
-    assert_eq!(
-        openapi["paths"]["/redirect"]["get"]["responses"]["200"]["content"],
-        json!({"application/json": {"schema": {}}})
-    );
+    #[cfg(feature = "openapi")]
+    {
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+        assert_eq!(
+            openapi["paths"]["/redirect"]["get"]["responses"]["200"]["content"],
+            json!({"application/json": {"schema": {}}})
+        );
+    }
     client.stop().await;
     Ok(())
 }

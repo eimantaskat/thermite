@@ -1,6 +1,7 @@
 use std::future::ready;
 
 use serde::Deserialize;
+#[cfg(feature = "openapi")]
 use serde_json::{Value, json};
 use thermite::{App, Method, Model, Path, RouteError, Router, Server, ServerError, State};
 
@@ -62,6 +63,7 @@ async fn a_nested_route_reads_path_parameters_from_every_prefix() -> TestResult 
     server.stop().await
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn tags_operations_with_the_outer_router_tags_first() -> TestResult {
     let items = Router::new()

@@ -12,6 +12,7 @@ use crate::schema::{Field, Schema, UnknownFields};
 use crate::security::SecuritySchemeDescription;
 use crate::websocket::{WebSocketLimits, WebSocketOrigins};
 pub use response::ResponseDescription;
+#[cfg(feature = "openapi")]
 pub(crate) use response::SUCCESSFUL_RESPONSE;
 
 /// A route as data: its method and path, what it reads from a request, and what it answers.
@@ -62,6 +63,7 @@ impl Default for OperationDocs {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl OperationDocs {
     pub(crate) fn response_description(&self) -> &str {
         self.response_description
@@ -75,6 +77,7 @@ pub(crate) struct DescriptionParts {
     pub(crate) declarations: Declarations,
     pub(crate) responses: Vec<ResponseDescription>,
     pub(crate) security: Vec<SecuritySchemeDescription>,
+    #[cfg(feature = "openapi")]
     pub(crate) scopes: Vec<String>,
 }
 
@@ -117,6 +120,7 @@ impl Default for BodyEncoding {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl BodyEncoding {
     // FastAPI documents a form model holding files as urlencoded, which no client could send
     pub(crate) fn media_type(&self, schema: &Schema) -> &'static str {
@@ -481,10 +485,12 @@ impl RouteDescription {
         self.name.as_deref()
     }
 
+    #[cfg(feature = "openapi")]
     pub(crate) fn tags(&self) -> &[String] {
         &self.tags
     }
 
+    #[cfg(feature = "openapi")]
     pub(crate) fn docs(&self) -> &OperationDocs {
         &self.docs
     }
@@ -514,6 +520,7 @@ impl RouteDescription {
             declarations: self.declarations,
             responses: self.responses,
             security: self.security,
+            #[cfg(feature = "openapi")]
             scopes: self.scopes,
         }
     }

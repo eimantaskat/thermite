@@ -10,6 +10,7 @@ mod dependencies;
 mod dependency_cleanup;
 mod dependency_overrides;
 mod derive;
+#[cfg(feature = "openapi")]
 mod docs_metadata;
 mod error_limits;
 mod exceptions;
@@ -21,7 +22,9 @@ mod gzip;
 mod input_limits;
 mod middleware;
 mod multipart_feature;
+#[cfg(feature = "openapi")]
 mod openapi;
+mod openapi_feature;
 mod regex_feature;
 mod repeated_values;
 mod request_info;

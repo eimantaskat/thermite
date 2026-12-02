@@ -196,6 +196,7 @@ async fn a_websocket_handshake_reads_the_scopes_of_its_route() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn the_docs_list_the_scopes_beside_the_oauth2_scheme_only() -> TestResult {
     let client = TestClient::start(app()?).await?;

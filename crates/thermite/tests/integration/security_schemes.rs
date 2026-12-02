@@ -158,6 +158,7 @@ async fn answers_401_with_the_challenge_fastapi_sends() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_the_new_schemes_as_fastapi_does() -> TestResult {
     let client = client().await?;
@@ -272,6 +273,7 @@ async fn reads_the_login_form_as_fastapi_does() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_the_login_form_fields() -> TestResult {
     let client = client().await?;

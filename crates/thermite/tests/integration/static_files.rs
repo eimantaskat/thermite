@@ -661,6 +661,12 @@ async fn routes_come_before_a_mount_at_the_root() -> TestResult {
     assert_eq!(wrong_method.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(header(&wrong_method, ALLOW), "GET, HEAD");
     assert_eq!(docs.status(), StatusCode::OK);
+    // Swagger UI comes before the mount, which without the feature serves its own `docs/index.html`
+    if cfg!(feature = "openapi") {
+        assert!(docs.text()?.contains("swagger-ui"));
+    } else {
+        assert_eq!(docs.text()?, "<h1>Docs</h1>");
+    }
     client.stop().await;
     Ok(())
 }

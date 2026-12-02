@@ -25,6 +25,7 @@ To run the copy in this repository instead, use `cargo run -p docs_src --bin fir
 
 ## The docs
 
+The docs need the `openapi` feature, which the [installation](../index.md#installation) turns on.
 Go to [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 Swagger UI lists the one route, and "Try it out" sends a request to it from the page.
 [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc) shows the same routes through ReDoc.

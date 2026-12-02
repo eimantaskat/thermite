@@ -1,6 +1,7 @@
 # Metadata and docs URLs
 
-What `FastAPI(...)` takes for the docs, the title, a description, a contact and the rest, is set on the `App`:
+What `FastAPI(...)` takes for the docs, the title, a description, a contact and the rest, is set on the `App`.
+These settings, and the docs themselves, need the `openapi` feature, as [Cargo features](../advanced/features.md) explains:
 
 ```rust
 {{#include ../../../docs_src/src/bin/metadata.rs:imports}}

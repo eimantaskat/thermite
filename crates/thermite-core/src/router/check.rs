@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 
 use super::path::PathPattern;
+#[cfg(feature = "openapi")]
+use crate::description::ResponseDescription;
 use crate::description::{
     Body, BodyEncoding, Declarations, DescriptionParts, Parameter, ParameterLocation,
-    ResponseDescription, RouteDescription,
+    RouteDescription,
 };
 use crate::response::allows_body;
 use crate::route_error::{RouteError, SchemaLocation};
@@ -54,8 +56,11 @@ impl UnknownQuery {
 // what a route keeps of its description once it is checked
 pub(super) struct Checked {
     pub(super) inputs: Inputs,
+    #[cfg(feature = "openapi")]
     pub(super) responses: Vec<ResponseDescription>,
+    #[cfg(feature = "openapi")]
     pub(super) security: Vec<SecuritySchemeDescription>,
+    #[cfg(feature = "openapi")]
     pub(super) scopes: Vec<String>,
 }
 
@@ -68,6 +73,7 @@ pub(super) fn check_description(
         declarations,
         responses,
         security,
+        #[cfg(feature = "openapi")]
         scopes,
     } = description.into_parts();
     let mut inputs = Inputs::default();
@@ -145,8 +151,11 @@ pub(super) fn check_description(
     }
     Ok(Checked {
         inputs,
+        #[cfg(feature = "openapi")]
         responses,
+        #[cfg(feature = "openapi")]
         security,
+        #[cfg(feature = "openapi")]
         scopes,
     })
 }
@@ -322,6 +331,7 @@ mod tests {
     use http::{Method, StatusCode};
 
     use super::*;
+    use crate::description::ResponseDescription;
     use crate::schema::{Field, Schema, UnknownFields};
 
     fn flattened(description: &RouteDescription) -> Result<Inputs, RouteError> {

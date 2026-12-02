@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+#[cfg(feature = "openapi")]
+use serde_json::Value;
+use serde_json::json;
 use thermite::{
     App, HttpError, Json, Method, Model, Path, RouteError, Router, StatusCode, TestClient, delete,
     get, head, options, patch, post, put, routes, trace,
@@ -146,15 +148,19 @@ async fn a_router_nests_the_routes_under_its_prefix_and_tags() -> TestResult {
 
     let item = client.get("/v1/items/7").send().await?;
     let reset = client.post("/v1/reset").send().await?;
+    #[cfg(feature = "openapi")]
     let document: Value = client.get("/openapi.json").send().await?.json()?;
     client.stop().await;
 
     assert_eq!(item.text()?, "item 7");
     assert_eq!(reset.text()?, "reset");
-    let operation = &document["paths"]["/v1/items/{item_id}"]["get"];
-    assert_eq!(operation["summary"], "Read Item");
-    assert_eq!(operation["operationId"], "read_item_v1_items__item_id__get");
-    assert_eq!(operation["tags"], serde_json::json!(["items"]));
+    #[cfg(feature = "openapi")]
+    {
+        let operation = &document["paths"]["/v1/items/{item_id}"]["get"];
+        assert_eq!(operation["summary"], "Read Item");
+        assert_eq!(operation["operationId"], "read_item_v1_items__item_id__get");
+        assert_eq!(operation["tags"], serde_json::json!(["items"]));
+    }
     Ok(())
 }
 
@@ -240,6 +246,7 @@ async fn delete_item(Path(path): Path<ItemPath>) -> Result<(), HttpError> {
     }
 }
 
+#[cfg(feature = "openapi")]
 #[get("/items", responses(200 = ("Every item", Item)))]
 async fn list_items() -> Json<Vec<String>> {
     Json(Vec::new())
@@ -272,6 +279,7 @@ async fn answers_returned_data_with_the_status_the_attribute_gives() -> TestResu
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_the_status_and_responses_the_attribute_lists() -> TestResult {
     let app = App::new().routes(routes![create_item, delete_item, list_items])?;

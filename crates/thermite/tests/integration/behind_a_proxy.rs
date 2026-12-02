@@ -2,10 +2,12 @@ use std::time::Duration;
 
 use http::header::{HOST, LOCATION, STRICT_TRANSPORT_SECURITY};
 use serde::Deserialize;
+#[cfg(feature = "openapi")]
+use thermite::{ApiServer, Value};
 use thermite::{
-    ApiServer, App, Error, Hsts, HttpsRedirectMiddleware, InvalidHostPattern, InvalidHsts, Model,
-    Path, RequestInfo, StatusCode, TestClient, TestWebSocketError, TrustedHostMiddleware,
-    TrustedProxies, Value, WebSocket, WebSocketDisconnect, get, routes, websocket,
+    App, Error, Hsts, HttpsRedirectMiddleware, InvalidHostPattern, InvalidHsts, Model, Path,
+    RequestInfo, StatusCode, TestClient, TestWebSocketError, TrustedHostMiddleware, TrustedProxies,
+    WebSocket, WebSocketDisconnect, get, routes, websocket,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -50,28 +52,33 @@ fn app() -> Result<App, thermite::RouteError> {
 
 #[tokio::test]
 async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResult {
-    let client = TestClient::start(app()?.server(ApiServer::new("https://stag.example.com")))
-        .await?
-        .with_root_path("/api/v1/");
+    let app = app()?;
+    #[cfg(feature = "openapi")]
+    let app = app.server(ApiServer::new("https://stag.example.com"));
+    let client = TestClient::start(app).await?.with_root_path("/api/v1/");
 
     let item = client.get("/items/5?q=1").send().await?;
-    let swagger = client.get("/docs").send().await?;
-    let document: Value = client.get("/openapi.json").send().await?.json()?;
 
     assert_eq!(
         item.text()?,
         "/api/v1 https://testserver/api/v1/items/5?q=1 https://testserver/api/v1/ \
          https://testserver/api/v1/items/5 wss://testserver/api/v1/rooms/lobby 127.0.0.1:50000"
     );
-    assert!(swagger.text()?.contains(r#"url: "/api/v1/openapi.json","#));
-    assert_eq!(
-        document["servers"],
-        serde_json::json!([{ "url": "/api/v1" }, { "url": "https://stag.example.com" }])
-    );
+    #[cfg(feature = "openapi")]
+    {
+        let swagger = client.get("/docs").send().await?;
+        let document: Value = client.get("/openapi.json").send().await?.json()?;
+        assert!(swagger.text()?.contains(r#"url: "/api/v1/openapi.json","#));
+        assert_eq!(
+            document["servers"],
+            serde_json::json!([{ "url": "/api/v1" }, { "url": "https://stag.example.com" }])
+        );
+    }
     client.stop().await;
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn the_root_path_can_stay_out_of_the_servers() -> TestResult {
     let client = TestClient::start(app()?.without_root_path_in_servers())

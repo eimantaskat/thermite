@@ -121,6 +121,7 @@ async fn answers_validation_errors_and_unknown_routes_as_the_server_does() -> Te
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn serves_the_docs_built_when_the_app_starts() -> TestResult {
     let client = TestClient::start(items()?).await?;

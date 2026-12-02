@@ -25,12 +25,12 @@ In the `Cargo.toml` of a new binary crate (`cargo new my-api`):
 ```toml
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-thermite = { git = "https://github.com/eimantaskat/thermite" }
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["openapi"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 There are no releases yet: this follows `main`, which this guide is built from, and `cargo update -p thermite` brings a project up to it.
-Optional parts, such as `GZipMiddleware`, are features turned on beside it; [Cargo features](advanced/features.md) lists them.
+Optional parts are features turned on beside it, as `openapi` is here: it serves the docs pages each page of the tutorial opens, and an app that serves no docs leaves it out. [Cargo features](advanced/features.md) lists them.
 
 Then go on to [First steps](tutorial/first-steps.md), or, new to Rust, start with [Rust types intro](learn/rust-types.md).
 

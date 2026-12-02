@@ -4,13 +4,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "openapi")]
 use serde_json::Value;
-use thermite::http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
+#[cfg(feature = "openapi")]
+use thermite::TestResponse;
+#[cfg(feature = "openapi")]
+use thermite::http::header::CONTENT_TYPE;
+use thermite::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use thermite::{
     App, Cookie, CorsMiddleware, Form, FromRequest, Handler, Header, Html, HttpBasicCredentials,
     HttpError, HttpsRedirectMiddleware, IntoResponse, Json, Middleware, Model, Next, Path,
     PlainText, Query, Request, Response, ResponseDescription, Schema, SecurityScheme, StatusCode,
-    TestClient, TestRequest, TestResponse, TrustedHostMiddleware,
+    TestClient, TestRequest, TrustedHostMiddleware,
 };
 
 use crate::support::TestResult;
@@ -76,6 +81,7 @@ fn item() -> Json<Item> {
 }
 
 // what a route answers, its docs list: the status, and the media type of a body
+#[cfg(feature = "openapi")]
 fn listed(
     document: &Value,
     method: &str,
@@ -107,10 +113,16 @@ fn listed(
     }
 }
 
+// what each request answers is checked in either build, and against the docs with `openapi`
 async fn check_listed(
+    #[cfg_attr(
+        not(feature = "openapi"),
+        allow(unused_variables, reason = "only the docs are fetched through it")
+    )]
     client: &TestClient,
     answers: Vec<(&str, &str, StatusCode, TestRequest<'_>)>,
 ) -> Result<(), Box<dyn Error>> {
+    #[cfg(feature = "openapi")]
     let document: Value = client.get("/openapi.json").send().await?.json()?;
     let mut unlisted = Vec::new();
     for (method, path, expected, request) in answers {
@@ -120,7 +132,11 @@ async fn check_listed(
                 "{method} {path} answered {}, not {expected}",
                 response.status()
             ));
-        } else if let Err(problem) = listed(&document, method, path, &response) {
+        }
+        #[cfg(feature = "openapi")]
+        if response.status() == expected
+            && let Err(problem) = listed(&document, method, path, &response)
+        {
             unlisted.push(problem);
         }
     }
@@ -360,18 +376,21 @@ async fn authenticates<Scheme: SecurityScheme + FromRequest + 'static>(
     .send()
     .await?;
     let anonymous = client.get("/optional").send().await?;
-    let document: Value = client.get("/openapi.json").send().await?.json()?;
 
     let name = std::any::type_name::<Scheme>();
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "{name}");
     assert!(refused.headers().contains_key(WWW_AUTHENTICATE), "{name}");
-    listed(&document, "get", "/required", &refused)?;
     assert_eq!(admitted.text()?, "in", "{name}");
     assert_eq!(anonymous.text()?, "anonymous", "{name}");
-    let schemes = document["components"]["securitySchemes"]
-        .as_object()
-        .ok_or("no security schemes")?;
-    assert_eq!(schemes.len(), 1, "{name}");
+    #[cfg(feature = "openapi")]
+    {
+        let document: Value = client.get("/openapi.json").send().await?.json()?;
+        listed(&document, "get", "/required", &refused)?;
+        let schemes = document["components"]["securitySchemes"]
+            .as_object()
+            .ok_or("no security schemes")?;
+        assert_eq!(schemes.len(), 1, "{name}");
+    }
     client.stop().await;
     Ok(())
 }

@@ -231,6 +231,7 @@ async fn the_401_reaches_an_exception_handler_for_http_errors() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_the_schemes_and_the_401_of_required_credentials() -> TestResult {
     let client = client().await?;

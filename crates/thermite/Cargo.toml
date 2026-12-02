@@ -19,6 +19,8 @@ uuid = ["dep:uuid"]
 gzip = ["thermite-core/gzip"]
 # multipart forms and the files they hold, read with multer
 multipart = ["thermite-core/multipart"]
+# the OpenAPI document at /openapi.json, and the Swagger UI and ReDoc pages that read it
+openapi = ["thermite-core/openapi"]
 # a field's `pattern`, matched with the regex crate
 regex = ["thermite-core/regex", "thermite-macros/regex"]
 # StaticFiles and mounting it

@@ -1,11 +1,16 @@
 use std::cmp::Ordering;
 
-use serde_json::{Value, json};
+#[cfg(feature = "openapi")]
+use serde_json::Value;
+use serde_json::json;
 
+#[cfg(feature = "openapi")]
+use super::IntegerRange;
 use super::coerce::Refusal;
+#[cfg(feature = "openapi")]
 use super::json_schema::JsonSchema;
 use super::pattern::Pattern;
-use super::{IntegerRange, Kind, UnknownFields, json_integer};
+use super::{Kind, UnknownFields, json_integer};
 use crate::validation::ErrorKind;
 
 // pydantic's tolerance for a float being a multiple of the divisor
@@ -88,6 +93,7 @@ impl Limit {
         }
     }
 
+    #[cfg(feature = "openapi")]
     // as given, the way pydantic shows a limit in the docs
     fn to_json(self) -> Value {
         match self.0 {
@@ -337,6 +343,7 @@ impl Constraints {
         Ok(())
     }
 
+    #[cfg(feature = "openapi")]
     pub(super) fn describe(&self, kind: &Kind, schema: &mut JsonSchema) {
         let range = match kind {
             Kind::Integer(range) => *range,
@@ -407,10 +414,13 @@ pub(super) fn too_long(collection: &'static str, maximum: usize, actual: Option<
 #[allow(clippy::unwrap_used)]
 mod tests {
     use proptest::prelude::*;
+    use serde_json::Value;
 
     use super::*;
+    #[cfg(feature = "openapi")]
+    use crate::schema::Components;
     use crate::schema::coerce::Validated;
-    use crate::schema::{Components, Field, Schema, Source};
+    use crate::schema::{Field, Schema, Source};
     use crate::validation::{ErrorReport, Location, ValidationError};
 
     // as a form body is read, so a number can be written as text
@@ -433,6 +443,7 @@ mod tests {
         Err(vec![ValidationError::at(kind, location, input)])
     }
 
+    #[cfg(feature = "openapi")]
     fn document(schema: &Schema) -> Value {
         Value::Object(schema.json_schema(&mut Components::default()).unwrap())
     }
@@ -514,6 +525,7 @@ mod tests {
             check(&integer, json!(0)),
             refused(ErrorKind::GreaterThanEqual, json!({"ge": 1}), json!(0))
         );
+        #[cfg(feature = "openapi")]
         assert_eq!(
             document(&integer),
             json!({"minimum": 1.0, "type": "integer"})
@@ -736,6 +748,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn documents_each_constraint_under_its_json_schema_key() {
         let cases = [
@@ -792,6 +805,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn documents_the_stricter_of_a_limit_and_the_range_of_the_type() {
         let stricter = Schema::integer_between(0, 255)
@@ -811,6 +825,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "openapi")]
     #[test]
     fn documents_the_constraints_of_an_optional_field_on_its_value() {
         let field = Field::new("description", Schema::string().max_length(3)).optional();

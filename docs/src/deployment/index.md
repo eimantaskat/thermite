@@ -59,7 +59,7 @@ What it cannot know is where the app is served, so a deployed app adds that itse
 - **`TrustedHostMiddleware`** with the hosts the app is reached by, so a request naming another host is answered 400. Without it, the URLs the app builds from the `Host` header, `url_for`'s and `base_url()`, name whatever host the request sent, and a page on another site can reach an app on a private network through a name of its own that it points at the app's address, which is DNS rebinding.
 - **`SecurityHeadersMiddleware`**, added last so it runs first and its headers are on every answer the app and the other middleware give, their 400s included. The server's own answers, such as a 413 for a body past its limit or a 503 for a timeout, go out without them.
 - **Trusted proxies**: only the gateway, and only when the app needs the client's address or scheme, as [Behind a proxy](../advanced/behind-a-proxy.md#the-clients-address-and-scheme) explains.
-- **The docs pages**: `/docs`, `/redoc` and `/openapi.json` are served unless turned off, which `.without_openapi()` does for an API whose shape is nobody else's business, as [Docs URLs](../tutorial/metadata.md#docs-urls) shows.
+- **The docs pages**: with the `openapi` feature, `/docs`, `/redoc` and `/openapi.json` are served unless turned off. An API whose shape is nobody else's business leaves the feature out, so none of them is built, or turns them off with `.without_openapi()`, as [Docs URLs](../tutorial/metadata.md#docs-urls) shows.
 
 [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) describes each middleware, and [Defaults and limits](../advanced/defaults-and-limits.md) lists the limits to check against what the app expects.
 

@@ -8,6 +8,7 @@ cargo run -p full-app
 ```
 
 serves it on `http://127.0.0.1:8000`, with its docs at `/docs` and the database in `app.db` in the current directory.
+The docs are there because its `Cargo.toml` turns on Thermite's `openapi` feature, as an app serving no docs would not.
 
 ## Layout
 

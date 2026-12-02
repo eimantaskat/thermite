@@ -206,12 +206,14 @@ async fn still_validates_and_documents_the_parameters_of_the_overridden_dependen
 
     let missing = overridden.get("/token").send().await?;
     let given = overridden.get("/token?token=given").send().await?;
-    let docs = overridden.get("/openapi.json").send().await?;
-    let original_docs = original.get("/openapi.json").send().await?;
-
     assert_eq!(missing.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(given.text()?, "overridden");
-    assert_eq!(docs.text()?, original_docs.text()?);
+    #[cfg(feature = "openapi")]
+    {
+        let docs = overridden.get("/openapi.json").send().await?;
+        let original_docs = original.get("/openapi.json").send().await?;
+        assert_eq!(docs.text()?, original_docs.text()?);
+    }
     original.stop().await;
     overridden.stop().await;
     Ok(())

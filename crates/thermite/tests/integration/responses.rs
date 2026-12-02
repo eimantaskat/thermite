@@ -2,6 +2,7 @@ use std::future::{Future, ready};
 
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
+#[cfg(feature = "openapi")]
 use serde_json::Value;
 use thermite::http::header::CONTENT_TYPE;
 use thermite::{
@@ -155,18 +156,21 @@ async fn a_failure_keeps_its_own_status_in_the_docs_as_when_sent() -> TestResult
     let client = TestClient::start(app).await?;
 
     let failed = client.post("/items").send().await?;
-    let document: Value = client.get("/openapi.json").send().await?.json()?;
 
-    let responses = |method: &str| -> Vec<String> {
-        document["paths"]["/items"][method]["responses"]
-            .as_object()
-            .map(|responses| responses.keys().cloned().collect())
-            .unwrap_or_default()
-    };
     assert_eq!(failed.status(), StatusCode::OK);
-    assert_eq!(responses("delete"), ["204"]);
-    assert_eq!(responses("post"), ["201"]);
-    assert_eq!(responses("put"), ["201"]);
+    #[cfg(feature = "openapi")]
+    {
+        let document: Value = client.get("/openapi.json").send().await?.json()?;
+        let responses = |method: &str| -> Vec<String> {
+            document["paths"]["/items"][method]["responses"]
+                .as_object()
+                .map(|responses| responses.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(responses("delete"), ["204"]);
+        assert_eq!(responses("post"), ["201"]);
+        assert_eq!(responses("put"), ["201"]);
+    }
     client.stop().await;
     Ok(())
 }
