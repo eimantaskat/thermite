@@ -55,6 +55,7 @@ The connection, head and background task limits and the timeouts other than the 
 Starlette has the multipart field and file counts and the field size, with these messages; the urlencoded limits and the file size limit are Thermite's, worded the same way.
 A size past its limit answers 413, as the body limit does, where Starlette answers 400; a size that isn't whole kibibytes is written in bytes.
 A file is also bounded by the body limit, so a larger file needs both raised, for the route that takes it, as [Request files](../tutorial/request-files.md#size-limit) shows.
+Multipart bodies and the two file limits come with the `multipart` feature; without it the file limits don't exist, as [Cargo features](features.md) explains.
 
 ## Validation errors
 
@@ -132,7 +133,7 @@ The same kind of refusal answers the same status wherever it happens:
 | 408 | The body is slower to arrive than the body read timeout |
 | 413 | The body, a multipart field or a file is larger than its limit |
 | 414 | The request target is longer than the limit |
-| 415 | A body is sent without a `Content-Type`, or under one the route doesn't read: JSON (`application/json` or `+json`, in UTF-8) for a JSON body, urlencoded (in UTF-8) or multipart for a form; `{"detail": "Unsupported Media Type. Expected application/json."}` names what the route reads |
+| 415 | A body is sent without a `Content-Type`, or under one the route doesn't read: JSON (`application/json` or `+json`, in UTF-8) for a JSON body, urlencoded (in UTF-8), or multipart with the `multipart` feature, for a form; `{"detail": "Unsupported Media Type. Expected application/json."}` names what the route reads |
 | 416 | A range starts past the end of a static file |
 | 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON, a JSON object repeating a key, a single value sent more than once, and a field or query parameter its model doesn't have included |
 | 431 | The headers are more or larger than the limit |

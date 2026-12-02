@@ -263,6 +263,9 @@ impl Schema {
     }
 
     /// An uploaded file, which only a form body can hold.
+    ///
+    /// Without the `multipart` feature, which reads files, adding a route whose form has one
+    /// fails with [`RouteError::FileNeedsMultipart`](crate::RouteError::FileNeedsMultipart).
     #[must_use]
     pub fn file() -> Self {
         Self::of(Kind::File)

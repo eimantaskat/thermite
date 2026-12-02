@@ -1,4 +1,5 @@
 use std::fmt;
+#[cfg(feature = "static-files")]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -147,6 +148,14 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// A form field that takes files, added without the `multipart` feature that reads them.
+    #[error("form field `{name}` of `{path}` is a file, which needs the `multipart` feature")]
+    FileNeedsMultipart {
+        /// The route's path, prefix included.
+        path: String,
+        /// The field's name.
+        name: String,
+    },
     /// A response listed with a body at a status sent without one, such as 204, which FastAPI refuses too.
     #[error("`{path}` lists a body for {status}, a status sent without one")]
     BodyForBodilessStatus {
@@ -264,6 +273,7 @@ pub enum RouteError {
         longest: Duration,
     },
     /// A static files mount path that does not start with `/`, or holds a parameter, an empty segment or an invalid percent escape.
+    #[cfg(feature = "static-files")]
     #[error(
         "the mount path `{path}` must start with `/` and hold no parameter, empty segment or invalid percent escape"
     )]
@@ -272,12 +282,14 @@ pub enum RouteError {
         path: String,
     },
     /// Two static files mounts at the same path.
+    #[cfg(feature = "static-files")]
     #[error("static files are mounted at `{path}` more than once")]
     MountConflict {
         /// The route's path, prefix included.
         path: String,
     },
     /// A static files mount whose directory does not exist or is not a directory.
+    #[cfg(feature = "static-files")]
     #[error(
         "the static files mounted at `{path}` come from `{}`, which is not a directory",
         .directory.display()

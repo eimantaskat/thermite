@@ -1,6 +1,11 @@
 # Static files
 
-`StaticFiles` serves the files of a directory, as FastAPI's `StaticFiles` does:
+`StaticFiles` serves the files of a directory, as FastAPI's `StaticFiles` does.
+It needs Thermite's `static-files` feature, which this page's app turns on; it builds no other crate, as [Cargo features](../advanced/features.md) explains:
+
+```toml
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["static-files"] }
+```
 
 ```rust
 {{#include ../../../docs_src/src/bin/static_files.rs:imports}}

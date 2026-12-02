@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 
 use crate::description::ParameterLocation;
+#[cfg(feature = "multipart")]
 use crate::upload::UploadedFiles;
 
 /// The request's parameters and body after validation, as a route handler receives them.
@@ -18,6 +19,7 @@ pub struct Arguments {
     body: Option<Value>,
     // extractors get the arguments shared, so the one that owns the decoded body takes it out
     decoded_body: Mutex<Option<Box<dyn Any + Send>>>,
+    #[cfg(feature = "multipart")]
     files: UploadedFiles,
 }
 
@@ -31,10 +33,12 @@ impl Arguments {
             parameters,
             body,
             decoded_body: Mutex::new(decoded_body),
+            #[cfg(feature = "multipart")]
             files: UploadedFiles::default(),
         }
     }
 
+    #[cfg(feature = "multipart")]
     pub(crate) fn with_files(mut self, files: UploadedFiles) -> Self {
         self.files = files;
         self
@@ -71,6 +75,7 @@ impl Arguments {
     }
 
     /// The files of a multipart form, which the file markers in [`body`](Self::body) stand for.
+    #[cfg(feature = "multipart")]
     #[must_use]
     pub fn files(&self) -> &UploadedFiles {
         &self.files

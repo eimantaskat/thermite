@@ -17,8 +17,12 @@ chrono = ["dep:chrono"]
 uuid = ["dep:uuid"]
 # GZipMiddleware
 gzip = ["thermite-core/gzip"]
+# multipart forms and the files they hold, read with multer
+multipart = ["thermite-core/multipart"]
 # a field's `pattern`, matched with the regex crate
 regex = ["thermite-core/regex", "thermite-macros/regex"]
+# StaticFiles and mounting it
+static-files = ["thermite-core/static-files"]
 
 [dependencies]
 bytes.workspace = true

@@ -252,13 +252,20 @@ fn check_form_fields(body: &Schema, path: &str) -> Result<(), RouteError> {
             path: path.to_owned(),
         });
     };
-    match fields.iter().find(|field| !field.schema().is_form_field()) {
-        Some(field) => Err(RouteError::UnsupportedFormFieldType {
+    if let Some(field) = fields.iter().find(|field| !field.schema().is_form_field()) {
+        return Err(RouteError::UnsupportedFormFieldType {
             path: path.to_owned(),
             name: field.name().to_owned(),
-        }),
-        None => Ok(()),
+        });
     }
+    #[cfg(not(feature = "multipart"))]
+    if let Some(field) = fields.iter().find(|field| field.schema().takes_files()) {
+        return Err(RouteError::FileNeedsMultipart {
+            path: path.to_owned(),
+            name: field.name().to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn check_parameter(
@@ -723,6 +730,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_form_field_may_be_a_file_or_a_list_of_files() {
         let upload = Schema::object([
@@ -731,6 +739,39 @@ mod tests {
         ]);
 
         assert!(check(&items("/upload").form_body(upload)).is_ok());
+    }
+
+    #[cfg(not(feature = "multipart"))]
+    #[test]
+    fn a_form_field_of_files_needs_the_multipart_feature() {
+        for (name, schema) in [
+            ("file", Schema::file()),
+            ("extra", Schema::array(Schema::file())),
+            ("set", Schema::set(Schema::file())),
+        ] {
+            let upload = Schema::object([
+                Field::new("name", Schema::string()),
+                Field::new(name, schema),
+            ]);
+
+            let error = check(&items("/upload").form_body(upload)).err().unwrap();
+
+            assert_eq!(
+                error,
+                RouteError::FileNeedsMultipart {
+                    path: "/upload".to_owned(),
+                    name: name.to_owned()
+                }
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "form field `{name}` of `/upload` is a file, which needs the `multipart` feature"
+                )
+            );
+        }
+        let text = Schema::object([Field::new("name", Schema::string())]);
+        assert!(check(&items("/login").form_body(text)).is_ok());
     }
 
     #[test]

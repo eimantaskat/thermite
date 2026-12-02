@@ -5,19 +5,39 @@ use bytes::Bytes;
 use serde_json::{Map, Value};
 
 use super::{Content, named_values};
-use crate::parse::{
-    Expected, InputError, InputLimits, PairsError, PartValue, TextPart, parse_multipart,
-    parse_query,
-};
+use crate::parse::{Expected, InputError, InputLimits, PairsError, TextPart, parse_query};
+#[cfg(feature = "multipart")]
+use crate::parse::{PartValue, parse_multipart};
 use crate::schema::{Field, Schema, UnknownFields};
-use crate::upload::{UploadedFile, without_index};
+#[cfg(feature = "multipart")]
+use crate::upload::UploadedFile;
+use crate::upload::without_index;
+
+// the declared fields as an object, and the files their markers stand for
+pub(super) struct FormInput {
+    pub(super) value: Value,
+    #[cfg(feature = "multipart")]
+    pub(super) files: Vec<UploadedFile>,
+}
+
+impl FormInput {
+    fn text(value: Value) -> Self {
+        Self {
+            value,
+            #[cfg(feature = "multipart")]
+            files: Vec::new(),
+        }
+    }
+}
 
 // a value of a multipart field: text, or a file standing in the form as its marker
+#[cfg(feature = "multipart")]
 enum FormValue {
     Text(String),
     File { marker: Value, has_filename: bool },
 }
 
+#[cfg(feature = "multipart")]
 impl FormValue {
     fn to_value(&self) -> Value {
         match self {
@@ -43,18 +63,17 @@ impl FormValue {
     }
 }
 
-// the declared fields as an object, and the files their markers stand for
 pub(super) fn form_input(
     schema: &Schema,
     body: &Bytes,
     content: &Content,
     limits: &InputLimits,
-) -> Result<(Value, Vec<UploadedFile>), InputError> {
+) -> Result<FormInput, InputError> {
     let fields = schema.fields().unwrap_or_default();
     let unknown_fields = schema.on_unknown_fields();
     // an empty body is no body, whatever its content type says
     if body.is_empty() {
-        return Ok((Value::Object(Map::new()), Vec::new()));
+        return Ok(FormInput::text(Value::Object(Map::new())));
     }
     match content {
         Content::Form => {
@@ -78,11 +97,14 @@ pub(super) fn form_input(
                 is_sent: |value: &Cow<'_, str>, _| !value.is_empty(),
                 is_kept: |_: &Cow<'_, str>, _| true,
             };
-            Ok((
-                object(fields, unknown_fields, &pairs, &text_reading),
-                Vec::new(),
-            ))
+            Ok(FormInput::text(object(
+                fields,
+                unknown_fields,
+                &pairs,
+                &text_reading,
+            )))
         }
+        #[cfg(feature = "multipart")]
         Content::Multipart { boundary } => {
             let boundary = boundary.as_deref().ok_or(InputError::MissingBoundary)?;
             let mut files = Vec::new();
@@ -108,7 +130,10 @@ pub(super) fn form_input(
                 is_sent: FormValue::is_sent,
                 is_kept: FormValue::is_kept_in_list,
             };
-            Ok((object(fields, unknown_fields, &pairs, &part_reading), files))
+            Ok(FormInput {
+                value: object(fields, unknown_fields, &pairs, &part_reading),
+                files,
+            })
         }
         Content::Json | Content::Other => Err(InputError::UnsupportedMediaType(Expected::Form)),
     }

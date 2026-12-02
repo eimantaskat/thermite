@@ -141,8 +141,21 @@ fn debug_output_shows_prefix_tags_and_routes() {
             .tag("items")
             .route(Method::PUT, "/{item_id}", read_item);
 
+    let files = if cfg!(feature = "multipart") {
+        "files: None, field_size: None, file_size: None"
+    } else {
+        "field_size: None"
+    };
+    let mounts = if cfg!(feature = "static-files") {
+        "mounts: [], "
+    } else {
+        ""
+    };
+
     assert_eq!(
         format!("{router:?}"),
-        r#"Router { prefix: "/items", tags: ["items"], dependencies: [], scopes: [], limits: RouteLimits { body: None, input: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, websocket: None }, websocket_origins: None, routes: [PUT /{item_id}], mounts: [], invalid: None }"#
+        format!(
+            r#"Router {{ prefix: "/items", tags: ["items"], dependencies: [], scopes: [], limits: RouteLimits {{ body: None, input: InputLimits {{ query_parameters: None, form_fields: None, {files}, errors: None, error_input_size: None }}, websocket: None }}, websocket_origins: None, routes: [PUT /{{item_id}}], {mounts}invalid: None }}"#
+        )
     );
 }

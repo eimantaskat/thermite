@@ -4,6 +4,7 @@ mod error;
 mod header;
 mod json;
 mod limits;
+#[cfg(feature = "multipart")]
 mod multipart;
 mod percent;
 mod query;
@@ -14,6 +15,7 @@ pub(crate) use error::{Expected, InputError, TextPart};
 pub(crate) use header::{check_single_headers, decode_latin1};
 pub(crate) use json::parse_json;
 pub use limits::InputLimits;
+#[cfg(feature = "multipart")]
 pub(crate) use multipart::{PartValue, parse_multipart};
 #[cfg(test)]
 pub(crate) use percent::encode_every_byte;

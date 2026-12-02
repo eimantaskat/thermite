@@ -20,6 +20,7 @@ mod forms;
 mod gzip;
 mod input_limits;
 mod middleware;
+mod multipart_feature;
 mod openapi;
 mod regex_feature;
 mod repeated_values;
@@ -37,6 +38,7 @@ mod security_headers;
 mod security_schemes;
 mod security_scopes;
 mod state;
+#[cfg(feature = "static-files")]
 mod static_files;
 mod streaming;
 mod support;
@@ -45,6 +47,7 @@ mod test_client_cookies;
 mod test_client_redirects;
 mod test_client_settings;
 mod unknown_fields;
+#[cfg(feature = "multipart")]
 mod uploads;
 mod websocket_limits;
 mod websocket_origins;

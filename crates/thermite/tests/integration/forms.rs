@@ -107,7 +107,11 @@ async fn answers_415_to_a_json_body_or_a_form_without_its_media_type() -> TestRe
         assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
         assert_eq!(
             response.json::<Value>()?,
-            json!({"detail": "Unsupported Media Type. Expected application/x-www-form-urlencoded or multipart/form-data."})
+            json!({"detail": if cfg!(feature = "multipart") {
+                "Unsupported Media Type. Expected application/x-www-form-urlencoded or multipart/form-data."
+            } else {
+                "Unsupported Media Type. Expected application/x-www-form-urlencoded."
+            }})
         );
     }
     assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);

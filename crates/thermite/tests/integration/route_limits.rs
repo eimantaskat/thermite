@@ -234,7 +234,7 @@ async fn each_input_limit_comes_from_the_innermost_level_that_sets_it() -> TestR
         .prefix("/router")
         .input_limits(
             InputLimits::default()
-                .with_file_size_limit(3 * MIB)
+                .with_field_size_limit(3 * MIB)
                 .with_form_field_limit(2),
         )
         .post("/names", count_names)
@@ -272,9 +272,9 @@ async fn each_input_limit_comes_from_the_innermost_level_that_sets_it() -> TestR
 }
 
 #[tokio::test]
-async fn a_router_raising_only_the_file_size_keeps_the_apps_query_limit() -> TestResult {
+async fn a_router_raising_only_the_field_size_keeps_the_apps_query_limit() -> TestResult {
     let router = Router::new()
-        .input_limits(InputLimits::default().with_file_size_limit(3 * MIB))
+        .input_limits(InputLimits::default().with_field_size_limit(3 * MIB))
         .get("/tags", count_tags);
     let app = App::new()
         .input_limits(InputLimits::default().with_query_parameter_limit(10))

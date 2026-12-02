@@ -218,14 +218,14 @@ impl Route {
     /// ```
     /// use thermite::{App, InputLimits, Method, Route, RouteError};
     ///
-    /// async fn upload() {}
+    /// async fn notes() {}
     ///
     /// fn app() -> Result<App, RouteError> {
-    ///     let large_files = InputLimits::default().with_file_size_limit(50 * 1024 * 1024);
+    ///     let long_fields = InputLimits::default().with_field_size_limit(4 * 1024 * 1024);
     ///     App::new()
-    ///         // the upload route keeps this, since it sets only the file size
+    ///         // the notes route keeps this, since it sets only the field size
     ///         .input_limits(InputLimits::default().with_query_parameter_limit(10))
-    ///         .routes([Route::new(Method::POST, "/upload", upload).input_limits(large_files)])
+    ///         .routes([Route::new(Method::POST, "/notes", notes).input_limits(long_fields)])
     /// }
     /// # assert!(app().is_ok());
     /// ```

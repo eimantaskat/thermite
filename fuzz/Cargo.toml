@@ -14,7 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.10"
 serde = { version = "1.0.229", features = ["derive"] }
-thermite = { path = "../crates/thermite" }
+thermite = { path = "../crates/thermite", features = ["multipart", "static-files"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
 
 [lints.rust]

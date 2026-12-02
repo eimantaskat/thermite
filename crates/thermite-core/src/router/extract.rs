@@ -22,6 +22,7 @@ use crate::parse::{
     parse_cookies, parse_json, parse_query,
 };
 use crate::schema::{Field, Source, echo_unknown};
+#[cfg(feature = "multipart")]
 use crate::upload::{UploadedFile, UploadedFiles};
 use crate::validation::{ErrorKind, ErrorReport, Location, ValidationError, collect_all};
 use form::form_input;
@@ -31,6 +32,7 @@ use form::form_input;
 pub(super) struct ReadBody {
     decoded: Option<Box<dyn Any + Send>>,
     validated: Option<Result<Value, Vec<ValidationError>>>,
+    #[cfg(feature = "multipart")]
     files: Vec<UploadedFile>,
 }
 
@@ -39,7 +41,10 @@ pub(super) struct ReadBody {
 pub(super) enum Content {
     Json,
     Form,
-    Multipart { boundary: Option<String> },
+    #[cfg(feature = "multipart")]
+    Multipart {
+        boundary: Option<String>,
+    },
     // none, or one the router reads no body from
     Other,
 }
@@ -87,12 +92,13 @@ pub(super) fn read_body(
     let report = error_report(limits);
     let decoder = match &inputs.encoding {
         BodyEncoding::Form => {
-            let (input, files) =
+            let input =
                 form_input(schema, body, content, limits).map_err(BodyRejection::Malformed)?;
             return Ok(ReadBody {
-                decoded: None,
-                validated: Some(schema.validate(input, Source::Text, &location, &report)),
-                files,
+                validated: Some(schema.validate(input.value, Source::Text, &location, &report)),
+                #[cfg(feature = "multipart")]
+                files: input.files,
+                ..ReadBody::default()
             });
         }
         BodyEncoding::Json(decoder) => decoder,
@@ -100,13 +106,12 @@ pub(super) fn read_body(
     // an empty body is no body, whatever its content type says
     if body.is_empty() {
         return Ok(ReadBody {
-            decoded: None,
             validated: Some(Err(vec![ValidationError::new(
                 ErrorKind::Missing,
                 &location,
                 Value::Null,
             )])),
-            files: Vec::new(),
+            ..ReadBody::default()
         });
     }
     if *content != Content::Json {
@@ -118,17 +123,15 @@ pub(super) fn read_body(
     if let Some(decoded) = decoder.as_ref().and_then(|decoder| decoder.decode(body)) {
         return Ok(ReadBody {
             decoded: Some(decoded),
-            validated: None,
-            files: Vec::new(),
+            ..ReadBody::default()
         });
     }
     // like FastAPI, a body that is not JSON fails on its own, before any parameter is checked
     let input = parse_json(body)
         .map_err(|error| BodyRejection::Invalid(vec![json_invalid(body, &error)]))?;
     Ok(ReadBody {
-        decoded: None,
         validated: Some(schema.validate(input, Source::Json, &location, &report)),
-        files: Vec::new(),
+        ..ReadBody::default()
     })
 }
 
@@ -203,7 +206,10 @@ pub(super) fn extract_arguments(
     collected.add(validate(&parameters[first_cut..second_cut]));
     let second = between(&mut collected, !body_first);
     collected.add(validate(&parameters[second_cut..]));
-    collected.finish(first.or(second), body.decoded, body.files)
+    let arguments = collected.finish(first.or(second), body.decoded)?;
+    #[cfg(feature = "multipart")]
+    let arguments = arguments.with_files(UploadedFiles::new(body.files));
+    Ok(arguments)
 }
 
 type ParameterValue = (ParameterLocation, Arc<str>, Value);
@@ -241,11 +247,9 @@ impl Collected {
         self,
         validated: Option<Value>,
         decoded: Option<Box<dyn Any + Send>>,
-        files: Vec<UploadedFile>,
     ) -> Result<Arguments, Vec<ValidationError>> {
         if self.errors.is_empty() {
-            Ok(Arguments::new(self.values, validated, decoded)
-                .with_files(UploadedFiles::new(files)))
+            Ok(Arguments::new(self.values, validated, decoded))
         } else {
             Err(self.errors)
         }
@@ -385,6 +389,8 @@ pub(super) fn content(request: &Request) -> Content {
     };
     let mut parts = content_type.split(';');
     let media_type = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+    // without the feature it is one more media type the router reads no body from
+    #[cfg(feature = "multipart")]
     if media_type == "multipart/form-data" {
         let boundary = multer::parse_boundary(content_type).ok();
         return Content::Multipart { boundary };
@@ -816,6 +822,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn refuses_a_single_multipart_field_or_file_sent_twice() {
         let request = multipart(&[
@@ -879,6 +886,8 @@ mod tests {
             Some("application/json"),
             Some("text/plain"),
             Some("multipart/mixed; boundary=XyZ"),
+            #[cfg(not(feature = "multipart"))]
+            Some("multipart/form-data; boundary=XyZ"),
             Some("application/x-www-form-urlencoded; charset=latin1"),
         ] {
             assert_eq!(
@@ -950,6 +959,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn refuses_a_multipart_text_field_that_is_not_utf8() {
         let description = with_form([Field::new("name", Schema::string())]);
@@ -974,6 +984,7 @@ mod tests {
             &description,
             &request("/login", FORM, "other=b&name=a&other=c&empty=&other=d"),
         );
+        #[cfg(feature = "multipart")]
         let parts = extract(
             &description,
             &multipart(&[
@@ -991,6 +1002,7 @@ mod tests {
                 extra("empty", json!("")),
             ])
         );
+        #[cfg(feature = "multipart")]
         assert_eq!(
             parts.err(),
             Some(vec![
@@ -1005,10 +1017,12 @@ mod tests {
     }
 
     // each part is its Content-Disposition parameters and its content
+    #[cfg(feature = "multipart")]
     fn multipart(parts: &[(&str, &[u8])]) -> Request {
         multipart_with("multipart/form-data; boundary=XyZ", parts)
     }
 
+    #[cfg(feature = "multipart")]
     fn multipart_with(content_type: &'static str, parts: &[(&str, &[u8])]) -> Request {
         let mut body = Vec::new();
         for (disposition, content) in parts {
@@ -1027,6 +1041,7 @@ mod tests {
         request
     }
 
+    #[cfg(feature = "multipart")]
     fn with_upload() -> RouteDescription {
         with_form([
             Field::new("title", Schema::string()),
@@ -1035,10 +1050,12 @@ mod tests {
         ])
     }
 
+    #[cfg(feature = "multipart")]
     fn marker(filename: &str, index: usize) -> Value {
         json!({"filename": filename, "content_type": null, "size": 1, "index": index})
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn reads_multipart_text_fields_as_it_reads_urlencoded_ones() {
         let description = with_form([
@@ -1066,6 +1083,7 @@ mod tests {
         assert!(arguments.files().is_empty());
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_file_stands_in_the_form_as_a_marker_of_it() {
         let request = multipart(&[
@@ -1090,6 +1108,7 @@ mod tests {
         assert_eq!(extra, ["b.txt", "c.txt"]);
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_file_without_a_filename_is_missing_to_a_field_of_files_like_fastapi() {
         let request = multipart(&[
@@ -1111,6 +1130,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_file_is_no_text_and_text_is_no_file() {
         let request = multipart(&[
@@ -1138,6 +1158,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_urlencoded_form_holds_no_files() {
         let request = request("/upload", FORM, "title=t&file=x");
@@ -1157,6 +1178,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_malformed_multipart_body_fails_before_validation() {
         let inputs = inputs(&with_upload());

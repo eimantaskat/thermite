@@ -12,7 +12,9 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["gzip"
 |---|---|---|
 | `chrono` | Dates and times in models, [Extra data types](../tutorial/extra-data-types.md) | chrono |
 | `gzip` | `GZipMiddleware`, [Middleware](../tutorial/middleware.md#gzip) | flate2 |
+| `multipart` | Forms sent as `multipart/form-data` and the files in them, `UploadFile`, [Request files](../tutorial/request-files.md) | multer |
 | `regex` | A field's `pattern`, [Validations](../tutorial/validations.md#strings-in-the-query) | regex |
+| `static-files` | `StaticFiles` and `mount`, [Static files](../tutorial/static-files.md) | None, only Thermite's own code |
 | `uuid` | UUIDs in models, [Extra data types](../tutorial/extra-data-types.md) | uuid |
 
 Each page whose code needs a feature says which.
@@ -23,7 +25,9 @@ The API reference on docs.rs marks each item that needs one.
 Code that uses a part whose feature is off doesn't compile, or the app doesn't start; it never runs without it.
 
 - Without `gzip`, `GZipMiddleware` doesn't exist, so `use thermite::GZipMiddleware` is a compile error.
+- Without `multipart`, `UploadFile` and the file limits (`InputLimits::with_file_limit` and `with_file_size_limit`) don't exist, so a model with a file doesn't compile. A field whose schema is `Schema::file()`, written by hand, makes adding the route fail with `RouteError::FileNeedsMultipart`. A `Form` still reads an urlencoded body, and answers a `multipart/form-data` one with 415, `Unsupported Media Type. Expected application/x-www-form-urlencoded.`
 - Without `regex`, `#[model(pattern = "...")]` is a compile error: "`pattern` needs thermite's `regex` feature". A pattern written by hand with `Schema::pattern` makes adding the route fail with `RouteError::InvalidConstraint`, the reason "`pattern` needs the `regex` feature".
+- Without `static-files`, `StaticFiles`, `App::mount` and `Router::mount` don't exist. `FileResponse` needs no feature: a handler can send a file without it.
 - Without `chrono` or `uuid`, a model with a date or a UUID doesn't compile, as the type has no schema.
 
 `Schema::exact("password")` needs no feature: it accepts that one string, and the docs and a 422 show it as the pattern `^password$`, as FastAPI's `pattern="^password$"` does.

@@ -7,20 +7,25 @@ use super::percent::EncodingError;
 // a request's head or body refused before its values can be validated
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum InputError {
+    #[cfg(feature = "multipart")]
     #[error("Missing boundary in multipart.")]
     MissingBoundary,
+    #[cfg(feature = "multipart")]
     #[error("Invalid multipart data.")]
     InvalidMultipart,
+    #[cfg(feature = "multipart")]
     #[error("The Content-Disposition header field \"name\" must be provided.")]
     MissingName,
     #[error("Too many query parameters. Maximum number of query parameters is {0}.")]
     TooManyQueryParameters(usize),
     #[error("Too many fields. Maximum number of fields is {0}.")]
     TooManyFields(usize),
+    #[cfg(feature = "multipart")]
     #[error("Too many files. Maximum number of files is {0}.")]
     TooManyFiles(usize),
     #[error("Part exceeded maximum size of {}.", Size(*.0))]
     FieldTooLarge(usize),
+    #[cfg(feature = "multipart")]
     #[error("File exceeded maximum size of {}.", Size(*.0))]
     FileTooLarge(usize),
     #[error("The {0} header must be sent only once.")]
@@ -36,7 +41,9 @@ pub(crate) enum InputError {
 impl InputError {
     pub(crate) fn status(self) -> StatusCode {
         match self {
-            Self::FieldTooLarge(_) | Self::FileTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::FieldTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            #[cfg(feature = "multipart")]
+            Self::FileTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             _ => StatusCode::BAD_REQUEST,
         }
@@ -79,7 +86,10 @@ impl fmt::Display for Expected {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Json => "application/json",
+            #[cfg(feature = "multipart")]
             Self::Form => "application/x-www-form-urlencoded or multipart/form-data",
+            #[cfg(not(feature = "multipart"))]
+            Self::Form => "application/x-www-form-urlencoded",
         })
     }
 }
@@ -103,6 +113,7 @@ mod tests {
 
     #[test]
     fn says_what_starlette_says_at_its_defaults() {
+        #[cfg(feature = "multipart")]
         assert_eq!(
             InputError::TooManyFiles(1000).to_string(),
             "Too many files. Maximum number of files is 1000."
@@ -116,12 +127,17 @@ mod tests {
     #[test]
     fn writes_a_size_that_is_not_whole_kibibytes_in_bytes() {
         assert_eq!(
-            InputError::FileTooLarge(1500).to_string(),
-            "File exceeded maximum size of 1500 bytes."
+            InputError::FieldTooLarge(1500).to_string(),
+            "Part exceeded maximum size of 1500 bytes."
         );
         assert_eq!(
-            InputError::FileTooLarge(0).to_string(),
-            "File exceeded maximum size of 0 bytes."
+            InputError::FieldTooLarge(0).to_string(),
+            "Part exceeded maximum size of 0 bytes."
+        );
+        #[cfg(feature = "multipart")]
+        assert_eq!(
+            InputError::FileTooLarge(1500).to_string(),
+            "File exceeded maximum size of 1500 bytes."
         );
     }
 
@@ -131,16 +147,21 @@ mod tests {
             InputError::FieldTooLarge(1).status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
+        #[cfg(feature = "multipart")]
         assert_eq!(
             InputError::FileTooLarge(1).status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
         for error in [
+            #[cfg(feature = "multipart")]
             InputError::MissingBoundary,
+            #[cfg(feature = "multipart")]
             InputError::InvalidMultipart,
+            #[cfg(feature = "multipart")]
             InputError::MissingName,
             InputError::TooManyQueryParameters(1),
             InputError::TooManyFields(1),
+            #[cfg(feature = "multipart")]
             InputError::TooManyFiles(1),
             InputError::RepeatedHeader("Cookie"),
             InputError::InvalidEscape(TextPart::Path),
@@ -162,7 +183,11 @@ mod tests {
         );
         assert_eq!(
             form.to_string(),
-            "Unsupported Media Type. Expected application/x-www-form-urlencoded or multipart/form-data."
+            if cfg!(feature = "multipart") {
+                "Unsupported Media Type. Expected application/x-www-form-urlencoded or multipart/form-data."
+            } else {
+                "Unsupported Media Type. Expected application/x-www-form-urlencoded."
+            }
         );
     }
 

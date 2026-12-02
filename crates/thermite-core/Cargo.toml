@@ -13,7 +13,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 gzip = ["dep:flate2"]
+multipart = ["dep:multer"]
 regex = ["dep:regex"]
+static-files = []
 
 [dependencies]
 base64.workspace = true
@@ -25,7 +27,7 @@ http-body-util.workspace = true
 httpdate.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
-multer.workspace = true
+multer = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 # the Deserialize traits for reading JSON that refuses repeated keys, already built for serde_json
 serde.workspace = true

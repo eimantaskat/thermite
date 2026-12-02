@@ -2,10 +2,12 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(feature = "multipart")]
+use thermite::TestMultipart;
 use thermite::http::header::{AUTHORIZATION, COOKIE, HOST};
 use thermite::{
     App, Cookie, Form, Header, HttpBasicCredentials, Json, Model, Query, SecurityScheme,
-    StatusCode, TestClient, TestMultipart,
+    StatusCode, TestClient,
 };
 
 use crate::support::TestResult;
@@ -189,6 +191,7 @@ async fn a_form_field_sent_twice_answers_422() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "multipart")]
 #[tokio::test]
 async fn a_multipart_field_sent_twice_answers_422() -> TestResult {
     let client = client().await?;

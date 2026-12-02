@@ -1,10 +1,16 @@
+#[cfg(feature = "multipart")]
 use std::sync::Arc;
 
+#[cfg(feature = "multipart")]
 use bytes::Bytes;
+#[cfg(feature = "multipart")]
 use http::HeaderMap;
-use serde_json::{Map, Value};
+#[cfg(feature = "multipart")]
+use serde_json::Map;
+use serde_json::Value;
 
 /// A file part of a multipart body, kept in memory.
+#[cfg(feature = "multipart")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadedFile {
     filename: String,
@@ -17,12 +23,14 @@ pub struct UploadedFile {
 ///
 /// A form's validated value holds a marker in place of each file, which [`find`](Self::find) looks up.
 // most requests hold none, which `None` keeps free of the shared counter even an empty `Arc` touches
+#[cfg(feature = "multipart")]
 #[derive(Debug, Clone, Default)]
 pub struct UploadedFiles(Option<Arc<[UploadedFile]>>);
 
 // the key of a marker that holds the file's position, beside what an error shows of the file
 const INDEX: &str = "index";
 
+#[cfg(feature = "multipart")]
 impl UploadedFile {
     pub(crate) fn new(
         filename: String,
@@ -88,6 +96,7 @@ impl UploadedFile {
     }
 }
 
+#[cfg(feature = "multipart")]
 impl UploadedFiles {
     pub(crate) fn new(files: Vec<UploadedFile>) -> Self {
         Self((!files.is_empty()).then(|| files.into()))
@@ -130,6 +139,31 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn only_an_object_with_a_whole_index_is_a_marker() {
+        assert!(is_marker(&json!({"filename": "a.txt", "index": 0})));
+        for value in [
+            json!("a.txt"),
+            json!({}),
+            json!({"index": "0"}),
+            json!({"index": -1}),
+        ] {
+            assert!(!is_marker(&value), "{value}");
+        }
+    }
+
+    #[test]
+    fn an_echoed_marker_loses_only_its_index() {
+        let marker = json!({"filename": "a.txt", "size": 1, "index": 0});
+
+        assert_eq!(
+            without_index(marker),
+            json!({"filename": "a.txt", "size": 1})
+        );
+        assert_eq!(without_index(json!("a.txt")), json!("a.txt"));
+    }
+
+    #[cfg(feature = "multipart")]
     fn file(filename: &str) -> UploadedFile {
         UploadedFile::new(
             filename.to_owned(),
@@ -139,6 +173,7 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn a_marker_shows_the_file_and_finds_it_again() {
         let files = UploadedFiles::new(vec![file("a.txt"), file("b.txt")]);
@@ -155,6 +190,7 @@ mod tests {
         assert!(!files.is_empty());
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn finds_no_file_for_anything_but_a_marker_of_one() {
         let files = UploadedFiles::new(vec![file("a.txt")]);
@@ -166,10 +202,10 @@ mod tests {
         ] {
             assert_eq!(files.find(&value), None, "{value}");
         }
-        assert!(!is_marker(&json!({"index": -1})));
         assert!(UploadedFiles::new(Vec::new()).is_empty());
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn gives_out_what_the_part_held() {
         let file = file("a.txt");

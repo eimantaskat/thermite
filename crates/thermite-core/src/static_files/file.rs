@@ -13,8 +13,9 @@ use crate::response::{attach_error, internal_server_error};
 /// Starlette's `FileResponse`: a file sent from disk, as a handler answers with it.
 ///
 /// It has the `ETag`, `Last-Modified`, `X-Content-Type-Options: nosniff` and range answers of
-/// [`StaticFiles`](crate::StaticFiles), but, as in Starlette, never a `304`: `If-None-Match` and
-/// `If-Modified-Since` are left to `StaticFiles`. The media type is guessed from the file name.
+/// `StaticFiles`, but, as in Starlette, never a `304`: `If-None-Match` and `If-Modified-Since`
+/// are left to `StaticFiles`. It needs no feature, where `StaticFiles` needs `static-files`.
+/// The media type is guessed from the file name.
 ///
 /// ```no_run
 /// use thermite_core::{FileResponse, Request, Response};

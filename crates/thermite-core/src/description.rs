@@ -306,7 +306,7 @@ impl RouteDescription {
         self.declare_body(schema, BodyEncoding::Json(Some(Decoder::new(decoder))))
     }
 
-    /// Declares a form body, urlencoded or multipart, whose fields are those of the object `schema`.
+    /// Declares a form body, urlencoded or, with the `multipart` feature, multipart, whose fields are those of the object `schema`.
     #[must_use]
     pub fn form_body(self, schema: Schema) -> Self {
         self.declare_body(schema, BodyEncoding::Form)

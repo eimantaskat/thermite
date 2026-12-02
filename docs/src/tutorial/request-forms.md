@@ -33,7 +33,7 @@ Each field of the model is a field of the form.
 The values arrive as text and are read as query parameters are, so `remember=true` is `true`, a `Vec` field takes every value of a repeated field, and any other field sent twice answers 422 with `"type": "multiple_values"`.
 A browser sends a checked checkbox as `on` unless it has a `value`, so a checkbox read into a `bool` is written `<input type="checkbox" name="remember" value="true">`; `on` answers 422. A hidden `remember=false` field before the checkbox, so that an unchecked box still sends a value, answers 422 `multiple_values` once the box is checked; give the field a default instead, `#[model(default = false)]`.
 A field left out, or sent empty, is missing, and a field the model doesn't have is [refused](#forbid-extra-form-fields) when the model has `deny_unknown_fields`.
-The form comes as `application/x-www-form-urlencoded` or `multipart/form-data`, as a browser sends it; a body under another `Content-Type`, or none, answers 415, and one with a bad percent escape or that isn't UTF-8 answers 400.
+The form comes as `application/x-www-form-urlencoded` or, with the `multipart` feature, `multipart/form-data`, as a browser sends it; a body under another `Content-Type`, or none, answers 415, and one with a bad percent escape or that isn't UTF-8 answers 400.
 
 A missing field is a 422 at `["body", "password"]`, whose `input` is what the form did send:
 
@@ -54,7 +54,7 @@ The docs list the body under its content type:
 }
 ```
 
-`Form` also reads a `multipart/form-data` body, which a form with a file input sends, and [Request files](request-files.md) covers that.
+With Thermite's `multipart` feature, `Form` also reads a `multipart/form-data` body, which a form with a file input sends, and [Request files](request-files.md) covers that. Without it, such a body answers 415, `Unsupported Media Type. Expected application/x-www-form-urlencoded.`, as [Cargo features](../advanced/features.md) explains.
 
 ## Forbid extra form fields
 

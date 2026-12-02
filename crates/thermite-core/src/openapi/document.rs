@@ -772,6 +772,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn documents_a_form_holding_a_set_of_files_as_multipart() {
         let upload = Schema::model("Upload", [Field::new("files", Schema::set(Schema::file()))]);
@@ -784,6 +785,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multipart")]
     #[test]
     fn documents_a_form_holding_files_as_multipart() {
         let upload = Schema::model(

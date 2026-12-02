@@ -1,11 +1,18 @@
+#[cfg(feature = "static-files")]
+mod mount;
+
 use http::Method;
-use thermite_core::{InputLimits, RouteError, StaticFiles, WebSocketLimits, WebSocketOrigins};
+#[cfg(feature = "static-files")]
+use thermite_core::StaticFiles;
+use thermite_core::{InputLimits, RouteError, WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
 use crate::method_routes::method_routes;
 use crate::route::{Route, RouteLimits};
 use crate::websocket::WebSocketHandler;
+#[cfg(feature = "static-files")]
+use mount::Mount;
 
 /// A group of routes with a shared prefix, tags and dependencies, like FastAPI's `APIRouter`.
 ///
@@ -41,39 +48,10 @@ pub struct Router {
     limits: RouteLimits,
     websocket_origins: Option<WebSocketOrigins>,
     routes: Vec<Route>,
+    #[cfg(feature = "static-files")]
     mounts: Vec<Mount>,
     // from a router included in this one, reported when this one is included in the app
     invalid: Option<RouteError>,
-}
-
-// checked as it is nested, since the joined path could no longer tell a missing slash from a prefix
-#[derive(Debug)]
-pub(crate) struct Mount {
-    pub(crate) path: String,
-    pub(crate) files: StaticFiles,
-    pub(crate) invalid: Option<RouteError>,
-}
-
-impl Mount {
-    fn nest_in(mut self, prefix: &str) -> Self {
-        if prefix.is_empty() || self.invalid.is_some() {
-            return self;
-        }
-        if !self.path.starts_with('/') {
-            self.invalid = Some(RouteError::InvalidMountPath {
-                path: self.path.clone(),
-            });
-            return self;
-        }
-        if !prefix.starts_with('/') || prefix.ends_with('/') {
-            self.invalid = Some(RouteError::InvalidPrefix {
-                prefix: prefix.to_owned(),
-                path: self.path.clone(),
-            });
-        }
-        self.path.insert_str(0, prefix);
-        self
-    }
 }
 
 impl Router {
@@ -274,6 +252,7 @@ impl Router {
     }
 
     /// Serves `files` under `path`, nested under the router's prefix.
+    #[cfg(feature = "static-files")]
     #[must_use]
     pub fn mount(mut self, path: impl Into<String>, files: StaticFiles) -> Self {
         self.mounts.push(Mount {
@@ -287,15 +266,14 @@ impl Router {
     /// Nests `router` inside this one, its routes under both prefixes, with both sets of tags and dependencies.
     #[must_use]
     pub fn include_router(mut self, router: Router) -> Self {
-        let (included, mounts, invalid) = router.into_parts();
-        self.mounts.extend(mounts);
-        self.invalid = self.invalid.or(invalid);
-        self.routes(included)
+        let parts = router.into_parts();
+        #[cfg(feature = "static-files")]
+        self.mounts.extend(parts.mounts);
+        self.invalid = self.invalid.or(parts.invalid);
+        self.routes(parts.routes)
     }
 
-    pub(crate) fn into_parts(
-        self,
-    ) -> (impl Iterator<Item = Route>, Vec<Mount>, Option<RouteError>) {
+    pub(crate) fn into_parts(self) -> RouterParts<impl Iterator<Item = Route>> {
         let Self {
             prefix,
             tags,
@@ -304,6 +282,7 @@ impl Router {
             limits,
             websocket_origins,
             routes,
+            #[cfg(feature = "static-files")]
             mounts,
             invalid,
         } = self;
@@ -312,6 +291,7 @@ impl Router {
                 .websocket
                 .and_then(|websocket| websocket.check().err())
         });
+        #[cfg(feature = "static-files")]
         let mounts = mounts
             .into_iter()
             .map(|mount| mount.nest_in(&prefix))
@@ -326,6 +306,20 @@ impl Router {
                 websocket_origins.as_ref(),
             )
         });
-        (routes, mounts, invalid)
+        RouterParts {
+            routes,
+            #[cfg(feature = "static-files")]
+            mounts,
+            invalid,
+        }
     }
+}
+
+// what a router gives the app or the router including it, its paths under its prefix
+pub(crate) struct RouterParts<Routes> {
+    pub(crate) routes: Routes,
+    #[cfg(feature = "static-files")]
+    pub(crate) mounts: Vec<Mount>,
+    // from a router included in it, or its own WebSocket limits
+    pub(crate) invalid: Option<RouteError>,
 }

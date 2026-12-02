@@ -1,5 +1,6 @@
 mod check;
 mod extract;
+#[cfg(feature = "static-files")]
 mod mount;
 mod path;
 mod table;
@@ -8,6 +9,7 @@ mod urls;
 use std::borrow::Cow;
 use std::future::Future;
 use std::panic::resume_unwind;
+#[cfg(feature = "static-files")]
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,6 +28,7 @@ use crate::response::internal_server_error;
 use crate::route_error::RouteError;
 use crate::schema::Schema;
 use crate::security::SecuritySchemeDescription;
+#[cfg(feature = "static-files")]
 use crate::static_files::{self, StaticFiles};
 use crate::validation::validation_failed;
 use crate::websocket::{
@@ -35,6 +38,7 @@ use crate::websocket::{
 };
 use check::{Checked, Inputs, check_description};
 use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
+#[cfg(feature = "static-files")]
 use mount::Mount;
 use path::{PathPattern, decode_segments};
 use table::{Lookup, RouteTable};
@@ -50,6 +54,7 @@ pub struct Router {
     // like Starlette, a WebSocket route answers only handshakes, which no other route answers
     websockets: RouteTable<WebSocketRoute>,
     // the deepest first, so a mount inside another answers for its own paths
+    #[cfg(feature = "static-files")]
     mounts: Vec<Mount>,
     limits: InputLimits,
     websocket_limits: WebSocketLimits,
@@ -144,6 +149,7 @@ enum Dispatch<'router> {
         AcceptKey,
         &'router WebSocketLimits,
     ),
+    #[cfg(feature = "static-files")]
     Files(&'router Arc<StaticFiles>, Option<PathBuf>),
     // 404, 405 or 422, answered without calling a handler
     Respond(Response),
@@ -154,6 +160,7 @@ impl Default for Router {
         Self {
             routes: RouteTable::new(),
             websockets: RouteTable::new(),
+            #[cfg(feature = "static-files")]
             mounts: Vec::new(),
             limits: InputLimits::default(),
             websocket_limits: WebSocketLimits::default(),
@@ -320,6 +327,7 @@ impl Router {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the path is invalid or already mounted.
+    #[cfg(feature = "static-files")]
     pub fn mount(&mut self, path: impl Into<String>, files: StaticFiles) -> Result<(), RouteError> {
         let mount = Mount::new(path.into(), files)?;
         if self
@@ -415,17 +423,22 @@ impl Router {
                     }
                 }
             }
+            #[cfg(feature = "static-files")]
             Lookup::MethodNotAllowed { allowed } => self
                 .dispatch_files(&segments)
                 .unwrap_or_else(|| Dispatch::Respond(method_not_allowed(&allowed))),
-            Lookup::NotFound => self.dispatch_files(&segments).unwrap_or_else(|| {
-                Dispatch::Respond(
-                    HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response(),
-                )
-            }),
+            #[cfg(feature = "static-files")]
+            Lookup::NotFound => self
+                .dispatch_files(&segments)
+                .unwrap_or_else(|| Dispatch::Respond(not_found())),
+            #[cfg(not(feature = "static-files"))]
+            Lookup::MethodNotAllowed { allowed } => Dispatch::Respond(method_not_allowed(&allowed)),
+            #[cfg(not(feature = "static-files"))]
+            Lookup::NotFound => Dispatch::Respond(not_found()),
         }
     }
 
+    #[cfg(feature = "static-files")]
     fn dispatch_files(&self, segments: &[Cow<'_, str>]) -> Option<Dispatch<'_>> {
         self.mounts
             .iter()
@@ -514,6 +527,7 @@ impl Router {
             Dispatch::WebSocket(handler, arguments, key, limits) => {
                 open(handler, request, arguments, key, *limits).await
             }
+            #[cfg(feature = "static-files")]
             Dispatch::Files(files, relative) => {
                 static_files::respond(files, &request, relative).await
             }
@@ -554,6 +568,10 @@ async fn read_request_body(
             Err(_cancelled) => None,
         },
     }
+}
+
+fn not_found() -> Response {
+    HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response()
 }
 
 fn malformed(error: InputError) -> Response {
@@ -625,6 +643,26 @@ mod tests {
     use super::*;
     use crate::security::ApiKeyLocation;
 
+    // a router with these routes and nothing else set, its mounts and file limits listed only with their features
+    fn unchanged_router_with(listed: &str) -> String {
+        let mounts = if cfg!(feature = "static-files") {
+            "mounts: [], "
+        } else {
+            ""
+        };
+        let limits = if cfg!(feature = "multipart") {
+            "InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }"
+        } else {
+            "InputLimits { query_parameters: None, form_fields: None, field_size: None, errors: None, error_input_size: None }"
+        };
+        format!(
+            "Router {{ routes: [{listed}], websockets: [], {mounts}limits: {limits}, \
+             websocket_limits: WebSocketLimits {{ message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }}, \
+             websocket_origins: WebSocketOrigins(Only {{ same_origin: Allowed, listed: [] }}), \
+             has_body_limits: false }}"
+        )
+    }
+
     #[test]
     fn debug_output_lists_the_routes() {
         let mut router = Router::new();
@@ -635,16 +673,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(
-            format!("{router:?}"),
-            concat!(
-                "Router { routes: [POST /items], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, ",
-                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
-                "websocket_origins: WebSocketOrigins(Only { same_origin: Allowed, listed: [] }), ",
-                "has_body_limits: false }"
-            )
-        );
+        assert_eq!(format!("{router:?}"), unchanged_router_with("POST /items"));
     }
 
     #[test]
@@ -665,16 +694,7 @@ mod tests {
                 name: "x key".to_owned()
             })
         );
-        assert_eq!(
-            format!("{router:?}"),
-            concat!(
-                "Router { routes: [], websockets: [], mounts: [], ",
-                "limits: InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }, ",
-                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, ",
-                "websocket_origins: WebSocketOrigins(Only { same_origin: Allowed, listed: [] }), ",
-                "has_body_limits: false }"
-            )
-        );
+        assert_eq!(format!("{router:?}"), unchanged_router_with(""));
     }
 
     #[test]

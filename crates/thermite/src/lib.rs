@@ -39,9 +39,12 @@
 //! - `chrono`: models can hold chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
 //!   `DateTime`, read as pydantic reads dates and times
 //! - `gzip`: `GZipMiddleware`
+//! - `multipart`: forms sent as `multipart/form-data`, and `UploadFile` fields in them; without
+//!   it a `Form` reads only an urlencoded body, and adding a route whose form takes a file fails
 //! - `regex`: a field's `pattern`, as `#[model(pattern = "^[a-z]+$")]` or [`Schema::pattern`];
 //!   without it the derive refuses one and adding a route with one fails. [`Schema::exact`]
 //!   needs no feature
+//! - `static-files`: `StaticFiles`, served with `App::mount` and `Router::mount`
 //! - `uuid`: models can hold a `Uuid`
 
 #![forbid(unsafe_code)]
@@ -77,6 +80,7 @@ mod state;
 mod streaming;
 mod test_client;
 mod type_map;
+#[cfg(feature = "multipart")]
 mod upload;
 mod websocket;
 
@@ -113,6 +117,8 @@ pub use test_client::{
 };
 #[cfg(feature = "gzip")]
 pub use thermite_core::GZipMiddleware;
+#[cfg(feature = "static-files")]
+pub use thermite_core::StaticFiles;
 pub use thermite_core::{
     ApiKeyLocation, ApiServer, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
     Contact, CorsMiddleware, CorsMiddlewareBuilder, ExternalDocs, Field, FileError, FileResponse,
@@ -123,12 +129,13 @@ pub use thermite_core::{
     ReferrerPolicy, Request, RequestValidationError, Response, ResponseDescription,
     RouteDescription, RouteError, SameSite, Schema, SchemaLocation, SchemaProblem,
     SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError, ServerSetting,
-    SetCookie, StaticFiles, Tag, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError,
-    Value, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, WebSocketSetting, read_api_key,
+    SetCookie, Tag, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value,
+    WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, WebSocketSetting, read_api_key,
     read_authorization, read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,
 };
+#[cfg(feature = "multipart")]
 pub use upload::UploadFile;
 pub use websocket::{WebSocket, WebSocketConnection, WebSocketHandler, WebSocketOutput};

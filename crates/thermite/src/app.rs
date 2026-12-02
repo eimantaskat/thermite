@@ -4,10 +4,12 @@ use std::future::Future;
 use std::sync::Arc;
 
 use http::Method;
+#[cfg(feature = "static-files")]
+use thermite_core::StaticFiles;
 use thermite_core::{
     ApiServer, Contact, Docs, InputLimits, License, Middleware, MiddlewareStack, Next, OpenApi,
     Pipeline, Request, RequestHandler, RequestValidationError, Response, RouteError, RouteUrls,
-    StaticFiles, Tag, WebSocketLimits, WebSocketOrigins,
+    Tag, WebSocketLimits, WebSocketOrigins,
 };
 use tokio::sync::OnceCell;
 
@@ -217,8 +219,8 @@ impl App {
     ///
     /// let app = App::new().input_limits(
     ///     InputLimits::default()
-    ///         .with_file_limit(1)
-    ///         .with_file_size_limit(10 * 1024 * 1024),
+    ///         .with_form_field_limit(20)
+    ///         .with_field_size_limit(64 * 1024),
     /// );
     /// ```
     #[must_use]
@@ -514,6 +516,7 @@ impl App {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the path is invalid or already mounted, or the directory does not exist.
+    #[cfg(feature = "static-files")]
     pub fn mount(
         mut self,
         path: impl Into<String>,
@@ -529,16 +532,20 @@ impl App {
     ///
     /// Returns the [`RouteError`] of the first route or mount that cannot be added.
     pub fn include_router(self, router: Router) -> Result<Self, RouteError> {
-        let (included, mounts, invalid) = router.into_parts();
-        if let Some(error) = invalid {
+        let parts = router.into_parts();
+        if let Some(error) = parts.invalid {
             return Err(error);
         }
-        mounts
+        let app = self.routes(parts.routes)?;
+        #[cfg(feature = "static-files")]
+        let app = parts
+            .mounts
             .into_iter()
-            .try_fold(self.routes(included)?, |app, mount| match mount.invalid {
+            .try_fold(app, |app, mount| match mount.invalid {
                 Some(error) => Err(error),
                 None => app.mount(mount.path, mount.files),
-            })
+            })?;
+        Ok(app)
     }
 }
 

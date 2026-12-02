@@ -1,7 +1,12 @@
 # Request files
 
 A form with a file input sends a `multipart/form-data` body.
-An `UploadFile` field in a `Form` model reads a file from it, as FastAPI's `UploadFile` does:
+An `UploadFile` field in a `Form` model reads a file from it, as FastAPI's `UploadFile` does.
+Multipart forms need Thermite's `multipart` feature, which builds the multer crate, so this page's app turns it on; without it `UploadFile` doesn't exist, as [Cargo features](../advanced/features.md) explains:
+
+```toml
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["multipart"] }
+```
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_files.rs:imports}}

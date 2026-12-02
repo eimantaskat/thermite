@@ -63,7 +63,10 @@ pub use serde_json::Value;
 pub use server::{
     InProcessServer, InProcessWebSocket, Server, ServerError, ServerSetting, WebSocketHandshake,
 };
-pub use static_files::{FileError, FileResponse, StaticFiles};
+#[cfg(feature = "static-files")]
+pub use static_files::StaticFiles;
+pub use static_files::{FileError, FileResponse};
+#[cfg(feature = "multipart")]
 pub use upload::{UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;
 pub use websocket::{

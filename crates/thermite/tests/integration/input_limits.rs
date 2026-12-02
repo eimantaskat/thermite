@@ -8,8 +8,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thermite::{
     App, Dependency, Depends, Form, InputLimits, Json, Model, Query, SecurityScheme, StatusCode,
-    TestClient, TestMultipart, TestWebSocketError, UploadFile, WebSocket, WebSocketDisconnect,
+    TestClient, TestWebSocketError, WebSocket, WebSocketDisconnect,
 };
+#[cfg(feature = "multipart")]
+use thermite::{TestMultipart, UploadFile};
 
 use crate::support::TestResult;
 
@@ -27,6 +29,7 @@ struct Fields {
     name: Vec<String>,
 }
 
+#[cfg(feature = "multipart")]
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
 struct Files {
@@ -53,7 +56,7 @@ impl Dependency for Tags {
 }
 
 fn app(limits: InputLimits) -> Result<App, Box<dyn Error>> {
-    Ok(App::new()
+    let app = App::new()
         .input_limits(limits)
         .get("/search", |Query(search): Query<Search>| async move {
             Json(json!(search.tag.len()))
@@ -61,20 +64,24 @@ fn app(limits: InputLimits) -> Result<App, Box<dyn Error>> {
         .get("/plain", || async { "plain" })?
         .post("/fields", |Form(fields): Form<Fields>| async move {
             Json(json!(fields.name.len()))
-        })?
-        .post("/files", |Form(files): Form<Files>| async move {
-            Json(json!([files.name.len(), files.file.len()]))
-        })?)
+        })?;
+    #[cfg(feature = "multipart")]
+    let app = app.post("/files", |Form(files): Form<Files>| async move {
+        Json(json!([files.name.len(), files.file.len()]))
+    })?;
+    Ok(app)
 }
 
 fn query(count: usize) -> String {
     vec!["tag=a"; count].join("&")
 }
 
+#[cfg(feature = "multipart")]
 fn texts(count: usize) -> TestMultipart {
     (0..count).fold(TestMultipart::new(), |form, _| form.text("name", "n"))
 }
 
+#[cfg(feature = "multipart")]
 fn files(count: usize) -> TestMultipart {
     (0..count).fold(TestMultipart::new(), |form, _| {
         form.file("file", "a.txt", "text/plain", "")
@@ -248,6 +255,7 @@ async fn an_api_key_in_the_query_is_found_past_the_limit_on_a_route_without_quer
     Ok(())
 }
 
+#[cfg(feature = "multipart")]
 #[tokio::test]
 async fn a_multipart_form_is_held_to_the_field_and_file_limits() -> TestResult {
     let limits = InputLimits::default()
@@ -279,6 +287,7 @@ async fn a_multipart_form_is_held_to_the_field_and_file_limits() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "multipart")]
 #[tokio::test]
 async fn a_file_is_limited_to_a_mebibyte_by_default_and_answers_413_past_it() -> TestResult {
     let client = TestClient::start(
@@ -311,6 +320,7 @@ async fn a_file_is_limited_to_a_mebibyte_by_default_and_answers_413_past_it() ->
     Ok(())
 }
 
+#[cfg(feature = "multipart")]
 #[tokio::test]
 async fn a_text_field_and_a_file_are_each_held_to_their_own_size() -> TestResult {
     let limits = InputLimits::default()
