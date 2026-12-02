@@ -52,6 +52,11 @@ A length counts characters, not bytes, so `"é"` is one character long, as in Py
 
 A pattern is searched for anywhere in the text, as Pydantic searches for it, so `^` and `$` are what make it match the whole.
 Its syntax is that of the [regex](https://docs.rs/regex) crate, which Pydantic itself uses for patterns, so a pattern matches the same text in both; `\d` matches any digit, as in Python, not only `0` to `9`.
+Patterns need Thermite's `regex` feature, which builds that crate, so this page's app turns it on; without it `#[model(pattern = ...)]` doesn't compile, as [Cargo features](../advanced/features.md) explains:
+
+```toml
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["regex"] }
+```
 
 ## Numbers in the path and query
 
@@ -136,7 +141,7 @@ The default is checked against the limits too, and a default outside them makes 
 
 ## Where a limit doesn't fit
 
-A limit that can't apply, such as `max_length` on a `bool` or `gt = 0.5` on an integer, or a pattern that isn't a valid regular expression, makes `app()` return a `RouteError::InvalidConstraint` naming the field:
+A limit that can't apply, such as `max_length` on a `bool` or `gt = 0.5` on an integer, or a pattern that isn't a valid regular expression or comes without the `regex` feature, makes `app()` return a `RouteError::InvalidConstraint` naming the field:
 
 ```text
 query parameter of `/flags` has an invalid constraint: `max_length` of `active` applies only to strings, lists, sets and maps

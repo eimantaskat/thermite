@@ -6,10 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# docs.rs shows which feature each item needs
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+gzip = ["dep:flate2"]
+regex = ["dep:regex"]
+
 [dependencies]
 base64.workspace = true
 bytes.workspace = true
-flate2.workspace = true
+flate2 = { workspace = true, optional = true }
 futures-util.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -17,7 +26,7 @@ httpdate.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 multer.workspace = true
-regex.workspace = true
+regex = { workspace = true, optional = true }
 # the Deserialize traits for reading JSON that refuses repeated keys, already built for serde_json
 serde.workspace = true
 serde_json.workspace = true

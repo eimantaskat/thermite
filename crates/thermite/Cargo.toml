@@ -6,10 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# docs.rs shows which feature each item needs
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 # a schema for chrono's dates and times, and for UUIDs, in models
 chrono = ["dep:chrono"]
 uuid = ["dep:uuid"]
+# GZipMiddleware
+gzip = ["thermite-core/gzip"]
+# a field's `pattern`, matched with the regex crate
+regex = ["thermite-core/regex", "thermite-macros/regex"]
 
 [dependencies]
 bytes.workspace = true

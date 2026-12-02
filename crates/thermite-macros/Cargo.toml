@@ -9,6 +9,10 @@ repository.workspace = true
 [lib]
 proc-macro = true
 
+[features]
+# `#[model(pattern = ...)]`, which is a compile error without it
+regex = []
+
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true

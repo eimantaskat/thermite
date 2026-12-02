@@ -861,7 +861,11 @@ mod tests {
         assert!(matches!(
             check(&body),
             Err(RouteError::InvalidConstraint { location: SchemaLocation::Body, reason, .. })
-                if reason.starts_with("`pattern` of `name` is not a valid regular expression")
+                if reason.starts_with(if cfg!(feature = "regex") {
+                    "`pattern` of `name` is not a valid regular expression"
+                } else {
+                    "`pattern` of `name` needs the `regex` feature"
+                })
         ));
         assert!(matches!(
             check(&response),

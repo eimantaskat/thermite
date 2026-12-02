@@ -1,0 +1,5 @@
+error: `pattern` needs thermite's `regex` feature
+ --> tests/derive_errors/without_regex/pattern.rs:6:13
+  |
+6 |     #[model(pattern = "^[a-z]+$")]
+  |             ^^^^^^^

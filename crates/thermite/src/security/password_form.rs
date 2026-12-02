@@ -59,7 +59,7 @@ pub struct OAuth2PasswordRequestFormStrict {
     pub client_secret: Option<String>,
 }
 
-const GRANT_TYPE: &str = "^password$";
+const GRANT_TYPE: &str = "password";
 
 // the fields FastAPI declares, in its order; the strict form keeps the password formats FastAPI's drops, so a 422 masks them too
 fn fields(grant_type: Field) -> Vec<Field> {
@@ -77,7 +77,7 @@ fn fields(grant_type: Field) -> Vec<Field> {
 #[diagnostic::do_not_recommend]
 impl Model for OAuth2PasswordRequestForm {
     fn fields() -> Vec<Field> {
-        let grant_type = Field::new("grant_type", Schema::string().pattern(GRANT_TYPE));
+        let grant_type = Field::new("grant_type", Schema::string().exact(GRANT_TYPE));
         fields(grant_type.optional())
     }
 }
@@ -85,7 +85,7 @@ impl Model for OAuth2PasswordRequestForm {
 #[diagnostic::do_not_recommend]
 impl Model for OAuth2PasswordRequestFormStrict {
     fn fields() -> Vec<Field> {
-        let grant_type = Field::new("grant_type", Schema::string().pattern(GRANT_TYPE));
+        let grant_type = Field::new("grant_type", Schema::string().exact(GRANT_TYPE));
         fields(grant_type)
     }
 }

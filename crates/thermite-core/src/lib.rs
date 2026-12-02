@@ -4,6 +4,7 @@
 //! and writes the OpenAPI document without knowing a handler's argument types. Apps are
 //! usually built with the `thermite` crate, which re-exports what they need from here.
 #![forbid(unsafe_code)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod arguments;
@@ -38,11 +39,12 @@ pub use decoder::BodyDecoder;
 pub use description::{Parameter, ParameterLocation, ResponseDescription, RouteDescription};
 pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;
+#[cfg(feature = "gzip")]
+pub use middleware::GZipMiddleware;
 pub use middleware::{
-    CorsMiddleware, CorsMiddlewareBuilder, FrameOptions, GZipMiddleware, Hsts,
-    HttpsRedirectMiddleware, InvalidCors, InvalidHostPattern, InvalidHsts, Middleware,
-    MiddlewareStack, Next, Pipeline, ReferrerPolicy, SecurityHeadersMiddleware,
-    TrustedHostMiddleware,
+    CorsMiddleware, CorsMiddlewareBuilder, FrameOptions, Hsts, HttpsRedirectMiddleware,
+    InvalidCors, InvalidHostPattern, InvalidHsts, Middleware, MiddlewareStack, Next, Pipeline,
+    ReferrerPolicy, SecurityHeadersMiddleware, TrustedHostMiddleware,
 };
 pub use openapi::{ApiServer, Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
 pub use parse::InputLimits;

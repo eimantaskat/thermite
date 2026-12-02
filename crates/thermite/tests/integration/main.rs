@@ -16,10 +16,12 @@ mod exceptions;
 mod extractors;
 mod field_constraints;
 mod forms;
+#[cfg(feature = "gzip")]
 mod gzip;
 mod input_limits;
 mod middleware;
 mod openapi;
+mod regex_feature;
 mod repeated_values;
 mod request_info;
 mod response_classes;

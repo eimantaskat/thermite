@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thermite::http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use thermite::{
-    App, Cookie, CorsMiddleware, Form, FromRequest, GZipMiddleware, Handler, Header, Html,
-    HttpBasicCredentials, HttpError, HttpsRedirectMiddleware, IntoResponse, Json, Middleware,
-    Model, Next, Path, PlainText, Query, Request, Response, ResponseDescription, Schema,
-    SecurityScheme, StatusCode, TestClient, TestRequest, TestResponse, TrustedHostMiddleware,
+    App, Cookie, CorsMiddleware, Form, FromRequest, Handler, Header, Html, HttpBasicCredentials,
+    HttpError, HttpsRedirectMiddleware, IntoResponse, Json, Middleware, Model, Next, Path,
+    PlainText, Query, Request, Response, ResponseDescription, Schema, SecurityScheme, StatusCode,
+    TestClient, TestRequest, TestResponse, TrustedHostMiddleware,
 };
 
 use crate::support::TestResult;
@@ -295,7 +295,8 @@ async fn every_provided_middleware_passes_on_a_request_it_lets_through() -> Test
             .build()?,
     )
     .await?;
-    passes_through(GZipMiddleware::new()).await?;
+    #[cfg(feature = "gzip")]
+    passes_through(thermite::GZipMiddleware::new()).await?;
     passes_through(HttpsRedirectMiddleware::new(["testserver"])?).await?;
     passes_through(TrustedHostMiddleware::new(["testserver"])?).await?;
     Ok(())

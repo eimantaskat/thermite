@@ -6,13 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 use thermite::http::header::{
-    ACCEPT_ENCODING, ACCEPT_RANGES, ALLOW, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE,
-    X_CONTENT_TYPE_OPTIONS,
+    ACCEPT_RANGES, ALLOW, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE,
+    IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use thermite::{
-    App, GZipMiddleware, HttpError, RequestInfo, RouteError, Router, StaticFiles, StatusCode,
-    TestClient, TestResponse,
+    App, HttpError, RequestInfo, RouteError, Router, StaticFiles, StatusCode, TestClient,
+    TestResponse,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -808,11 +807,14 @@ async fn its_errors_reach_the_exception_handlers() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "gzip")]
 #[tokio::test]
 async fn gzip_compresses_a_whole_text_file_but_not_an_image_or_a_range() -> TestResult {
+    use thermite::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
+
     let site = Site::new()?;
     let app = App::new()
-        .middleware(GZipMiddleware::new())
+        .middleware(thermite::GZipMiddleware::new())
         .mount("/static", site.files())?;
     let client = TestClient::start(app).await?;
 

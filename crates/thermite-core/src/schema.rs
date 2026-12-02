@@ -3,6 +3,7 @@ mod constraints;
 mod date_time;
 mod echo;
 mod json_schema;
+mod pattern;
 mod uuid;
 
 use std::collections::{HashMap, HashSet};
@@ -15,8 +16,9 @@ use crate::validation::{ErrorReport, Location};
 
 use coerce::Context;
 pub(crate) use coerce::Source;
-use constraints::{Constraints, Pattern};
+use constraints::Constraints;
 pub(crate) use echo::echo_unknown;
+use pattern::Pattern;
 
 pub use constraints::Limit;
 pub(crate) use json_schema::{Components, JsonSchema, NameConflict, entries, title};
@@ -341,10 +343,28 @@ impl Schema {
     ///
     /// The pattern is searched for anywhere in the string, so `^` and `$` anchor it to the whole.
     /// Its syntax is the [regex](https://docs.rs/regex) crate's, the engine pydantic uses too.
-    /// A pattern that does not compile fails when the route is added.
+    /// A pattern that does not compile, or any pattern without the `regex` feature, fails when
+    /// the route is added. It replaces an [`exact`](Self::exact) set before.
     #[must_use]
     pub fn pattern(mut self, pattern: impl Into<String>) -> Self {
         self.constraints_mut().pattern = Some(Pattern::new(pattern.into()));
+        self
+    }
+
+    /// Requires a string equal to `text`, written as the [`pattern`](Self::pattern) `^text$` with `text` escaped.
+    ///
+    /// The docs and a failure's `string_pattern_mismatch` show that pattern, as FastAPI's
+    /// `pattern="^password$"` does, but no regular expression is compiled, so it needs no
+    /// `regex` feature. It replaces a pattern set before.
+    ///
+    /// ```
+    /// use thermite_core::Schema;
+    ///
+    /// assert_eq!(Schema::string().exact("password"), Schema::string().pattern("^password$"));
+    /// ```
+    #[must_use]
+    pub fn exact(mut self, text: impl Into<String>) -> Self {
+        self.constraints_mut().pattern = Some(Pattern::exact(text.into()));
         self
     }
 

@@ -30,6 +30,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 There are no releases yet: this follows `main`, which this guide is built from, and `cargo update -p thermite` brings a project up to it.
+Optional parts, such as `GZipMiddleware`, are features turned on beside it; [Cargo features](advanced/features.md) lists them.
 
 Then go on to [First steps](tutorial/first-steps.md), or, new to Rust, start with [Rust types intro](learn/rust-types.md).
 

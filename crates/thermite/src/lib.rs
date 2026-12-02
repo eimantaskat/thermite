@@ -34,13 +34,18 @@
 //!
 //! # Features
 //!
-//! Both are off by default, so an app that does not use them does not build their crates.
+//! All are off by default, so an app builds only the parts it uses.
 //!
 //! - `chrono`: models can hold chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
 //!   `DateTime`, read as pydantic reads dates and times
+//! - `gzip`: `GZipMiddleware`
+//! - `regex`: a field's `pattern`, as `#[model(pattern = "^[a-z]+$")]` or [`Schema::pattern`];
+//!   without it the derive refuses one and adding a route with one fails. [`Schema::exact`]
+//!   needs no feature
 //! - `uuid`: models can hold a `Uuid`
 
 #![forbid(unsafe_code)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
 mod app;
@@ -106,20 +111,21 @@ pub use test_client::{
     InvalidBaseUrl, TestClient, TestMultipart, TestRequest, TestRequestError, TestResponse,
     TestStreamingResponse, TestWebSocket, TestWebSocketError, TestWebSocketRequest,
 };
+#[cfg(feature = "gzip")]
+pub use thermite_core::GZipMiddleware;
 pub use thermite_core::{
     ApiKeyLocation, ApiServer, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
     Contact, CorsMiddleware, CorsMiddlewareBuilder, ExternalDocs, Field, FileError, FileResponse,
-    FrameOptions, GZipMiddleware, Hsts, HttpAuthorizationCredentials, HttpBasicCredentials,
-    HttpError, HttpsRedirectMiddleware, InputLimits, InvalidCookie, InvalidCors,
-    InvalidCredentials, InvalidHostPattern, InvalidHsts, InvalidOrigin, InvalidProxy, License,
-    Limit, Message, Middleware, Next, NotLocal, OAuth2Flow, OpenApiError, Parameter,
-    ParameterLocation, Redirect, ReferrerPolicy, Request, RequestValidationError, Response,
-    ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
-    SchemaProblem, SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError,
-    ServerSetting, SetCookie, StaticFiles, Tag, TrustedHostMiddleware, TrustedProxies,
-    UnknownFields, UrlForError, Value, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins,
-    WebSocketSetting, read_api_key, read_authorization, read_basic_credentials,
-    read_bearer_credentials, read_bearer_token,
+    FrameOptions, Hsts, HttpAuthorizationCredentials, HttpBasicCredentials, HttpError,
+    HttpsRedirectMiddleware, InputLimits, InvalidCookie, InvalidCors, InvalidCredentials,
+    InvalidHostPattern, InvalidHsts, InvalidOrigin, InvalidProxy, License, Limit, Message,
+    Middleware, Next, NotLocal, OAuth2Flow, OpenApiError, Parameter, ParameterLocation, Redirect,
+    ReferrerPolicy, Request, RequestValidationError, Response, ResponseDescription,
+    RouteDescription, RouteError, SameSite, Schema, SchemaLocation, SchemaProblem,
+    SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError, ServerSetting,
+    SetCookie, StaticFiles, Tag, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError,
+    Value, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, WebSocketSetting, read_api_key,
+    read_authorization, read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use thermite_macros::{
     Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,

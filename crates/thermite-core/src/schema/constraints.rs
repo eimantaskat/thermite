@@ -1,10 +1,10 @@
 use std::cmp::Ordering;
 
-use regex::Regex;
 use serde_json::{Value, json};
 
 use super::coerce::Refusal;
 use super::json_schema::JsonSchema;
+use super::pattern::Pattern;
 use super::{IntegerRange, Kind, UnknownFields, json_integer};
 use crate::validation::ErrorKind;
 
@@ -103,28 +103,6 @@ impl Limit {
         }
     }
 }
-
-// a regular expression, compiled once, compared by its text
-#[derive(Debug, Clone)]
-pub(super) struct Pattern {
-    source: String,
-    compiled: Result<Regex, regex::Error>,
-}
-
-impl Pattern {
-    pub(super) fn new(source: String) -> Self {
-        let compiled = Regex::new(&source);
-        Self { source, compiled }
-    }
-}
-
-impl PartialEq for Pattern {
-    fn eq(&self, other: &Self) -> bool {
-        self.source == other.source
-    }
-}
-
-impl Eq for Pattern {}
 
 // pydantic's `Field` constraints, each applying to some kinds of schema only
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -278,14 +256,10 @@ impl Constraints {
             Some(_) if !matches!(kind, Kind::String(_)) => {
                 Some(ConstraintProblem::new("pattern", "applies only to strings"))
             }
-            Some(Pattern {
-                compiled: Err(error),
-                ..
-            }) => Some(ConstraintProblem::new(
-                "pattern",
-                format!("is not a valid regular expression: {error}"),
-            )),
-            _ => None,
+            Some(pattern) => pattern
+                .problem()
+                .map(|issue| ConstraintProblem::new("pattern", issue)),
+            None => None,
         }
     }
 
@@ -352,15 +326,12 @@ impl Constraints {
                 ));
             }
         }
-        if let Some(Pattern {
-            source,
-            compiled: Ok(regex),
-        }) = &self.pattern
-            && !regex.is_match(text)
+        if let Some(pattern) = &self.pattern
+            && pattern.refuses(text)
         {
             return Err(Refusal::with_context(
                 ErrorKind::StringPatternMismatch,
-                json!({ "pattern": source }),
+                json!({ "pattern": pattern.source() }),
             ));
         }
         Ok(())
@@ -411,7 +382,7 @@ impl Constraints {
             schema.insert(maximum_key.to_owned(), maximum.into());
         }
         if let Some(pattern) = &self.pattern {
-            schema.insert("pattern".to_owned(), pattern.source.as_str().into());
+            schema.insert("pattern".to_owned(), pattern.source().into());
         }
     }
 }
@@ -598,6 +569,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "regex")]
     #[test]
     fn measures_a_string_in_characters_then_matches_its_pattern() {
         let word = Schema::string()
@@ -633,10 +605,34 @@ mod tests {
         assert!(check(&Schema::string().max_length(1), json!("\u{1f44d}")).is_ok());
     }
 
+    #[cfg(feature = "regex")]
     #[test]
     fn searches_for_a_pattern_anywhere_with_unicode_classes() {
         assert!(check(&Schema::string().pattern("b"), json!("abc")).is_ok());
         assert!(check(&Schema::string().pattern(r"^\d+$"), json!("\u{661}\u{662}")).is_ok());
+    }
+
+    #[test]
+    fn an_exact_string_fails_as_the_pattern_it_documents() {
+        let grant_type = Schema::string().exact("password");
+
+        assert_eq!(
+            check(&grant_type, json!("passwords")),
+            refused(
+                ErrorKind::StringPatternMismatch,
+                json!({"pattern": "^password$"}),
+                json!("passwords")
+            )
+        );
+        assert_eq!(check(&grant_type, json!("password")), Ok(json!("password")));
+        assert_eq!(grant_type.invalid_constraint(None), None);
+        assert_eq!(
+            Schema::array(Schema::string())
+                .exact("a")
+                .invalid_constraint(None)
+                .as_deref(),
+            Some("`pattern` applies only to strings")
+        );
     }
 
     #[test]
@@ -870,10 +866,12 @@ mod tests {
             .pattern("(")
             .invalid_constraint(None)
             .unwrap();
-        assert!(
-            unclosed.starts_with("`pattern` is not a valid regular expression: regex parse error"),
-            "{unclosed}"
-        );
+        let expected = if cfg!(feature = "regex") {
+            "`pattern` is not a valid regular expression: regex parse error"
+        } else {
+            "`pattern` needs the `regex` feature"
+        };
+        assert!(unclosed.starts_with(expected), "{unclosed}");
     }
 
     #[test]

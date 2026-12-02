@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use thermite::{
-    App, Header, Json, Model, Path, Query, RouteError, SchemaLocation, StatusCode, TestClient,
-};
+use thermite::{App, Json, Model, Query, RouteError, SchemaLocation, StatusCode, TestClient};
+#[cfg(feature = "regex")]
+use thermite::{Header, Path};
 
 use crate::support::TestResult;
 
@@ -97,6 +97,7 @@ async fn reports_every_broken_constraint_of_a_body_as_pydantic_does() -> TestRes
     Ok(())
 }
 
+#[cfg(feature = "regex")]
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
 struct ItemPath {
@@ -104,6 +105,7 @@ struct ItemPath {
     item_id: i64,
 }
 
+#[cfg(feature = "regex")]
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
 struct Search {
@@ -113,6 +115,7 @@ struct Search {
     tag: Vec<String>,
 }
 
+#[cfg(feature = "regex")]
 #[derive(Deserialize, Model)]
 #[model(unknown_fields = "ignore")]
 struct Client {
@@ -120,6 +123,7 @@ struct Client {
     x_token: String,
 }
 
+#[cfg(feature = "regex")]
 async fn read_item(
     Path(path): Path<ItemPath>,
     Query(search): Query<Search>,
@@ -134,6 +138,7 @@ async fn read_item(
     )
 }
 
+#[cfg(feature = "regex")]
 #[tokio::test]
 async fn checks_the_constraints_of_path_query_and_header_parameters() -> TestResult {
     let client = TestClient::start(App::new().get("/items/{item_id}", read_item)?).await?;
@@ -187,6 +192,7 @@ async fn checks_the_constraints_of_path_query_and_header_parameters() -> TestRes
     Ok(())
 }
 
+#[cfg(feature = "regex")]
 #[tokio::test]
 async fn documents_the_constraints_beside_each_type() -> TestResult {
     let app = App::new()

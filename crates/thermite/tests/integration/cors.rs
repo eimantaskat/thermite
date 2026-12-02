@@ -9,8 +9,8 @@ use thermite::http::header::{
     VARY,
 };
 use thermite::{
-    App, CorsMiddleware, CorsMiddlewareBuilder, GZipMiddleware, InvalidCors, Method, StatusCode,
-    TestClient, TestRequest,
+    App, CorsMiddleware, CorsMiddlewareBuilder, InvalidCors, Method, StatusCode, TestClient,
+    TestRequest,
 };
 
 use crate::support::TestResult;
@@ -300,10 +300,11 @@ async fn answers_a_preflight_before_routing_and_lets_other_options_requests_thro
     Ok(())
 }
 
+#[cfg(feature = "gzip")]
 #[tokio::test]
 async fn adds_origin_to_the_vary_of_a_compressed_response() -> TestResult {
     let app = App::new()
-        .middleware(GZipMiddleware::new())
+        .middleware(thermite::GZipMiddleware::new())
         .middleware(CorsMiddleware::builder().allow_origins([EXAMPLE]).build()?)
         .get("/items", || async { "x".repeat(1000) })?;
     let client = TestClient::start(app).await?;

@@ -6,6 +6,7 @@ use crate::handler::{BoxedResponseFuture, Request, Response};
 use crate::websocket::is_handshake;
 
 mod cors;
+#[cfg(feature = "gzip")]
 mod gzip;
 mod host_patterns;
 mod https_redirect;
@@ -14,6 +15,7 @@ mod trusted_host;
 mod vary;
 
 pub use cors::{CorsMiddleware, CorsMiddlewareBuilder, InvalidCors};
+#[cfg(feature = "gzip")]
 pub use gzip::GZipMiddleware;
 pub use host_patterns::InvalidHostPattern;
 pub use https_redirect::{Hsts, HttpsRedirectMiddleware, InvalidHsts};

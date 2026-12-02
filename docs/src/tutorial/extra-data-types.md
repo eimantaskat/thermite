@@ -5,7 +5,7 @@ Besides text, numbers and booleans, a model can hold dates and times, UUIDs, set
 ## Turning the types on
 
 Dates and UUIDs come from two crates, [chrono](https://docs.rs/chrono) and [uuid](https://docs.rs/uuid), which Thermite supports behind features of the same names.
-A feature is an optional part of a crate, turned on in `Cargo.toml`, so an app that doesn't use dates never builds chrono:
+A [feature](../advanced/features.md) is an optional part of a crate, turned on in `Cargo.toml`, so an app that doesn't use dates never builds chrono:
 
 ```toml
 [dependencies]

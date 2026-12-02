@@ -19,6 +19,8 @@ const CONSTRAINTS: [(&str, &str); 8] = [
     ("pattern", "pattern"),
 ];
 
+const NEEDS_REGEX: &str = "`pattern` needs thermite's `regex` feature";
+
 pub(crate) const EXPECTED_CONTAINER_SETTING: &str =
     "expected `unknown_fields = \"ignore\"`; defaults and constraints go on the fields";
 
@@ -104,6 +106,9 @@ pub(crate) fn field(attributes: &[Attribute]) -> syn::Result<ModelField> {
             }
             if !meta.input.peek(Token![=]) {
                 return Err(meta.error(format!("`{name}` needs a value, as in `{name} = ...`")));
+            }
+            if name == "pattern" && cfg!(not(feature = "regex")) {
+                return Err(meta.error(NEEDS_REGEX));
             }
             let mut value = meta.value()?.parse()?;
             if matches!(name, "gt" | "ge" | "lt" | "le" | "multiple_of") {
@@ -208,7 +213,7 @@ mod tests {
     fn reads_each_constraint_as_its_schema_method_in_the_order_written() {
         let attributes: [Attribute; 2] = [
             parse_quote!(#[model(le = 100, gt = -1, multiple_of = 0.5, default = 5)]),
-            parse_quote!(#[model(ge = LIMIT, lt = 9, min_length = 1, max_length = 3, pattern = "^a")]),
+            parse_quote!(#[model(ge = LIMIT, lt = 9, min_length = 1, max_length = 3)]),
         ];
 
         let field = field(&attributes).unwrap();
@@ -234,10 +239,33 @@ mod tests {
                 "less_than(9i64)",
                 "min_length(1)",
                 "max_length(3)",
-                "pattern(\"^a\")",
             ]
         );
         assert!(field.default.is_some());
+    }
+
+    #[cfg(feature = "regex")]
+    #[test]
+    fn reads_a_pattern_with_the_regex_feature() {
+        let attributes: [Attribute; 1] = [parse_quote!(#[model(pattern = "^a")])];
+
+        let field = field(&attributes).unwrap();
+
+        assert_eq!(field.constraints[0].method, "pattern");
+        assert_eq!(
+            field.constraints[0].value.to_token_stream().to_string(),
+            "\"^a\""
+        );
+    }
+
+    #[cfg(not(feature = "regex"))]
+    #[test]
+    fn refuses_a_pattern_without_the_regex_feature() {
+        let attributes: [Attribute; 1] = [parse_quote!(#[model(pattern = "^a")])];
+
+        let error = field(&attributes).err().unwrap();
+
+        assert_eq!(error.to_string(), NEEDS_REGEX);
     }
 
     #[test]

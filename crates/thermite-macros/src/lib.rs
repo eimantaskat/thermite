@@ -34,8 +34,9 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 ///
 /// `#[model(...)]` also takes pydantic's `Field` constraints: `gt`, `ge`, `lt`, `le` and
 /// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,
-/// and `pattern` for strings. On an `Option` field they apply to the value inside it. A
-/// constraint on a type it does not apply to fails when the route is added.
+/// and `pattern` for strings, which needs thermite's `regex` feature. On an `Option` field they
+/// apply to the value inside it. A constraint on a type it does not apply to fails when the
+/// route is added.
 ///
 /// On an enum of unit variants it implements `ToSchema` instead, as a string enum like
 /// pydantic's `class Color(str, Enum)`: a value must be one of the variants' names, renamed by

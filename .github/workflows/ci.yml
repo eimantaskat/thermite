@@ -26,7 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      # each package with no features, each feature alone and all of them, so a feature that builds only beside another fails here
+      - run: cargo hack clippy --workspace --each-feature --all-targets -- -D warnings
       # linted on the stable toolchain so it keeps compiling; it is only run by hand, on nightly
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 
@@ -39,7 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --all-features
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - run: cargo hack test --workspace --each-feature
 
   # each benchmark runs once, so one that no longer sets up fails here rather than in a timing run
   benches:

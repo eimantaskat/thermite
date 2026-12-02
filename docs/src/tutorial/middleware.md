@@ -39,6 +39,7 @@ Here `GZipMiddleware` runs first and `add_process_time` second.
 ## GZip
 
 `GZipMiddleware` is Starlette's, with the same settings.
+It needs Thermite's `gzip` feature, which this page's app turns on, as [Cargo features](../advanced/features.md) explains.
 It compresses a response when the client sends `Accept-Encoding: gzip` and the body is at least `minimum_size` bytes, 500 unless set and 1000 in this app.
 
 Here `/report` is 2600 bytes, so it comes back with `Content-Encoding: gzip` and `Vary: Accept-Encoding`, while `/` is too small and comes back as it is.
