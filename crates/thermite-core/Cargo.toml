@@ -17,6 +17,7 @@ multipart = ["dep:multer"]
 openapi = []
 regex = ["dep:regex"]
 static-files = []
+test-client = []
 websocket = ["dep:tokio-tungstenite", "futures-util/sink"]
 
 [dependencies]
@@ -40,6 +41,8 @@ tokio-tungstenite = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]
+# the crate itself with the test client, so its tests and doctests can use InProcessServer
+thermite-core = { path = ".", features = ["test-client"] }
 criterion.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 proptest.workspace = true

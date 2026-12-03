@@ -46,6 +46,7 @@ impl Socket {
     }
 
     // the test client reads what tungstenite reads by default
+    #[cfg(feature = "test-client")]
     pub(crate) async fn client(io: Box<dyn Io>) -> Self {
         Self::new(io, Role::Client, WebSocketConfig::default()).await
     }
@@ -66,6 +67,7 @@ impl Socket {
     }
 
     // how the connection ended, once it has
+    #[cfg(feature = "test-client")]
     pub(crate) fn disconnect(&self) -> WebSocketDisconnect {
         self.closed
             .get()
@@ -110,6 +112,7 @@ impl Socket {
         }
     }
 
+    #[cfg(feature = "test-client")]
     pub(crate) async fn receive(&mut self) -> Result<Message, WebSocketDisconnect> {
         loop {
             match self.next().await {
@@ -120,6 +123,7 @@ impl Socket {
         }
     }
 
+    #[cfg(feature = "test-client")]
     pub(crate) async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         match self.receive().await? {
             Message::Text(text) => Ok(text),
@@ -129,6 +133,7 @@ impl Socket {
         }
     }
 
+    #[cfg(feature = "test-client")]
     pub(crate) async fn receive_bytes(&mut self) -> Result<Bytes, WebSocketDisconnect> {
         match self.receive().await? {
             Message::Binary(bytes) => Ok(bytes),

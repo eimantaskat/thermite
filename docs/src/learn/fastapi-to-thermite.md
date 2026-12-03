@@ -150,7 +150,7 @@ What changes on the way:
 | `lifespan=` | A `Resource` added with `App::resource::<T>()`, [Lifespan events](../advanced/events.md) |
 | `app.mount("/static", StaticFiles(directory="static"))` | `App::mount("/static", StaticFiles::new("static"))?` (needs `static-files`), [Static files](../tutorial/static-files.md) |
 | `@app.websocket("/ws")` | `#[websocket("/ws")]` (needs `websocket`), [WebSockets](../advanced/websockets.md) |
-| `TestClient(app)` | `TestClient::start(app).await?`, [Testing](../tutorial/testing.md) |
+| `TestClient(app)` | `TestClient::start(app).await?` (needs `test-client`), [Testing](../tutorial/testing.md) |
 | `with TestClient(app) as client:` | `TestClient::start(app).await?.run(async \|client\| { ... }).await`, [Testing](../tutorial/testing.md#run) |
 | `TestClient(app, base_url="https://example.com")` | `TestClient::with_base_url("https://example.com")`, [Testing](../tutorial/testing.md#the-base-url-and-redirects-left-as-they-are) |
 | `client.cookies.set(...)`, `client.cookies.get(...)` | `client.set_cookie(...)`, `client.cookie(...)`, [Testing](../tutorial/testing.md#cookies-and-redirects) |

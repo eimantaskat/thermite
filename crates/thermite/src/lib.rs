@@ -48,7 +48,12 @@
 //!   without it the derive refuses one and adding a route with one fails. [`Schema::exact`]
 //!   needs no feature
 //! - `static-files`: `StaticFiles`, served with `App::mount` and `Router::mount`
+//! - `test-client`: `TestClient` and its types, which send requests to an app without a
+//!   socket; turned on under `[dev-dependencies]`, so it is built for the tests and not into the app
 //! - `uuid`: models can hold a `Uuid`
+//! - `websocket`: WebSocket routes, `#[websocket]`, their limits and origins, and, with
+//!   `test-client`, `TestClient::websocket`; without it a handshake answers 403, or 400 or 426
+//!   when malformed
 
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -81,6 +86,7 @@ mod security;
 mod sse;
 mod state;
 mod streaming;
+#[cfg(feature = "test-client")]
 mod test_client;
 mod type_map;
 #[cfg(feature = "multipart")]
@@ -115,11 +121,12 @@ pub use security::{
 pub use sse::{EventError, EventSourceResponse, ServerSentEvent};
 pub use state::State;
 pub use streaming::StreamingResponse;
+#[cfg(feature = "test-client")]
 pub use test_client::{
     InvalidBaseUrl, TestClient, TestMultipart, TestRequest, TestRequestError, TestResponse,
     TestStreamingResponse,
 };
-#[cfg(feature = "websocket")]
+#[cfg(all(feature = "test-client", feature = "websocket"))]
 pub use test_client::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
 #[cfg(feature = "gzip")]
 pub use thermite_core::GZipMiddleware;

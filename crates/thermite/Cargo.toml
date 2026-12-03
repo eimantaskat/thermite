@@ -25,6 +25,8 @@ openapi = ["thermite-core/openapi"]
 regex = ["thermite-core/regex", "thermite-macros/regex"]
 # StaticFiles and mounting it
 static-files = ["thermite-core/static-files"]
+# TestClient, which answers requests without a socket
+test-client = ["thermite-core/test-client"]
 # WebSocket routes, read and written with tokio-tungstenite
 websocket = ["thermite-core/websocket"]
 
@@ -44,6 +46,8 @@ tracing.workspace = true
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+# the crate itself with the test client, so its tests, doctests and benchmarks can use TestClient
+thermite = { path = ".", features = ["test-client"] }
 chrono = { workspace = true, features = ["serde"] }
 criterion.workspace = true
 flate2.workspace = true

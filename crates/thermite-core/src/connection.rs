@@ -2,7 +2,9 @@ mod root_path;
 mod trusted_proxies;
 
 use std::borrow::Cow;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
+#[cfg(feature = "test-client")]
+use std::net::{IpAddr, Ipv4Addr};
 
 use http::header::HOST;
 use http::uri::Authority;
@@ -14,8 +16,10 @@ pub(crate) use root_path::RootPath;
 pub use trusted_proxies::{InvalidProxy, TrustedProxies};
 
 // what the in-process server reports, standing in for a socket: Starlette's test client port, on the loopback address
+#[cfg(feature = "test-client")]
 pub(crate) const IN_PROCESS_CLIENT: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 50000);
+#[cfg(feature = "test-client")]
 pub(crate) const IN_PROCESS_SERVER: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 80);
 
@@ -99,8 +103,8 @@ pub fn client_address<Body>(request: &http::Request<Body>) -> Option<SocketAddr>
 /// The scheme the client used, like Starlette's `request.url.scheme`: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
 ///
 /// It is `https` only when a [trusted proxy](TrustedProxies) says so in `X-Forwarded-Proto`,
-/// since the server itself speaks plain HTTP, or when an [`InProcessServer`](crate::InProcessServer)
-/// is sent an `https` or `wss` URL.
+/// since the server itself speaks plain HTTP, or when an `InProcessServer` (with the
+/// `test-client` feature) is sent an `https` or `wss` URL.
 ///
 /// ```
 /// use thermite_core::scheme;

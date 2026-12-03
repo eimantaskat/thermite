@@ -37,8 +37,8 @@ use crate::websocket::WebSocketHandler;
 ///
 /// Handlers are added with [`routes`](Self::routes) and the [`routes!`](crate::routes) macro,
 /// or by method with [`get`](Self::get) and the others; a [`Server`](crate::Server) serves the
-/// app, and a [`TestClient`](crate::TestClient) tests it. With the `openapi` feature, its
-/// OpenAPI document is at `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`.
+/// app, and a `TestClient`, with the `test-client` feature, tests it. With the `openapi`
+/// feature, its OpenAPI document is at `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`.
 ///
 /// ```
 /// use serde::Serialize;
@@ -231,7 +231,8 @@ impl App {
     /// [`resolve`](Dependency::resolve), so `T`'s `Needs` aren't extracted: the state they take
     /// needn't be added, and the credentials a security scheme among them reads aren't checked. [`close`](Dependency::close) still runs on the value it makes, and a
     /// rejection answers as `T`'s would. The docs and the parameters validated stay `T`'s.
-    /// A second override of the same `T` replaces the first.
+    /// A second override of the same `T` replaces the first. The example tests it with a
+    /// `TestClient`, from the `test-client` feature.
     ///
     /// ```
     /// use thermite::{App, Dependency, Depends, HttpError, State, TestClient, get, routes};

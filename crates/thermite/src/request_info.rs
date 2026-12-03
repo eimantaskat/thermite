@@ -15,7 +15,7 @@ use crate::extract::FromRequest;
 ///
 /// It holds the method, URL, headers and extensions, not the body, which the handler reads with
 /// [`Json`](crate::Json) or [`Form`](crate::Form). An [exception handler](crate::App::exception_handler)
-/// gets one too.
+/// gets one too. The example tests it with a `TestClient`, from the `test-client` feature.
 ///
 /// ```
 /// use serde::Deserialize;
@@ -84,7 +84,7 @@ impl RequestInfo {
     /// The scheme the client used: `http` or `https`, or `ws` or `wss` for a WebSocket handshake, like Starlette's `request.url.scheme`.
     ///
     /// It is `https` only when a [trusted proxy](crate::TrustedProxies) says so, or in a test
-    /// when the [`TestClient`](crate::TestClient) sends the request to an `https` URL.
+    /// when the `TestClient` sends the request to an `https` URL.
     #[must_use]
     pub fn scheme(&self) -> &'static str {
         scheme(&self.0)
@@ -98,9 +98,8 @@ impl RequestInfo {
 
     /// The address of the client, like Starlette's `request.client`.
     ///
-    /// A [`TestClient`](crate::TestClient) reports `127.0.0.1:50000`, and behind a
-    /// [trusted proxy](crate::TrustedProxies) it is the address the proxy names. `None` when no
-    /// server received the request.
+    /// A `TestClient` reports `127.0.0.1:50000`, and behind a [trusted proxy](crate::TrustedProxies)
+    /// it is the address the proxy names. `None` when no server received the request.
     #[must_use]
     pub fn client(&self) -> Option<SocketAddr> {
         client_address(&self.0)

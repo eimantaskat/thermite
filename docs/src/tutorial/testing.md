@@ -2,6 +2,15 @@
 
 [`TestClient`](../api/thermite/struct.TestClient.html) sends requests to an app without opening a port, as FastAPI's `TestClient` does.
 Every page of this tutorial ends with a test written this way.
+
+It needs Thermite's `test-client` feature, as FastAPI's needs httpx installed.
+Turned on under `[dev-dependencies]`, it is built for `cargo test` and left out of the app, so this line goes beside the `thermite` line of `[dependencies]`, from the same source; [Cargo features](../advanced/features.md) lists the rest:
+
+```toml
+[dev-dependencies]
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["test-client"] }
+```
+
 This page's app reads an item and creates one, both behind a token header:
 
 ```rust

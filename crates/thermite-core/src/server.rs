@@ -1,6 +1,7 @@
 mod access;
 mod error;
 mod idle;
+#[cfg(feature = "test-client")]
 mod in_process;
 mod panic;
 mod response_body;
@@ -41,13 +42,14 @@ use panic::call_catching_panics;
 #[cfg(feature = "websocket")]
 use panic::run_session_catching_panics;
 use response_body::ResponseBody;
-use settings::{DEFAULT_BODY_LIMIT, RequestLimits, Settings};
+use settings::{RequestLimits, Settings};
 use slots::{Slot, Slots};
 use tasks::ResponseTasks;
 
 pub use error::{ServerError, ServerSetting};
+#[cfg(feature = "test-client")]
 pub use in_process::InProcessServer;
-#[cfg(feature = "websocket")]
+#[cfg(all(feature = "test-client", feature = "websocket"))]
 pub use in_process::{InProcessWebSocket, WebSocketHandshake};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -224,7 +226,7 @@ impl Server {
     /// faster than their tasks finish is slowed down rather than answered with an error. The
     /// limit holds per connection, so across the server it is at most this times the
     /// [connection limit](Self::with_connection_limit). `None` turns the limit off. A limit of 0, or past what tokio can count, makes serving fail with
-    /// [`ServerError::LimitOutOfRange`]. [`InProcessServer`] runs a response's tasks before
+    /// [`ServerError::LimitOutOfRange`]. `InProcessServer` runs a response's tasks before
     /// it returns, so it has no such limit.
     #[must_use]
     pub fn with_background_task_limit(mut self, responses: impl Into<Option<usize>>) -> Self {
@@ -237,7 +239,7 @@ impl Server {
     /// Past it the task running is dropped and those after it are skipped, with a warning,
     /// as after a panic. It also bounds how long a request waits for the
     /// [background task limit](Self::with_background_task_limit). `None` turns it off.
-    /// [`InProcessServer`] doesn't apply it, as it doesn't apply the request timeout.
+    /// `InProcessServer` doesn't apply it, as it doesn't apply the request timeout.
     #[must_use]
     pub fn with_background_task_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.settings.background_tasks.timeout = timeout.into();

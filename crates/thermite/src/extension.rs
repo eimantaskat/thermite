@@ -9,7 +9,8 @@ use crate::response::internal_server_error;
 /// The extractor of a value a middleware put in the request's extensions, like reading FastAPI's `request.state`.
 ///
 /// The handler gets a clone of it. A request without one answers 500 `Internal Server Error`, as
-/// FastAPI does when `request.state` lacks the attribute, and logs which type was missing.
+/// FastAPI does when `request.state` lacks the attribute, and logs which type was missing. The
+/// example tests it with a `TestClient`, from the `test-client` feature.
 ///
 /// ```
 /// use thermite::{App, Extension, Next, Request, TestClient, get, routes};

@@ -6,7 +6,8 @@ use http::uri::{Parts, PathAndQuery, Scheme as UriScheme};
 use http::{HeaderValue, Method, Uri};
 
 use super::panic::call_catching_panics;
-use super::{DEFAULT_BODY_LIMIT, ServerError, content_too_large};
+use super::settings::DEFAULT_BODY_LIMIT;
+use super::{ServerError, content_too_large};
 use crate::background::take_background_tasks;
 use crate::body::{Body, BodyError};
 use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath, Scheme};

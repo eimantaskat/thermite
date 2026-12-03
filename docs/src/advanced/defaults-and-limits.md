@@ -27,7 +27,7 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Request target, the path with its query | 65,534 bytes | Fixed, hyper's | 414 `URI Too Long`, when the head size limit is above about 66 KiB; at the default the head is too large first |
 | Name and value pairs in a query string | 1,000 | [`InputLimits::with_query_parameter_limit`](#forms-and-files) | 400 `Too many query parameters. Maximum number of query parameters is 1000.` |
 | Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
-| Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit`; for a route, `body_limit` | 413 `{"detail":"Content Too Large"}` |
+| Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` (with `test-client`); for a route, `body_limit` | 413 `{"detail":"Content Too Large"}` |
 | Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests) | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
 | Time from the body being in to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
@@ -111,9 +111,9 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Headers [`SecurityHeadersMiddleware`](middleware.md#the-middleware-thermite-provides) adds, when a response doesn't have them | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` | `SecurityHeadersMiddleware::content_type_options`, `frame_options`, `referrer_policy` |
 | `Strict-Transport-Security` [`HttpsRedirectMiddleware`](middleware.md#the-middleware-thermite-provides) sends on what it lets through over `https` or `wss` | None | `HttpsRedirectMiddleware::hsts`; `preload` needs a max-age of a year or more and `includeSubDomains` |
 | Pages a browser may open a [WebSocket](websockets.md#which-pages-may-connect) from | The same origin; a handshake without `Origin` passes | `App::websocket_origins`, `Router::websocket_origins`, `Route::websocket_origins` |
-| Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` |
-| Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed; past it, `TestRequestError::TooManyRedirects` |
-| Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed, tungstenite's; past it the connection closes with 1009 |
+| Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` (with `test-client`) |
+| Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed (with `test-client`); past it, `TestRequestError::TooManyRedirects` |
+| Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed (with `test-client` and `websocket`), tungstenite's; past it the connection closes with 1009 |
 
 ## Not bounded yet
 

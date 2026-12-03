@@ -117,7 +117,8 @@ Every item query also matches `owner_id`, so a user reaches only their own items
 
 ## Testing it
 
-The tests build the app with an in-memory database, so each test starts from an empty one:
+The tests build the app with an in-memory database, so each test starts from an empty one.
+They use `TestClient`, which its `Cargo.toml` turns on for the tests only, with the `test-client` feature under `[dev-dependencies]`:
 
 ```rust
 {{#include ../../examples/full-app/tests/api.rs:helpers}}

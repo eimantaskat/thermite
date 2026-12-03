@@ -31,6 +31,8 @@ jobs:
           tool: cargo-hack
       # each package with no features, each feature alone and all of them, so a feature that builds only beside another fails here
       - run: cargo hack clippy --workspace --each-feature --all-targets -- -D warnings
+      # the libraries alone, since building the tests turns on the test client they take as a dev-dependency
+      - run: cargo hack clippy --workspace --each-feature -- -D warnings
       # linted on the stable toolchain so it keeps compiling; it is only run by hand, on nightly
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 

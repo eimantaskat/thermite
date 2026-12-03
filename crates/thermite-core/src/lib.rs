@@ -66,9 +66,11 @@ pub use security::{
     read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use serde_json::Value;
-pub use server::{InProcessServer, Server, ServerError, ServerSetting};
-#[cfg(feature = "websocket")]
+#[cfg(feature = "test-client")]
+pub use server::InProcessServer;
+#[cfg(all(feature = "test-client", feature = "websocket"))]
 pub use server::{InProcessWebSocket, WebSocketHandshake};
+pub use server::{Server, ServerError, ServerSetting};
 #[cfg(feature = "static-files")]
 pub use static_files::StaticFiles;
 pub use static_files::{FileError, FileResponse};

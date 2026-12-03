@@ -153,6 +153,8 @@ Compression (`permessage-deflate`), extra headers on accept, `WebSocketException
 
 ## Testing it
 
+The test client opens WebSockets with both `test-client`, as on [Testing](../tutorial/testing.md), and `websocket` turned on.
+
 ```rust
 {{#include ../../../docs_src/src/bin/websockets.rs:test}}
 ```
