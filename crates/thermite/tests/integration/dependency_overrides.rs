@@ -12,7 +12,7 @@ use thermite::{
 #[cfg(feature = "websocket")]
 use thermite::{CloseCode, WebSocket};
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 // never added, so a route resolving through it doesn't start
 struct Database;
@@ -200,10 +200,10 @@ fn token_app() -> Result<App, thermite::RouteError> {
 
 #[tokio::test]
 async fn still_validates_and_documents_the_parameters_of_the_overridden_dependency() -> TestResult {
-    let original = TestClient::start(token_app()?).await?;
-    let overridden = TestClient::start(
+    let original = TestClient::start(with_docs(token_app()?)).await?;
+    let overridden = TestClient::start(with_docs(
         token_app()?.dependency_override(|| async { Ok(Token("overridden".to_owned())) }),
-    )
+    ))
     .await?;
 
     let missing = overridden.get("/token").send().await?;

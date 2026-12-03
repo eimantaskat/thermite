@@ -14,7 +14,7 @@ use thermite::{
 #[cfg(feature = "websocket")]
 use thermite::{TestWebSocketError, WebSocket, WebSocketHandler as _, websocket};
 
-use crate::support::{DOCS_STATUS, TestResult};
+use crate::support::{DOCS_STATUS, TestResult, with_docs};
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<String>>>);
@@ -180,7 +180,7 @@ async fn the_handler_gets_the_value_the_route_dependency_resolved_once() -> Test
 
 #[tokio::test]
 async fn documents_the_dependency_on_each_route_ahead_of_the_handler() -> TestResult {
-    let client = TestClient::start(guarded(&Log::default())?).await?;
+    let client = TestClient::start(with_docs(guarded(&Log::default())?)).await?;
 
     let missing = client
         .get("/agent")
@@ -263,12 +263,12 @@ async fn the_app_refuses_to_start_with_a_dependency_added_after_a_route() -> Tes
 
 #[tokio::test]
 async fn the_docs_and_unknown_paths_run_no_app_dependency() -> TestResult {
-    let client = TestClient::start(
+    let client = TestClient::start(with_docs(
         App::new()
             .dependency::<VerifiedToken>()
             .state(Log::default())
             .get("/reports", read_reports)?,
-    )
+    ))
     .await?;
 
     let docs = client.get("/openapi.json").send().await?;

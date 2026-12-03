@@ -143,7 +143,7 @@ mod tests {
 #[cfg(test)]
 mod shown_tests {
     use serde_json::json;
-    use thermite::{TestClient, Value};
+    use thermite::{DocsPaths, TestClient, Value};
 
     use super::*;
 
@@ -271,7 +271,7 @@ mod shown_tests {
 
     #[tokio::test]
     async fn the_docs_show_each_constraint() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 

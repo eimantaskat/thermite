@@ -11,7 +11,7 @@ use thermite::{
 #[cfg(feature = "websocket")]
 use thermite::{TestWebSocketError, WebSocket, WebSocketDisconnect, websocket};
 
-use crate::support::{RunningServer, TestResult};
+use crate::support::{RunningServer, TestResult, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +69,9 @@ async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResul
     let app = app()?;
     #[cfg(feature = "openapi")]
     let app = app.server(ApiServer::new("https://stag.example.com"));
-    let client = TestClient::start(app).await?.with_root_path("/api/v1/");
+    let client = TestClient::start(with_docs(app))
+        .await?
+        .with_root_path("/api/v1/");
 
     let item = client.get("/items/5?q=1").send().await?;
 
@@ -83,9 +85,14 @@ async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResul
     );
     #[cfg(feature = "openapi")]
     {
-        let swagger = client.get("/docs").send().await?;
         let document: Value = client.get("/openapi.json").send().await?.json()?;
-        assert!(swagger.text()?.contains(r#"url: "/api/v1/openapi.json","#));
+        #[cfg(feature = "docs-ui")]
+        {
+            let response = client.get("/docs").send().await?;
+            let swagger = response.text()?;
+            assert!(swagger.contains(r#"data-openapi-url="/api/v1/openapi.json""#));
+            assert!(swagger.contains(r#"src="/api/v1/docs/swagger-ui-bundle."#));
+        }
         assert_eq!(
             document["servers"],
             serde_json::json!([{ "url": "/api/v1" }, { "url": "https://stag.example.com" }])
@@ -98,7 +105,7 @@ async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResul
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn the_root_path_can_stay_out_of_the_servers() -> TestResult {
-    let client = TestClient::start(app()?.without_root_path_in_servers())
+    let client = TestClient::start(with_docs(app()?.without_root_path_in_servers()))
         .await?
         .with_root_path("/api");
 

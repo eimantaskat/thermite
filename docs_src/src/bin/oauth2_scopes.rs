@@ -209,7 +209,7 @@ mod tests {
 #[cfg(test)]
 mod shown_tests {
     use thermite::http::header::AUTHORIZATION;
-    use thermite::{TestClient, Value};
+    use thermite::{DocsPaths, TestClient, Value};
 
     use super::*;
 
@@ -252,7 +252,7 @@ mod shown_tests {
 
     #[tokio::test]
     async fn the_docs_list_the_scopes() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let document: Value = client.get("/openapi.json").send().await?.json()?;
         client.stop().await;

@@ -4,8 +4,8 @@ use bytes::Bytes;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use thermite_core::{
-    Arguments, Docs, Field, OpenApi, Parameter, Request, Response, ResponseDescription,
-    RouteDescription, Router, Schema, SecuritySchemeDescription,
+    Arguments, DocsPages, DocsPaths, Field, OpenApi, Parameter, Request, Response,
+    ResponseDescription, RouteDescription, Router, Schema, SecuritySchemeDescription,
 };
 
 use crate::support::one_route;
@@ -41,7 +41,11 @@ fn router() -> Result<Router, Box<dyn Error>> {
 
 #[test]
 fn documents_a_route_description_built_by_hand() -> Result<(), Box<dyn Error>> {
-    let docs = Docs::new(&OpenApi::new().title("Items"), &router()?)?;
+    let docs = DocsPages::new(
+        &OpenApi::new().title("Items"),
+        &DocsPaths::new(),
+        &router()?,
+    )?;
 
     let response = docs.respond(&get("/openapi.json")?).ok_or("no document")?;
     let document: Value = serde_json::from_slice(response.body().as_bytes().ok_or("a stream")?)?;

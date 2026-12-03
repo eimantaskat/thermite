@@ -25,7 +25,11 @@ To run the copy in this repository instead, use `cargo run -p docs_src --bin fir
 
 ## The docs
 
-The docs need the `openapi` feature, which the [installation](../index.md#installation) turns on.
+The app above serves its docs because it asks for them: `.docs(DocsPaths::new().swagger_ui("/docs").redoc("/redoc"))` puts the schema at `/openapi.json`, Swagger UI at `/docs` and ReDoc at `/redoc`, FastAPI's paths.
+Unlike FastAPI, an app serves none of them until told to, so an API doesn't show its shape by accident; the pages also need the `docs-ui` feature, which the [installation](../index.md#installation) turns on.
+The other pages of the tutorial leave the line out of their snippets: add it to an app to see its docs, as their tests do.
+[Metadata and docs URLs](metadata.md#docs-urls) moves them.
+
 Go to [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 Swagger UI lists the one route, and "Try it out" sends a request to it from the page.
 [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc) shows the same routes through ReDoc.

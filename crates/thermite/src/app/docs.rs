@@ -1,4 +1,4 @@
-use thermite_core::{ApiServer, Contact, License, Tag};
+use thermite_core::{ApiServer, Contact, DocsPaths, License, Tag};
 
 use super::App;
 
@@ -75,45 +75,22 @@ impl App {
         self
     }
 
-    /// Serves the OpenAPI document at `path` in place of `/openapi.json`.
+    /// Serves the OpenAPI document, and the docs pages with `docs-ui`, at `paths`; without it the app serves none of them.
+    ///
+    /// The settings above describe the API in the document, and are kept, unused, while the
+    /// docs are off. The paths are checked when the app starts, which fails when one does not
+    /// start with `/` or holds `?`, `#`, whitespace or a non-ASCII character, when two share a
+    /// path, or when a `GET` or `HEAD` route has one of them as its fixed path; a route with a
+    /// parameter still answers its other paths.
+    ///
+    /// ```
+    /// use thermite::{App, DocsPaths};
+    ///
+    /// let app = App::new().title("Todos").docs(DocsPaths::new());
+    /// ```
     #[must_use]
-    pub fn openapi_path(mut self, path: impl Into<String>) -> Self {
-        self.openapi = self.openapi.openapi_path(path);
-        self
-    }
-
-    /// Serves Swagger UI at `path` in place of `/docs`.
-    #[must_use]
-    pub fn docs_path(mut self, path: impl Into<String>) -> Self {
-        self.openapi = self.openapi.docs_path(path);
-        self
-    }
-
-    /// Serves ReDoc at `path` in place of `/redoc`.
-    #[must_use]
-    pub fn redoc_path(mut self, path: impl Into<String>) -> Self {
-        self.openapi = self.openapi.redoc_path(path);
-        self
-    }
-
-    /// Serves no OpenAPI document, and so neither docs page, which both read it, like FastAPI's `openapi_url=None`.
-    #[must_use]
-    pub fn without_openapi(mut self) -> Self {
-        self.openapi = self.openapi.without_openapi();
-        self
-    }
-
-    /// Serves no Swagger UI, keeping the OpenAPI document and ReDoc, like FastAPI's `docs_url=None`.
-    #[must_use]
-    pub fn without_docs(mut self) -> Self {
-        self.openapi = self.openapi.without_docs();
-        self
-    }
-
-    /// Serves no ReDoc, keeping the OpenAPI document and Swagger UI, like FastAPI's `redoc_url=None`.
-    #[must_use]
-    pub fn without_redoc(mut self) -> Self {
-        self.openapi = self.openapi.without_redoc();
+    pub fn docs(mut self, paths: DocsPaths) -> Self {
+        self.docs_paths = Some(paths);
         self
     }
 }

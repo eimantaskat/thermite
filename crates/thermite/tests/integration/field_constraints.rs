@@ -7,6 +7,8 @@ use thermite::{App, Json, Model, Query, RouteError, SchemaLocation, StatusCode, 
 use thermite::{Header, Path};
 
 use crate::support::TestResult;
+#[cfg(all(feature = "openapi", feature = "regex"))]
+use crate::support::with_docs;
 
 #[derive(Serialize, Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -198,7 +200,7 @@ async fn documents_the_constraints_beside_each_type() -> TestResult {
     let app = App::new()
         .post("/items", create_item)?
         .get("/items/{item_id}", read_item)?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

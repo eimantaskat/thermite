@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use thermite::{App, Json, Model, Path, Query, Schema, StatusCode, TestClient, ToSchema};
 
 use crate::support::TestResult;
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Model)]
 #[serde(rename_all = "lowercase")]
@@ -155,7 +157,7 @@ async fn documents_enums_widths_maps_and_sets_as_pydantic_does() -> TestResult {
     let app = App::new()
         .get("/models/{model_name}", get_model)?
         .post("/inventory", inventory)?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

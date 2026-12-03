@@ -1,7 +1,7 @@
 # Metadata and docs URLs
 
 What `FastAPI(...)` takes for the docs, the title, a description, a contact and the rest, is set on the `App`.
-These settings, and the docs themselves, need the `openapi` feature, as [Cargo features](../advanced/features.md) explains:
+These settings and the document need the `openapi` feature, and the Swagger UI page below the `docs-ui` feature, as [Cargo features](../advanced/features.md) explains:
 
 ```rust
 {{#include ../../../docs_src/src/bin/metadata.rs:imports}}
@@ -82,14 +82,22 @@ A tag added again under the same name replaces the first, in its place, where Fa
 {{#include ../../../docs_src/src/bin/metadata.rs:urls}}
 ```
 
-`.openapi_path` moves the schema, and `.docs_path` moves Swagger UI, which reads the schema from its new path.
-Here Swagger UI is at `/documentation`, and `/docs` is a 404.
+`.docs` takes a [`DocsPaths`](../api/thermite/struct.DocsPaths.html), which says where each part is served; an app given none serves none of them.
+`DocsPaths::new()` puts the schema at `/openapi.json`, and `.openapi` moves it, like FastAPI's `openapi_url`.
+Each docs page is served only when named: `.swagger_ui` is FastAPI's `docs_url` and `.redoc` its `redoc_url`, and both read the schema from wherever it is.
+Here Swagger UI is at `/documentation`, reading `/api/v1/openapi.json`, and there is no ReDoc; `/docs` and `/redoc` are 404s.
+Leaving a page out is how FastAPI's `docs_url=None` and `redoc_url=None` are written, and leaving out `.docs` how `openapi_url=None` is.
 
-ReDoc, a second view of the same schema, is at `/redoc` unless `.redoc_path` moves it.
-`.without_redoc()` turns it off, as `redoc_url=None` does in FastAPI, and `.without_docs()` turns Swagger UI off, as `docs_url=None` does; each keeps the schema and the other page.
-`.without_openapi()` turns off all three, as `openapi_url=None` does, since the docs pages have nothing to read without the schema.
+The pages need the `docs-ui` feature, which builds Swagger UI and ReDoc into the app, so they load nothing from another site.
+Their files are served under each page's path, such as `/documentation/swagger-ui-bundle.<hash>.js`, and Swagger UI's OAuth2 login returns to `/documentation/oauth2-redirect`.
+The settings above, the title and the rest, describe the API in the schema; an app whose docs are off keeps them, unused.
 
-Two of the schema and the docs pages at the same path stop the app starting, and so does a `GET` route at one of their paths, which could never answer.
+Two of the schema, the pages and their files at the same path stop the app starting, and so does a `GET` or `HEAD` route whose fixed path is one of theirs, which could never answer; a route with a parameter, such as `/{page}`, still answers its other paths.
+A path holding `?`, `#`, whitespace or a non-ASCII character, which no request's path can match, stops it too.
+
+Swagger UI's `Content-Security-Policy` lets the page reach the app and the origins the schema names: its servers and the token, refresh and OpenID Connect URLs of its security schemes.
+An OpenID Connect provider's discovery document can name a token endpoint on another origin, as Google's does, and Swagger UI's login then can't reach it.
+The policy is not widened from what that document says, since it is fetched from elsewhere while the app runs.
 
 ## Testing it
 

@@ -6,7 +6,7 @@ You declare what a handler takes, and Thermite reads it from the request, valida
 ## Features
 
 - **Typed requests**: path and query parameters, headers, cookies, JSON bodies, forms and file uploads become Rust types. A request that doesn't fit is answered with FastAPI's 422 error body, which lists each problem with where it is.
-- **Automatic docs**: every app serves its OpenAPI schema at `/openapi.json`, Swagger UI at `/docs` and ReDoc at `/redoc`, built from the same types the handlers use.
+- **Automatic docs**: an app that turns them on serves its OpenAPI schema at `/openapi.json`, Swagger UI at `/docs` and ReDoc at `/redoc`, built from the same types the handlers use, with Swagger UI and ReDoc built in rather than loaded from a CDN.
 - **Dependencies**: values shared between handlers, such as the current user, are declared once and injected where they are asked for.
 - **Security**: API keys, HTTP Basic and bearer tokens, shown in the docs with their own "Authorize" button.
 - **The rest of an app**: routers, middleware (CORS and GZip come with it), background tasks, static files, streaming, server-sent events and WebSockets.
@@ -25,7 +25,7 @@ In the `Cargo.toml` of a new binary crate (`cargo new my-api`):
 ```toml
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-thermite = { git = "https://github.com/eimantaskat/thermite", features = ["openapi"] }
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["docs-ui"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]
@@ -33,7 +33,7 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["test-
 ```
 
 There are no releases yet: this follows `main`, which this guide is built from, and `cargo update -p thermite` brings a project up to it.
-Optional parts are features turned on beside it, as `openapi` is here: it serves the docs pages each page of the tutorial opens, and an app that serves no docs leaves it out. [Cargo features](advanced/features.md) lists them.
+Optional parts are features turned on beside it, as `docs-ui` is here: it builds in the docs pages the tutorial opens, with the OpenAPI document they read, and an app that serves no docs leaves it out. [Cargo features](advanced/features.md) lists them.
 The second `thermite` line turns on `test-client` for the tests only, since `[dev-dependencies]` are built for `cargo test` and not into the app: each page of the tutorial ends with tests that use it.
 
 Then go on to [First steps](tutorial/first-steps.md), or, new to Rust, start with [Rust types intro](learn/rust-types.md).

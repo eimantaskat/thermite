@@ -1,7 +1,8 @@
-use super::escape_html;
+use super::assets::REDOC_BUNDLE;
+use super::{escape_html, under};
 
-// FastAPI's ReDoc page, loaded from the same CDN
-pub(super) fn page(title: &str, openapi_path: &str) -> String {
+// FastAPI's ReDoc page with the bundle served beside it, without the Google Fonts its CSP refuses
+pub(super) fn page(title: &str, openapi_url: &str, page_url: &str) -> String {
     format!(
         r#"<!DOCTYPE html>
 <html>
@@ -10,27 +11,18 @@ pub(super) fn page(title: &str, openapi_path: &str) -> String {
 <!-- needed for adaptive design -->
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link href="https://fonts.googleapis.com/css?family=Montserrat:300,400,700|Roboto:300,400,700" rel="stylesheet">
-<!--
-ReDoc doesn't change outer page styles
--->
-<style>
-  body {{
-    margin: 0;
-    padding: 0;
-  }}
-</style>
 </head>
 <body>
 <noscript>
     ReDoc requires Javascript to function. Please enable it to browse the documentation.
 </noscript>
-<redoc spec-url="{url}"></redoc>
-<script src="https://cdn.jsdelivr.net/npm/redoc@2/bundles/redoc.standalone.js"> </script>
+<redoc spec-url="{openapi_url}"></redoc>
+<script src="{bundle}"> </script>
 </body>
 </html>"#,
         title = escape_html(title),
-        url = escape_html(openapi_path),
+        openapi_url = escape_html(openapi_url),
+        bundle = escape_html(&under(page_url, &REDOC_BUNDLE.file_name())),
     )
 }
 
@@ -39,16 +31,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn points_redoc_at_the_document() {
-        let page = page("Todos", "/api/openapi.json");
+    fn points_redoc_at_the_document_and_its_bundle() {
+        let page = page("Todos", "/api/openapi.json", "/api/redoc");
 
         assert!(page.contains("<title>Todos - ReDoc</title>"));
         assert!(page.contains(r#"<redoc spec-url="/api/openapi.json"></redoc>"#));
+        assert!(page.contains(&format!(
+            r#"<script src="/api/redoc/{}">"#,
+            REDOC_BUNDLE.file_name()
+        )));
+        assert!(!page.contains("<style>"));
     }
 
     #[test]
     fn escapes_the_title_and_the_path() {
-        let page = page("<Tom & Jerry>", "/\"><script>");
+        let page = page("<Tom & Jerry>", "/\"><script>", "/redoc");
 
         assert!(page.contains("<title>&lt;Tom &amp; Jerry&gt; - ReDoc</title>"));
         assert!(page.contains(r#"spec-url="/&quot;&gt;&lt;script&gt;""#));

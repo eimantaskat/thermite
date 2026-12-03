@@ -14,7 +14,7 @@ use thermite::{
     TestResponse,
 };
 
-use crate::support::{RunningServer, TestResult};
+use crate::support::{RunningServer, TestResult, with_docs};
 
 const LARGE: usize = 200 * 1024;
 
@@ -644,7 +644,7 @@ async fn routes_come_before_a_mount_at_the_root() -> TestResult {
         .mount("/", site.files().html(true))?
         .get("/api/items", || async { "items" })?
         .post("/hello.txt", || async { "posted" })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let route = client.get("/api/items").send().await?;
     let posted = client.post("/hello.txt").send().await?;
@@ -662,7 +662,7 @@ async fn routes_come_before_a_mount_at_the_root() -> TestResult {
     assert_eq!(header(&wrong_method, ALLOW), "GET, HEAD");
     assert_eq!(docs.status(), StatusCode::OK);
     // Swagger UI comes before the mount, which without the feature serves its own `docs/index.html`
-    if cfg!(feature = "openapi") {
+    if cfg!(feature = "docs-ui") {
         assert!(docs.text()?.contains("swagger-ui"));
     } else {
         assert_eq!(docs.text()?, "<h1>Docs</h1>");

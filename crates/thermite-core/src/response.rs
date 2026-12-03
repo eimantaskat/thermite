@@ -5,11 +5,12 @@ use std::error::Error;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::header::CONTENT_TYPE;
-use http::{HeaderValue, StatusCode};
+use http::header::{CONTENT_TYPE, IF_NONE_MATCH};
+use http::{HeaderMap, HeaderValue, StatusCode};
 
 use crate::body::Body;
 use crate::handler::Response;
+use crate::parse::decode_latin1;
 pub use redirect::{NotLocal, Redirect};
 pub use set_cookie::{InvalidCookie, SameSite, SetCookie};
 
@@ -30,6 +31,21 @@ pub(crate) fn allows_body(status: StatusCode) -> bool {
     !(status.is_informational()
         || status == StatusCode::NO_CONTENT
         || status == StatusCode::NOT_MODIFIED)
+}
+
+// whether the client holds `etag` by its If-None-Match, or `None` without one; a weak tag matches too
+pub(crate) fn matches_if_none_match(headers: &HeaderMap, etag: &str) -> Option<bool> {
+    let tags = headers
+        .get(IF_NONE_MATCH)
+        .map(|tags| decode_latin1(tags.as_bytes()))
+        .filter(|tags| !tags.is_empty())?;
+    Some(
+        tags.trim() == "*"
+            || tags.split(',').any(|tag| {
+                let tag = tag.trim();
+                tag.strip_prefix("W/").unwrap_or(tag) == etag
+            }),
+    )
 }
 
 pub(crate) fn internal_server_error() -> Response {

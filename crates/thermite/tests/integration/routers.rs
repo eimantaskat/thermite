@@ -5,6 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thermite::{App, Method, Model, Path, RouteError, Router, Server, ServerError, State};
 
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
@@ -75,7 +77,7 @@ async fn tags_operations_with_the_outer_router_tags_first() -> TestResult {
         .tag("shop")
         .tag("public")
         .include_router(items);
-    let server = RunningServer::start(App::new().include_router(shop)?).await?;
+    let server = RunningServer::start(with_docs(App::new().include_router(shop)?)).await?;
 
     let response = reqwest::get(server.url("/openapi.json")).await?;
     let document: Value = serde_json::from_str(&response.text().await?)?;

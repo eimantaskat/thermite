@@ -11,7 +11,7 @@ use http::Method;
 #[cfg(feature = "static-files")]
 use thermite_core::StaticFiles;
 #[cfg(feature = "openapi")]
-use thermite_core::{Docs, OpenApi, RequestValidationError};
+use thermite_core::{DocsPages, DocsPaths, OpenApi, RequestValidationError};
 use thermite_core::{
     InputLimits, Middleware, MiddlewareStack, Next, Pipeline, Request, RequestHandler, Response,
     RouteError, RouteUrls,
@@ -38,7 +38,8 @@ use crate::websocket::WebSocketHandler;
 /// Handlers are added with [`routes`](Self::routes) and the [`routes!`](crate::routes) macro,
 /// or by method with [`get`](Self::get) and the others; a [`Server`](crate::Server) serves the
 /// app, and a `TestClient`, with the `test-client` feature, tests it. With the `openapi`
-/// feature, its OpenAPI document is at `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`.
+/// feature, `docs` serves its OpenAPI document and, with `docs-ui`, the Swagger UI
+/// and ReDoc pages; an app serves none of them unless given their paths.
 ///
 /// ```
 /// use serde::Serialize;
@@ -79,10 +80,12 @@ pub struct App {
     exception_handlers: ExceptionHandlers,
     #[cfg(feature = "openapi")]
     openapi: OpenApi,
+    #[cfg(feature = "openapi")]
+    docs_paths: Option<DocsPaths>,
     dependencies: Vec<RouteDependency>,
     // built when the app starts, once every route is added
     #[cfg(feature = "openapi")]
-    docs: OnceCell<Docs>,
+    docs: OnceCell<DocsPages>,
     urls: OnceCell<RouteUrls>,
 }
 
@@ -489,7 +492,12 @@ impl RequestHandler for App {
     async fn startup(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
         #[cfg(feature = "openapi")]
         self.docs
-            .get_or_try_init(|| async { Docs::new(&self.openapi, &self.router) })
+            .get_or_try_init(|| async {
+                match &self.docs_paths {
+                    Some(paths) => DocsPages::new(&self.openapi, paths, &self.router),
+                    None => Ok(DocsPages::default()),
+                }
+            })
             .await?;
         self.urls.get_or_init(|| async { self.router.urls() }).await;
         Ok(self.lifespan.startup().await?)

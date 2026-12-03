@@ -18,7 +18,7 @@ use thermite::{
     TestClient, TestRequest, TrustedHostMiddleware,
 };
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 use schemes::{Bearer, Code, CookieKey, HeaderKey, OpenId, Password, QueryKey};
 
 const OK: StatusCode = StatusCode::OK;
@@ -166,7 +166,7 @@ async fn every_response_type_answers_what_the_docs_list_for_it() -> TestResult {
         .get("/result/{id}", |Path(id): Path<Id>| async move {
             if id.id == 0 { Err(Missing) } else { Ok(item()) }
         })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     check_listed(
         &client,
@@ -218,7 +218,7 @@ async fn every_extractor_rejects_with_a_status_the_docs_list() -> TestResult {
         .get("/basic", |Basic(credentials): Basic| async move {
             credentials.username
         })?;
-    let client = TestClient::start(app).await?.with_body_limit(64);
+    let client = TestClient::start(with_docs(app)).await?.with_body_limit(64);
 
     check_listed(
         &client,
@@ -366,7 +366,7 @@ async fn authenticates<Scheme: SecurityScheme + FromRequest + 'static>(
         .get("/optional", |scheme: Option<Scheme>| async move {
             if scheme.is_some() { "in" } else { "anonymous" }
         })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let refused = client.get("/required").send().await?;
     let admitted = match header {

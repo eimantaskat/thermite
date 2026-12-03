@@ -68,7 +68,7 @@ What changes on the way:
 | `summary=`, `description=`, `terms_of_service=` | `.summary(...)`, `.description(...)`, `.terms_of_service(...)` (needs `openapi`) |
 | `contact={...}`, `license_info={...}` | `.contact(Contact::new().name(...))`, `.license(License::spdx(name, identifier))` (needs `openapi`) |
 | `openapi_tags=[{"name": ..., "description": ...}]` | `.tag(Tag::new(name).description(...))`, once per tag (needs `openapi`) |
-| `docs_url=`, `redoc_url=`, `openapi_url=` | `.docs_path(...)`, `.redoc_path(...)`, `.openapi_path(...)`, or `.without_docs()`, `.without_redoc()`, `.without_openapi()` for `None` (needs `openapi`) |
+| `docs_url=`, `redoc_url=`, `openapi_url=` | `.docs(DocsPaths::new().openapi(...).swagger_ui(...).redoc(...))`, [Docs URLs](../tutorial/metadata.md#docs-urls); `None` is leaving the page out, and leaving out `.docs` serves none (needs `openapi`, and `docs-ui` for the pages) |
 | `APIRouter(prefix=..., tags=[...])` | `Router::new().prefix(...).tag(...)`, [Bigger applications](../tutorial/bigger-applications.md) |
 | `app.include_router(router)` | `App::include_router(router)?` |
 | `uvicorn main:app` | `Server::bind(address).await?.serve(app).await?`, [Server settings](../advanced/server-settings.md) |

@@ -7,6 +7,8 @@ use thermite::{
     App, Form, Json, Model, RouteError, StatusCode, TestClient, TestMultipart, UploadFile,
 };
 
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Deserialize, Model)]
@@ -161,7 +163,7 @@ async fn a_form_of_text_reads_a_multipart_body_too() -> TestResult {
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_a_form_holding_files_as_multipart() -> TestResult {
-    let client = TestClient::start(upload_app()?).await?;
+    let client = TestClient::start(with_docs(upload_app()?)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

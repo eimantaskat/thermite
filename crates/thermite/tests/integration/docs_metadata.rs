@@ -1,14 +1,17 @@
 use serde::Serialize;
 use serde_json::json;
+#[cfg(feature = "docs-ui")]
 use thermite::http::header::CONTENT_TYPE;
 #[cfg(feature = "websocket")]
 use thermite::websocket;
 use thermite::{
-    App, Contact, ExternalDocs, Json, License, Method, Model, Route, Router, StatusCode, Tag,
-    TestClient, Value, get, post, routes,
+    App, Contact, ExternalDocs, Json, License, Method, Model, Route, Router, Tag, TestClient,
+    Value, get, post, routes,
 };
+#[cfg(feature = "docs-ui")]
+use thermite::{DocsPaths, StatusCode};
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 #[derive(Serialize, Model)]
 #[model(unknown_fields = "ignore")]
@@ -83,7 +86,7 @@ fn app() -> App {
 }
 
 async fn openapi(app: App) -> Result<Value, Box<dyn std::error::Error>> {
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
     let openapi = client.get("/openapi.json").send().await?.json()?;
     client.stop().await;
     Ok(openapi)
@@ -159,7 +162,7 @@ async fn marks_a_deprecated_handler_and_leaves_out_a_hidden_one_while_serving_bo
     let app = app().routes(routes![read_elements, hidden])?;
     #[cfg(feature = "websocket")]
     let app = app.routes(routes![chat])?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let openapi: Value = client.get("/openapi.json").send().await?.json()?;
     let elements = client.get("/elements").send().await?;
@@ -213,28 +216,31 @@ async fn a_route_built_by_hand_takes_the_same_settings() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "docs-ui")]
 #[tokio::test]
-async fn serves_redoc_beside_swagger_ui_unless_turned_off() -> TestResult {
-    let client = TestClient::start(App::new().title("Todos")).await?;
-    let moved = TestClient::start(App::new().redoc_path("/reference").without_docs()).await?;
-    let without = TestClient::start(App::new().without_redoc()).await?;
+async fn serves_each_docs_page_only_where_named() -> TestResult {
+    let both = TestClient::start(
+        App::new()
+            .title("Todos")
+            .docs(DocsPaths::new().swagger_ui("/docs").redoc("/redoc")),
+    )
+    .await?;
+    let redoc_only =
+        TestClient::start(App::new().docs(DocsPaths::new().redoc("/reference"))).await?;
 
-    let redoc = client.get("/redoc").send().await?;
-    let moved_redoc = moved.get("/reference").send().await?;
-    let moved_docs = moved.get("/docs").send().await?;
-    let turned_off = without.get("/redoc").send().await?;
-    let kept_docs = without.get("/docs").send().await?;
+    let redoc = both.get("/redoc").send().await?;
+    let moved_redoc = redoc_only.get("/reference").send().await?;
+    let no_swagger_ui = redoc_only.get("/docs").send().await?;
+    let no_default_redoc = redoc_only.get("/redoc").send().await?;
 
     assert_eq!(redoc.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
     let page = redoc.text()?;
     assert!(page.contains("<title>Todos - ReDoc</title>"));
     assert!(page.contains(r#"<redoc spec-url="/openapi.json"></redoc>"#));
     assert_eq!(moved_redoc.status(), StatusCode::OK);
-    assert_eq!(moved_docs.status(), StatusCode::NOT_FOUND);
-    assert_eq!(turned_off.status(), StatusCode::NOT_FOUND);
-    assert_eq!(kept_docs.status(), StatusCode::OK);
-    client.stop().await;
-    moved.stop().await;
-    without.stop().await;
+    assert_eq!(no_swagger_ui.status(), StatusCode::NOT_FOUND);
+    assert_eq!(no_default_redoc.status(), StatusCode::NOT_FOUND);
+    both.stop().await;
+    redoc_only.stop().await;
     Ok(())
 }

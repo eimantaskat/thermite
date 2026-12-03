@@ -9,6 +9,8 @@ services:
     environment:
       # the host the Caddyfile answers for, which Caddy passes on in the Host header
       ALLOWED_HOSTS: localhost
+      # the docs pages, which a deployment that keeps its API's shape to itself leaves off
+      SERVE_DOCS: "true"
     volumes:
       - data:/data
     restart: unless-stopped

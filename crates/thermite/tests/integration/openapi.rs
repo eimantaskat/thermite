@@ -3,13 +3,15 @@ use std::future::{Future, ready};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thermite::http::header::CONTENT_TYPE;
+#[cfg(feature = "docs-ui")]
+use thermite::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, ETAG, IF_NONE_MATCH};
 use thermite::{
-    App, Dependency, Depends, Field, Handler, Header, IntoResponse, Json, Method, Model,
+    App, Dependency, Depends, DocsPaths, Field, Handler, Header, IntoResponse, Json, Method, Model,
     ModelMismatch, OpenApiError, Path, Query, RequestInfo, RequestValidationError, Response,
     ResponseDescription, Server, ServerError, StatusCode, ToSchema, Value,
 };
 
-use crate::support::{RunningServer, TestResult};
+use crate::support::{RunningServer, TestResult, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -163,7 +165,7 @@ async fn documents_the_routes_in_registration_order_as_fastapi_does() -> TestRes
         .post("/items", create_item)?
         .get("/", || async { "home" })?
         .delete("/items/{item_id}", |_: Path<ItemPath>| async {})?;
-    let server = RunningServer::start(app).await?;
+    let server = RunningServer::start(with_docs(app)).await?;
 
     let document = document(&server).await?;
     server.stop().await?;
@@ -342,7 +344,8 @@ async fn read_tag(_: Depends<Owner>, Path(path): Path<ItemPath>) -> Result<Json<
 
 #[tokio::test]
 async fn documents_what_the_types_of_a_route_answer() -> TestResult {
-    let server = RunningServer::start(App::new().get("/tags/{item_id}", read_tag)?).await?;
+    let server =
+        RunningServer::start(with_docs(App::new().get("/tags/{item_id}", read_tag)?)).await?;
     let client = reqwest::Client::new();
     let mut statuses = Vec::new();
     for (path, token) in [
@@ -389,7 +392,7 @@ async fn documents_what_the_types_of_a_route_answer() -> TestResult {
 
 #[tokio::test]
 async fn an_app_without_inputs_documents_no_validation_errors() -> TestResult {
-    let server = RunningServer::start(App::new().get("/", || async {})?).await?;
+    let server = RunningServer::start(with_docs(App::new().get("/", || async {})?)).await?;
 
     let document = document(&server).await?;
     server.stop().await?;
@@ -398,57 +401,132 @@ async fn an_app_without_inputs_documents_no_validation_errors() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "docs-ui")]
 #[tokio::test]
 async fn serves_swagger_ui_pointing_at_the_document() -> TestResult {
-    let app = App::new()
-        .title("Todos")
-        .version("2.1.0")
-        .openapi_path("/api/openapi.json")
-        .docs_path("/swagger");
+    let app = App::new().title("Todos").version("2.1.0").docs(
+        DocsPaths::new()
+            .openapi("/api/openapi.json")
+            .swagger_ui("/swagger"),
+    );
     let server = RunningServer::start(app).await?;
 
     let page = fetch(&server, "/swagger").await?;
     let content_type = page.headers()[CONTENT_TYPE].clone();
+    let policy = page.headers()[CONTENT_SECURITY_POLICY].clone();
     let html = page.text().await?;
     let document: Value =
         serde_json::from_str(&fetch(&server, "/api/openapi.json").await?.text().await?)?;
     let default_paths = [
         fetch(&server, "/docs").await?.status(),
+        fetch(&server, "/redoc").await?.status(),
         fetch(&server, "/openapi.json").await?.status(),
     ];
     server.stop().await?;
 
     assert_eq!(content_type, "text/html; charset=utf-8");
+    assert_eq!(
+        policy,
+        "default-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' data:; connect-src 'self'"
+    );
     assert!(html.contains("<title>Todos - Swagger UI</title>"));
-    assert!(html.contains(r#"url: "/api/openapi.json","#));
+    assert!(html.contains(r#"data-openapi-url="/api/openapi.json""#));
     assert_eq!(
         document["info"],
         json!({"title": "Todos", "version": "2.1.0"})
     );
+    assert_eq!(default_paths, [StatusCode::NOT_FOUND; 3]);
+    Ok(())
+}
+
+#[cfg(feature = "docs-ui")]
+#[tokio::test]
+async fn serves_the_files_a_page_loads_with_a_long_cache_and_an_etag() -> TestResult {
+    let server = RunningServer::start(with_docs(App::new())).await?;
+    let client = reqwest::Client::new();
+
+    let html = fetch(&server, "/docs").await?.text().await?;
+    let bundle = html
+        .split('"')
+        .find(|part| part.starts_with("/docs/swagger-ui-bundle."))
+        .ok_or("no bundle in the page")?
+        .to_owned();
+    let file = client.get(server.url(&bundle)).send().await?;
+    let etag = file.headers()[ETAG].clone();
+    let cache = file.headers()[CACHE_CONTROL].clone();
+    let length = file.bytes().await?.len();
+    let again = client
+        .get(server.url(&bundle))
+        .header(IF_NONE_MATCH, etag.clone())
+        .send()
+        .await?;
+    let redirect = fetch(&server, "/docs/oauth2-redirect").await?;
+    let redirect_policy = redirect.headers()[CONTENT_SECURITY_POLICY].clone();
+    let redoc_policy = fetch(&server, "/redoc").await?.headers()[CONTENT_SECURITY_POLICY].clone();
+    let notice = fetch(&server, "/docs/NOTICE").await?.text().await?;
+    server.stop().await?;
+
+    assert_eq!(cache, "public, max-age=31536000, immutable");
+    assert!(length > 1_000_000);
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(again.headers()[ETAG], etag);
     assert_eq!(
-        default_paths,
-        [StatusCode::NOT_FOUND, StatusCode::NOT_FOUND]
+        redirect_policy,
+        "default-src 'self'; object-src 'none'; base-uri 'none'"
     );
+    assert!(redoc_policy.to_str()?.starts_with("default-src 'self'"));
+    assert!(notice.contains("SmartBear Software"));
+    Ok(())
+}
+
+#[cfg(feature = "docs-ui")]
+#[tokio::test]
+async fn answers_head_for_a_file_with_its_etag_and_no_body() -> TestResult {
+    let server = RunningServer::start(with_docs(App::new())).await?;
+    let client = reqwest::Client::new();
+
+    let html = fetch(&server, "/redoc").await?.text().await?;
+    let bundle = html
+        .split('"')
+        .find(|part| part.starts_with("/redoc/redoc.standalone."))
+        .ok_or("no bundle in the page")?
+        .to_owned();
+    let get = client.get(server.url(&bundle)).send().await?;
+    let get_etag = get.headers()[ETAG].clone();
+    let head = client.head(server.url(&bundle)).send().await?;
+    let status = head.status();
+    let head_etag = head.headers()[ETAG].clone();
+    let body = head.bytes().await?;
+    server.stop().await?;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(head_etag, get_etag);
+    assert!(head_etag.to_str()?.starts_with('"'));
+    assert!(body.is_empty());
     Ok(())
 }
 
 #[tokio::test]
-async fn the_docs_and_the_document_can_be_turned_off() -> TestResult {
-    let without_docs = RunningServer::start(App::new().without_docs()).await?;
-    let without_openapi = RunningServer::start(App::new().without_openapi()).await?;
+async fn serves_nothing_until_the_docs_are_turned_on() -> TestResult {
+    let off = RunningServer::start(App::new().title("Todos")).await?;
+    let document_only = RunningServer::start(App::new().docs(DocsPaths::new())).await?;
 
     let statuses = [
-        fetch(&without_docs, "/docs").await?.status(),
-        fetch(&without_docs, "/openapi.json").await?.status(),
-        fetch(&without_openapi, "/docs").await?.status(),
-        fetch(&without_openapi, "/openapi.json").await?.status(),
+        fetch(&off, "/openapi.json").await?.status(),
+        fetch(&off, "/docs").await?.status(),
+        fetch(&off, "/redoc").await?.status(),
+        fetch(&document_only, "/openapi.json").await?.status(),
+        fetch(&document_only, "/docs").await?.status(),
+        fetch(&document_only, "/redoc").await?.status(),
     ];
-    without_docs.stop().await?;
-    without_openapi.stop().await?;
+    off.stop().await?;
+    document_only.stop().await?;
 
     assert_eq!(
         statuses,
         [
+            StatusCode::NOT_FOUND,
+            StatusCode::NOT_FOUND,
             StatusCode::NOT_FOUND,
             StatusCode::OK,
             StatusCode::NOT_FOUND,
@@ -461,7 +539,7 @@ async fn the_docs_and_the_document_can_be_turned_off() -> TestResult {
 #[tokio::test]
 async fn the_docs_answer_get_and_head_and_leave_other_methods_to_the_routes() -> TestResult {
     let app = App::new().post("/docs", || async { "posted" })?;
-    let server = RunningServer::start(app).await?;
+    let server = RunningServer::start(with_docs(app)).await?;
     let client = reqwest::Client::new();
 
     let head = client.head(server.url("/openapi.json")).send().await?;
@@ -483,7 +561,7 @@ async fn starts_nothing_when_two_different_models_share_a_name() -> TestResult {
 
     let outcome = Server::bind("127.0.0.1:0")
         .await?
-        .serve_with_shutdown(app, || ready(()))
+        .serve_with_shutdown(with_docs(app), || ready(()))
         .await;
 
     let Err(ServerError::Startup(error)) = outcome else {
@@ -505,12 +583,12 @@ async fn starts_nothing_when_two_different_models_share_a_name() -> TestResult {
 }
 
 #[tokio::test]
-async fn starts_nothing_when_a_get_route_sits_on_a_docs_path() -> TestResult {
-    let app = App::new().get("/docs", || async { "mine" })?;
+async fn starts_nothing_when_a_get_route_sits_on_the_document_path() -> TestResult {
+    let app = App::new().get("/openapi.json", || async { "mine" })?;
 
     let outcome = Server::bind("127.0.0.1:0")
         .await?
-        .serve_with_shutdown(app, || ready(()))
+        .serve_with_shutdown(with_docs(app), || ready(()))
         .await;
 
     let Err(ServerError::Startup(error)) = outcome else {
@@ -518,7 +596,7 @@ async fn starts_nothing_when_a_get_route_sits_on_a_docs_path() -> TestResult {
     };
     assert_eq!(
         error.to_string(),
-        "the route `GET /docs` can never run, because the docs answer there"
+        "the route `GET /openapi.json` can never run, because the docs answer there"
     );
     Ok(())
 }
@@ -553,7 +631,8 @@ async fn documents_responses_added_by_hand_to_a_route_that_still_runs() -> TestR
     let handler = read_thing
         .response_with_body::<Tag>(StatusCode::OK, "The tag")
         .response(StatusCode::NOT_FOUND, "Tag not found");
-    let server = RunningServer::start(App::new().get("/things/{item_id}", handler)?).await?;
+    let server =
+        RunningServer::start(with_docs(App::new().get("/things/{item_id}", handler)?)).await?;
 
     let found = fetch(&server, "/things/1").await?.text().await?;
     let missing = fetch(&server, "/things/2").await?.status();
@@ -593,7 +672,7 @@ async fn documents_the_success_of_a_route_status_at_that_status() -> TestResult 
                 .response(StatusCode::NOT_FOUND, "Tag not found"),
         )?
         .put("/text", (|| async { "set" }).status(StatusCode::ACCEPTED))?;
-    let server = RunningServer::start(app).await?;
+    let server = RunningServer::start(with_docs(app)).await?;
     let client = reqwest::Client::new();
 
     let invalid = client
@@ -667,7 +746,7 @@ async fn the_latest_validation_error_handler_replaces_the_422_in_the_docs() -> T
             BadInput(error.to_string())
         })
         .post("/items", create_item)?;
-    let server = RunningServer::start(app).await?;
+    let server = RunningServer::start(with_docs(app)).await?;
 
     let status = reqwest::Client::new()
         .post(server.url("/items"))
@@ -698,5 +777,73 @@ async fn the_latest_validation_error_handler_replaces_the_422_in_the_docs() -> T
         })
     );
     assert_eq!(schemas, ["Item", "Problem", "Tag"]);
+    Ok(())
+}
+
+async fn startup_error(app: App) -> Result<OpenApiError, Box<dyn std::error::Error>> {
+    let outcome = Server::bind("127.0.0.1:0")
+        .await?
+        .serve_with_shutdown(app, || ready(()))
+        .await;
+    let Err(ServerError::Startup(error)) = outcome else {
+        return Err(format!("unexpected outcome: {outcome:?}").into());
+    };
+    Ok(error
+        .downcast_ref::<OpenApiError>()
+        .ok_or("not an OpenApiError")?
+        .clone())
+}
+
+#[tokio::test]
+async fn starts_nothing_when_a_docs_path_can_never_match() -> TestResult {
+    let error =
+        startup_error(App::new().docs(DocsPaths::new().openapi("/openapi.json?v=1"))).await?;
+
+    assert_eq!(
+        error,
+        OpenApiError::UnmatchablePath {
+            path: "/openapi.json?v=1".to_owned()
+        }
+    );
+    Ok(())
+}
+
+#[cfg(feature = "docs-ui")]
+#[tokio::test]
+async fn starts_nothing_when_swagger_ui_would_reach_a_non_ascii_host() -> TestResult {
+    let app = App::new()
+        .server(thermite::ApiServer::new("https://bücher.example"))
+        .docs(DocsPaths::new().swagger_ui("/docs"));
+
+    let error = startup_error(app).await?;
+
+    assert_eq!(
+        error,
+        OpenApiError::UnreachableUrl {
+            url: "https://bücher.example".to_owned(),
+            problem: thermite::UrlProblem::NonAsciiHost
+        }
+    );
+    assert!(error.to_string().contains("punycode"));
+    Ok(())
+}
+
+#[cfg(feature = "docs-ui")]
+#[tokio::test]
+async fn lists_a_templated_server_without_letting_swagger_ui_reach_it() -> TestResult {
+    let app = App::new()
+        .server(thermite::ApiServer::new("https://{region}.example.com"))
+        .docs(DocsPaths::new().swagger_ui("/docs"));
+    let server = RunningServer::start(app).await?;
+
+    let policy = fetch(&server, "/docs").await?.headers()[CONTENT_SECURITY_POLICY].clone();
+    let document = document(&server).await?;
+    server.stop().await?;
+
+    assert!(policy.to_str()?.ends_with("connect-src 'self'"));
+    assert_eq!(
+        document["servers"],
+        json!([{ "url": "https://{region}.example.com" }])
+    );
     Ok(())
 }

@@ -41,9 +41,11 @@
 //! - `gzip`: `GZipMiddleware`
 //! - `multipart`: forms sent as `multipart/form-data`, and `UploadFile` fields in them; without
 //!   it a `Form` reads only an urlencoded body, and adding a route whose form takes a file fails
-//! - `openapi`: the OpenAPI document at `/openapi.json`, Swagger UI at `/docs` and ReDoc at
-//!   `/redoc`, and the app's settings for them, such as `App::title`; routes keep their
-//!   summaries, tags and descriptions without it, which only the document shows
+//! - `docs-ui`: the Swagger UI and ReDoc pages, built in with their files, served where
+//!   `DocsPaths` names them; turns on `openapi`
+//! - `openapi`: the OpenAPI document, served once `App::docs` is given its path, and the app's
+//!   settings for it, such as `App::title`; routes keep their summaries, tags and descriptions
+//!   without it, which only the document shows
 //! - `regex`: a field's `pattern`, as `#[model(pattern = "^[a-z]+$")]` or [`Schema::pattern`];
 //!   without it the derive refuses one and adding a route with one fails. [`Schema::exact`]
 //!   needs no feature
@@ -146,7 +148,9 @@ pub use thermite_core::{
     read_bearer_token,
 };
 #[cfg(feature = "openapi")]
-pub use thermite_core::{ApiServer, Contact, ExternalDocs, License, OpenApiError, Tag};
+pub use thermite_core::{
+    ApiServer, Contact, DocsPaths, ExternalDocs, License, OpenApiError, Tag, UrlProblem,
+};
 #[cfg(feature = "websocket")]
 pub use thermite_core::{
     CloseCode, InvalidOrigin, Message, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins,

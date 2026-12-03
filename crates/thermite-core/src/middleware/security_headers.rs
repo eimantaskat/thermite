@@ -12,7 +12,8 @@ use crate::handler::{Request, Response};
 /// other middleware, it runs first and so reaches every answer they and the app give. Answers
 /// the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or
 /// 503 when a timeout runs out, or the 500 for a handler that panicked. It sends no
-/// `Strict-Transport-Security`, which [`HttpsRedirectMiddleware::hsts`](crate::HttpsRedirectMiddleware::hsts) does.
+/// `Strict-Transport-Security`, which [`HttpsRedirectMiddleware::hsts`](crate::HttpsRedirectMiddleware::hsts) does,
+/// and no `Content-Security-Policy`, which the docs pages send their own of and it keeps.
 ///
 /// ```
 /// use thermite_core::{FrameOptions, ReferrerPolicy, SecurityHeadersMiddleware};

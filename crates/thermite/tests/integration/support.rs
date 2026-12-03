@@ -10,12 +10,33 @@ use tokio::time::timeout;
 
 pub type TestResult = Result<(), Box<dyn Error>>;
 
-// what the document and the docs pages answer, which only the `openapi` feature serves
+// what the document answers once the docs are on, which only the `openapi` feature serves
 pub const DOCS_STATUS: StatusCode = if cfg!(feature = "openapi") {
     StatusCode::OK
 } else {
     StatusCode::NOT_FOUND
 };
+
+// what a docs page answers once named, which only the `docs-ui` feature serves
+#[cfg(feature = "websocket")]
+pub const PAGE_STATUS: StatusCode = if cfg!(feature = "docs-ui") {
+    StatusCode::OK
+} else {
+    StatusCode::NOT_FOUND
+};
+
+// FastAPI's docs: the document at /openapi.json and, with `docs-ui`, Swagger UI at /docs and ReDoc at /redoc
+pub fn with_docs(app: App) -> App {
+    #[cfg(feature = "docs-ui")]
+    let app = app.docs(
+        thermite::DocsPaths::new()
+            .swagger_ui("/docs")
+            .redoc("/redoc"),
+    );
+    #[cfg(all(feature = "openapi", not(feature = "docs-ui")))]
+    let app = app.docs(thermite::DocsPaths::new());
+    app
+}
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 

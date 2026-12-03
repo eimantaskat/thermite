@@ -97,13 +97,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 // ANCHOR: test
 #[cfg(test)]
 mod tests {
-    use thermite::{StatusCode, TestClient, Value};
+    use thermite::{DocsPaths, StatusCode, TestClient, Value};
 
     use super::*;
 
     #[tokio::test]
     async fn documents_each_route_as_its_settings_say() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let openapi: Value = client.get("/openapi.json").send().await?.json()?;
         let health = client.get("/health").send().await?;
@@ -127,13 +127,13 @@ mod tests {
 #[cfg(test)]
 mod shown_tests {
     use serde_json::json;
-    use thermite::{TestClient, Value};
+    use thermite::{DocsPaths, TestClient, Value};
 
     use super::*;
 
     #[tokio::test]
     async fn shows_the_doc_comment_and_the_settings() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 

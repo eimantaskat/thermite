@@ -4,11 +4,11 @@
 It is the small counterpart of FastAPI's [full-stack template](https://github.com/fastapi/full-stack-fastapi-template), without the frontend: users sign up, log in and keep a list of items that only they can see.
 
 ```console
-cargo run -p full-app
+SERVE_DOCS=true cargo run -p full-app
 ```
 
 serves it on `http://127.0.0.1:8000`, with its docs at `/docs` and the database in `app.db` in the current directory.
-The docs are there because its `Cargo.toml` turns on Thermite's `openapi` feature, as an app serving no docs would not.
+The docs are there because `SERVE_DOCS` is `true`, which `app` reads to call `.docs(...)`, and because its `Cargo.toml` turns on Thermite's `docs-ui` feature; without the variable the app serves no docs, as a deployment keeping its API's shape to itself would want. Only `true` and `false` are read, and any other value stops the app starting, naming the variable.
 
 ## Layout
 
@@ -56,7 +56,7 @@ The app is a library with a small `main`, so tests build the same app with `app(
 ```
 
 The settings go into state, where the database and the login handler read them, and each module gives a `Router` with its prefix and tag.
-The app answers only the hosts in `ALLOWED_HOSTS` and adds the security headers to its answers, as [In production](deployment/index.md#in-production) explains.
+The app answers only the hosts in `ALLOWED_HOSTS` and adds the security headers to its answers, as [In production](deployment/index.md#in-production) explains, and serves its docs pages only when `SERVE_DOCS` is `true`; `compose.yaml` sets it, for trying the app on your own machine.
 
 ## The database
 

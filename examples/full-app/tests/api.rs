@@ -446,7 +446,7 @@ async fn does_not_start_when_the_database_cannot_be_opened() -> TestResult {
 
 #[tokio::test]
 async fn the_docs_list_every_route_with_its_security() -> TestResult {
-    let client = start(&[]).await?;
+    let client = start(&[("SERVE_DOCS", "true")]).await?;
 
     let schema: Value = client.get("/openapi.json").send().await?.json()?;
 
@@ -500,6 +500,28 @@ async fn answers_only_the_hosts_it_is_told_to_serve() -> TestResult {
     assert_eq!(other.status(), StatusCode::BAD_REQUEST);
     assert_eq!(other.text()?, "Invalid host header");
     client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn serves_no_docs_unless_asked_to() -> TestResult {
+    let off = start(&[]).await?;
+    let on = start(&[("SERVE_DOCS", "true")]).await?;
+
+    for path in ["/openapi.json", "/docs", "/redoc"] {
+        assert_eq!(
+            off.get(path).send().await?.status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+        assert_eq!(
+            on.get(path).send().await?.status(),
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    off.stop().await;
+    on.stop().await;
     Ok(())
 }
 

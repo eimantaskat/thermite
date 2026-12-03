@@ -7,7 +7,7 @@ use thermite::{
     get, head, options, patch, post, put, routes, trace,
 };
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -144,7 +144,7 @@ async fn a_router_nests_the_routes_under_its_prefix_and_tags() -> TestResult {
         .prefix("/v1")
         .tag("items")
         .routes(routes![read_item, admin::reset]);
-    let client = TestClient::start(App::new().include_router(items)?).await?;
+    let client = TestClient::start(with_docs(App::new().include_router(items)?)).await?;
 
     let item = client.get("/v1/items/7").send().await?;
     let reset = client.post("/v1/reset").send().await?;
@@ -283,7 +283,7 @@ async fn answers_returned_data_with_the_status_the_attribute_gives() -> TestResu
 #[tokio::test]
 async fn documents_the_status_and_responses_the_attribute_lists() -> TestResult {
     let app = App::new().routes(routes![create_item, delete_item, list_items])?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
     client.stop().await;

@@ -19,6 +19,10 @@ pub struct ApiServer {
 
 impl ApiServer {
     /// A server at `url`, a whole URL or a path relative to where the document is served.
+    ///
+    /// With Swagger UI served, a whole URL must be `http` or `https` with a plain host, or the
+    /// app does not start. One with a `{variable}` in its host is listed, but Swagger UI is not
+    /// allowed to reach it, since its origin is only known once filled in.
     #[must_use]
     pub fn new(url: impl Into<String>) -> Self {
         Self {

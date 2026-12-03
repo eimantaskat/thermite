@@ -15,6 +15,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 # a schema for chrono's dates and times, and for UUIDs, in models
 chrono = ["dep:chrono"]
 uuid = ["dep:uuid"]
+# the Swagger UI and ReDoc pages, built in, which read the OpenAPI document
+docs-ui = ["thermite-core/docs-ui", "openapi"]
 # GZipMiddleware
 gzip = ["thermite-core/gzip"]
 # multipart forms and the files they hold, read with multer

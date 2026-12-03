@@ -34,7 +34,7 @@ With it, a request for `/app` answers:
 The prefix also goes in front of the URLs the app writes:
 
 - `base_url` and `url_for` on [`RequestInfo`](using-request-directly.md) give `http://example.com/api/v1/...`.
-- Swagger UI at `/docs`, reached as `/api/v1/docs`, loads the document from `/api/v1/openapi.json`, and so does ReDoc.
+- Swagger UI at `/docs`, reached as `/api/v1/docs`, loads its files from `/api/v1/docs/...` and the document from `/api/v1/openapi.json`, and so does ReDoc. Each root path's pages are built once, on its first request.
 - The document lists `/api/v1` first among its `servers`, so "Try it out" sends its requests through the gateway.
 
 The routes still match the path the gateway sends, so `/api/v1/app` sent straight to the app answers 404.
@@ -47,6 +47,9 @@ In nginx, `proxy_pass http://app:8000/;` with a `/` after the address strips the
 ```
 
 `App::server` adds an entry to the document's `servers`, FastAPI's `servers=[...]`, and Swagger UI offers each in a menu above the routes; like the document, it needs the `openapi` feature.
+Swagger UI's `Content-Security-Policy` lets "Try it out" reach each server's origin, here `https://stag.example.com` and `https://prod.example.com`, and no other.
+A server whose host holds a `{variable}`, such as `https://{region}.example.com`, is valid OpenAPI and is listed, but its origin is only known once filled in, so it is left out of the policy and "Try it out" can't reach it.
+Any other whole URL must be plain `http` or `https`: one with a user name, a percent-encoded host or a non-ASCII host, which has to be written in punycode, stops the app starting with `OpenApiError::UnreachableUrl`, naming the URL and why.
 The root path is put first, unless one of the servers already has its URL; `App::without_root_path_in_servers()` leaves it out, as `root_path_in_servers=False` does.
 
 ## The client's address and scheme

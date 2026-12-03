@@ -134,13 +134,13 @@ mod tests {
 // the page shows these answers as they are
 #[cfg(test)]
 mod shown_tests {
-    use thermite::{ServerError, TestClient};
+    use thermite::{DocsPaths, ServerError, TestClient};
 
     use super::*;
 
     #[tokio::test]
     async fn the_docs_need_no_token() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new().swagger_ui("/docs"))).await?;
 
         let docs = client.get("/docs").send().await?;
 

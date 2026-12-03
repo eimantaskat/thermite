@@ -2,7 +2,7 @@ use thermite::http::header::AUTHORIZATION;
 use thermite::http::{HeaderName, HeaderValue};
 use thermite::{App, IntoResponse, Middleware, Next, Request, Response, StatusCode};
 
-use crate::support::{DOCS_STATUS, RunningServer, TestResult};
+use crate::support::{DOCS_STATUS, RunningServer, TestResult, with_docs};
 
 const SEEN_BY: HeaderName = HeaderName::from_static("x-seen-by");
 
@@ -20,7 +20,7 @@ async fn a_function_middleware_wraps_routes_404s_and_the_docs() -> TestResult {
     let app = App::new()
         .middleware(mark_response)
         .get("/items", || async { "items" })?;
-    let server = RunningServer::start(app).await?;
+    let server = RunningServer::start(with_docs(app)).await?;
 
     for (path, status) in [
         ("/items", StatusCode::OK),

@@ -5,6 +5,8 @@ use thermite::{App, Json, Model, Query, StatusCode, TestClient};
 use uuid::Uuid;
 
 use crate::support::TestResult;
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 
 #[derive(Serialize, Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -188,7 +190,7 @@ async fn answers_pydantic_errors_for_dates_and_uuids() -> TestResult {
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_dates_and_uuids_with_their_formats() -> TestResult {
-    let client = TestClient::start(App::new().post("/bookings", book)?).await?;
+    let client = TestClient::start(with_docs(App::new().post("/bookings", book)?)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

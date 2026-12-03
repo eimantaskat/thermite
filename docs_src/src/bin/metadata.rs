@@ -1,7 +1,9 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use thermite::{App, Contact, ExternalDocs, License, RouteError, Router, Server, Tag, get, routes};
+use thermite::{
+    App, Contact, DocsPaths, ExternalDocs, License, RouteError, Router, Server, Tag, get, routes,
+};
 // ANCHOR_END: imports
 
 // ANCHOR: app
@@ -68,9 +70,11 @@ fn app() -> Result<App, RouteError> {
     let users = Router::new().tag("users").routes(routes![read_users]);
     let items = Router::new().tag("items").routes(routes![read_items]);
     tagged()
-        .openapi_path("/api/v1/openapi.json")
-        .docs_path("/documentation")
-        .without_redoc()
+        .docs(
+            DocsPaths::new()
+                .openapi("/api/v1/openapi.json")
+                .swagger_ui("/documentation"),
+        )
         .include_router(users)?
         .include_router(items)
 }
@@ -167,9 +171,11 @@ mod shown_tests {
     }
 
     #[tokio::test]
-    async fn the_docs_can_be_turned_off() -> Result<(), Box<dyn Error>> {
-        let app = App::new().without_docs().routes(routes![read_users])?;
-        let hidden = App::new().without_openapi().routes(routes![read_users])?;
+    async fn serves_only_what_is_named() -> Result<(), Box<dyn Error>> {
+        let app = App::new()
+            .docs(DocsPaths::new().redoc("/redoc"))
+            .routes(routes![read_users])?;
+        let hidden = App::new().routes(routes![read_users])?;
         let client = TestClient::start(app).await?;
         let hidden_client = TestClient::start(hidden).await?;
 

@@ -3,7 +3,8 @@ use std::error::Error;
 
 use serde::Serialize;
 use thermite::{
-    ApiServer, App, Json, Model, RequestInfo, RouteError, Server, TrustedProxies, get, routes,
+    ApiServer, App, DocsPaths, Json, Model, RequestInfo, RouteError, Server, TrustedProxies, get,
+    routes,
 };
 // ANCHOR_END: imports
 
@@ -46,6 +47,7 @@ async fn read_client(request: RequestInfo) -> Json<ForwardedClient> {
 // ANCHOR: servers
 fn app() -> Result<App, RouteError> {
     App::new()
+        .docs(DocsPaths::new().swagger_ui("/docs").redoc("/redoc"))
         .server(ApiServer::new("https://stag.example.com").description("Staging environment"))
         .server(ApiServer::new("https://prod.example.com").description("Production environment"))
         .routes(routes![read_main, read_client])
@@ -84,7 +86,15 @@ mod tests {
             main.text()?,
             r#"{"message":"Hello World","root_path":"/api/v1"}"#
         );
-        assert!(docs.text()?.contains("/api/v1/openapi.json"));
+        assert!(
+            docs.headers()["content-security-policy"]
+                .to_str()?
+                .ends_with("connect-src 'self' https://stag.example.com https://prod.example.com")
+        );
+        assert!(
+            docs.text()?
+                .contains(r#"data-openapi-url="/api/v1/openapi.json""#)
+        );
         assert_eq!(openapi["servers"][0]["url"], "/api/v1");
         assert_eq!(openapi["servers"][1]["url"], "https://stag.example.com");
         client.stop().await;

@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use thermite::http::header::CONTENT_TYPE;
 use thermite::{App, Form, Json, Model, StatusCode, TestClient};
 
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 use crate::support::{RunningServer, TestResult};
 
 #[derive(Serialize, Deserialize, Model)]
@@ -172,7 +174,7 @@ async fn a_browser_form_post_reaches_the_handler_over_the_wire() -> TestResult {
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_a_form_body_under_its_media_type() -> TestResult {
-    let client = TestClient::start(login_app()?).await?;
+    let client = TestClient::start(with_docs(login_app()?)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

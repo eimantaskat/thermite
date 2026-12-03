@@ -14,6 +14,7 @@ pub struct Settings {
     pub database_url: String,
     pub database_max_connections: u32,
     pub token_lifetime: Duration,
+    pub serve_docs: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +49,8 @@ impl Settings {
             )?
             .map_or(5, NonZeroU32::get),
             token_lifetime: Duration::from_secs(minutes.saturating_mul(60)),
+            // off unless asked for, as the API's shape is nobody else's business in production
+            serve_docs: parse(&lookup, "SERVE_DOCS", "true or false")?.unwrap_or(false),
         })
     }
 }
@@ -100,6 +103,7 @@ mod tests {
         assert_eq!(settings.database_url, "sqlite:app.db");
         assert_eq!(settings.database_max_connections, 5);
         assert_eq!(settings.token_lifetime, Duration::from_hours(8 * 24));
+        assert!(!settings.serve_docs);
         Ok(())
     }
 
@@ -111,6 +115,7 @@ mod tests {
             ("DATABASE_URL", "sqlite::memory:"),
             ("DATABASE_MAX_CONNECTIONS", "1"),
             ("TOKEN_LIFETIME_MINUTES", "30"),
+            ("SERVE_DOCS", "true"),
         ])?;
 
         assert_eq!(settings.address, "0.0.0.0:80");
@@ -118,6 +123,21 @@ mod tests {
         assert_eq!(settings.database_url, "sqlite::memory:");
         assert_eq!(settings.database_max_connections, 1);
         assert_eq!(settings.token_lifetime, Duration::from_mins(30));
+        assert!(settings.serve_docs);
+        Ok(())
+    }
+
+    #[test]
+    fn reads_serve_docs_as_exactly_true_or_false() -> Result<(), SettingsError> {
+        assert!(!settings(&[("SERVE_DOCS", "false")])?.serve_docs);
+        for value in ["", "1", "yes", "True", "TRUE", " true", "true "] {
+            let error = settings(&[("SERVE_DOCS", value)]).map(|_| ());
+
+            assert_eq!(
+                error.map_err(|error| error.to_string()),
+                Err(format!("SERVE_DOCS is {value:?}, expected true or false")),
+            );
+        }
         Ok(())
     }
 

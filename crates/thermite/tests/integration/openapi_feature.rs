@@ -1,12 +1,12 @@
 use serde::Deserialize;
 use thermite::{
-    App, Field, HttpError, Json, Model, Path, RequestInfo, RequestValidationError, Router,
-    StatusCode, TestClient, TestResponse, get, routes,
+    App, Field, HttpError, Json, Model, Path, RequestInfo, RequestValidationError, RouteError,
+    Router, StatusCode, TestClient, TestResponse, get, routes,
 };
 #[cfg(feature = "openapi")]
 use thermite::{Method, OpenApiError, ServerError};
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -108,17 +108,20 @@ async fn a_validation_error_handler_answers_in_either_build() -> TestResult {
     Ok(())
 }
 
-// with the feature the document's own checks run when the app starts, so an app may stop starting
+// with the feature and the docs on, the document's own checks run when the app starts, so an app may stop starting
 #[tokio::test]
-async fn a_route_on_a_docs_path_starts_only_without_the_openapi_feature() -> TestResult {
-    let app = App::new().get("/docs", || async { "mine" })?;
+async fn a_route_on_a_docs_path_starts_only_while_no_docs_are_served() -> TestResult {
+    let app = || App::new().get("/openapi.json", || async { "mine" });
 
-    let outcome = TestClient::start(app).await;
+    let off = TestClient::start(app()?).await?;
+    let outcome = TestClient::start(with_docs(app()?)).await;
 
+    assert_eq!(off.get("/openapi.json").send().await?.text()?, "mine");
+    off.stop().await;
     #[cfg(not(feature = "openapi"))]
     {
         let client = outcome?;
-        assert_eq!(client.get("/docs").send().await?.text()?, "mine");
+        assert_eq!(client.get("/openapi.json").send().await?.text()?, "mine");
         client.stop().await;
     }
     #[cfg(feature = "openapi")]
@@ -130,7 +133,7 @@ async fn a_route_on_a_docs_path_starts_only_without_the_openapi_feature() -> Tes
             error.downcast_ref::<OpenApiError>(),
             Some(&OpenApiError::ShadowedRoute {
                 method: Method::GET,
-                path: "/docs".to_owned()
+                path: "/openapi.json".to_owned()
             })
         );
     }
@@ -138,12 +141,16 @@ async fn a_route_on_a_docs_path_starts_only_without_the_openapi_feature() -> Tes
 }
 
 #[tokio::test]
-async fn two_models_of_one_name_start_only_without_the_openapi_feature() -> TestResult {
-    let app = App::new()
-        .post("/items", |Json(item): Json<Item>| async move { item.name })?
-        .post("/other", |_: Json<OtherItem>| async {})?;
+async fn two_models_of_one_name_start_only_while_no_document_is_served() -> TestResult {
+    let app = || -> Result<App, RouteError> {
+        App::new()
+            .post("/items", |Json(item): Json<Item>| async move { item.name })?
+            .post("/other", |_: Json<OtherItem>| async {})
+    };
 
-    let outcome = TestClient::start(app).await;
+    let off = TestClient::start(app()?).await?;
+    let outcome = TestClient::start(with_docs(app()?)).await;
+    off.stop().await;
 
     #[cfg(not(feature = "openapi"))]
     {

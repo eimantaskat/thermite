@@ -10,7 +10,7 @@ use thermite::{
     RequestInfo, SecurityScheme, StatusCode, TestClient,
 };
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 #[derive(SecurityScheme)]
 #[security(oauth2_password, token_url = "token")]
@@ -96,7 +96,7 @@ fn app() -> Result<App, thermite::RouteError> {
 }
 
 async fn client() -> Result<TestClient, Box<dyn std::error::Error>> {
-    Ok(TestClient::start(app()?).await?)
+    Ok(TestClient::start(with_docs(app()?)).await?)
 }
 
 #[tokio::test]

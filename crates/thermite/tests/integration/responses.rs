@@ -10,7 +10,7 @@ use thermite::{
     Schema, StatusCode, TestClient, ToSchema,
 };
 
-use crate::support::{RunningServer, TestResult};
+use crate::support::{RunningServer, TestResult, with_docs};
 
 #[derive(Serialize, Model)]
 #[model(unknown_fields = "ignore")]
@@ -153,7 +153,7 @@ async fn a_failure_keeps_its_own_status_in_the_docs_as_when_sent() -> TestResult
             "/items",
             (|_: Refused| async {}).status(StatusCode::CREATED),
         )?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let failed = client.post("/items").send().await?;
 

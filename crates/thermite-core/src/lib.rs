@@ -52,7 +52,10 @@ pub use middleware::{
     ReferrerPolicy, SecurityHeadersMiddleware, TrustedHostMiddleware,
 };
 #[cfg(feature = "openapi")]
-pub use openapi::{ApiServer, Contact, Docs, ExternalDocs, License, OpenApi, OpenApiError, Tag};
+pub use openapi::{
+    ApiServer, Contact, DocsPages, DocsPaths, ExternalDocs, License, OpenApi, OpenApiError, Tag,
+    UrlProblem,
+};
 pub use parse::InputLimits;
 pub use response::{
     InvalidCookie, NotLocal, Redirect, SameSite, SetCookie, attach_error, response_error,

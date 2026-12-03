@@ -14,6 +14,8 @@ use thermite::{
 use thermite::{WebSocket, WebSocketHandler as _, websocket};
 
 use crate::support::TestResult;
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 
 #[derive(SecurityScheme)]
 #[security(
@@ -205,7 +207,7 @@ async fn a_websocket_handshake_reads_the_scopes_of_its_route() -> TestResult {
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn the_docs_list_the_scopes_beside_the_oauth2_scheme_only() -> TestResult {
-    let client = TestClient::start(app()?).await?;
+    let client = TestClient::start(with_docs(app()?)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
     client.stop().await;

@@ -12,6 +12,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
+# Swagger UI and ReDoc, built in, which read the document
+docs-ui = ["openapi"]
 gzip = ["dep:flate2"]
 multipart = ["dep:multer"]
 openapi = []

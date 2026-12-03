@@ -14,6 +14,8 @@ use thermite::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+#[cfg(feature = "openapi")]
+use crate::support::with_docs;
 use crate::support::{RunningServer, TestResult};
 
 // the chunks the test sends, so it decides when the stream produces each
@@ -342,7 +344,7 @@ async fn an_endless_event_stream_is_read_event_by_event() -> TestResult {
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn documents_a_streamed_route_as_a_successful_response() -> TestResult {
-    let client = TestClient::start(events_app()?).await?;
+    let client = TestClient::start(with_docs(events_app()?)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

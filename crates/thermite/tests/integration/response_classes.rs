@@ -12,7 +12,7 @@ use thermite::{
 };
 use thermite::{Handler, Html, PlainText};
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 struct TemporaryFile(PathBuf);
 
@@ -41,7 +41,7 @@ async fn sends_html_and_text_and_lists_their_media_types_in_the_docs() -> TestRe
             "/text",
             (|| async { PlainText(String::from("made")) }).status(StatusCode::CREATED),
         )?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let html = client.get("/html").send().await?;
     let text = client.post("/text").send().await?;
@@ -78,7 +78,7 @@ async fn redirects_with_the_location_encoded_as_starlette_does() -> TestResult {
         .post("/posted", || async {
             Redirect::to("/done").with_status(StatusCode::SEE_OTHER)
         })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let redirect = client
         .get("/redirect")

@@ -77,13 +77,13 @@ mod tests {
 // the page says the docs list no answer for an invalid request
 #[cfg(test)]
 mod shown_tests {
-    use thermite::{TestClient, Value};
+    use thermite::{DocsPaths, TestClient, Value};
 
     use super::*;
 
     #[tokio::test]
     async fn the_docs_no_longer_list_a_422() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 

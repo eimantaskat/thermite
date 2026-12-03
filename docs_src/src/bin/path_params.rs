@@ -125,7 +125,7 @@ mod tests {
 #[cfg(test)]
 mod shown_tests {
     use serde_json::json;
-    use thermite::{TestClient, Value};
+    use thermite::{DocsPaths, TestClient, Value};
 
     use super::*;
 
@@ -165,7 +165,7 @@ mod shown_tests {
 
     #[tokio::test]
     async fn the_docs_list_the_path_parameter() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 
@@ -186,7 +186,7 @@ mod shown_tests {
 
     #[tokio::test]
     async fn a_model_name_is_one_of_the_enum_values() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
 
         let alexnet = client.get("/models/alexnet").send().await?;
         let vgg = client.get("/models/vgg").send().await?;

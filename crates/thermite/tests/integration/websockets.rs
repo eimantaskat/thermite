@@ -20,7 +20,7 @@ use thermite::{
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use crate::support::{DOCS_STATUS, TestResult};
+use crate::support::{PAGE_STATUS, TestResult, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -221,7 +221,7 @@ async fn a_value_serde_cannot_write_closes_with_1011() -> TestResult {
 
 #[tokio::test]
 async fn refuses_what_fastapi_refuses_with_403_and_plain_requests_with_404() -> TestResult {
-    let client = TestClient::start(App::new().websocket("/rooms/{room}", chat)?).await?;
+    let client = TestClient::start(with_docs(App::new().websocket("/rooms/{room}", chat)?)).await?;
 
     let invalid = denied(client.websocket("/rooms/lobby?limit=x").connect().await)?;
     let unknown = denied(
@@ -243,7 +243,7 @@ async fn refuses_what_fastapi_refuses_with_403_and_plain_requests_with_404() -> 
         assert!(response.body().is_empty());
     }
     assert_eq!(plain.status(), StatusCode::NOT_FOUND);
-    assert_eq!(client.get("/docs").send().await?.status(), DOCS_STATUS);
+    assert_eq!(client.get("/docs").send().await?.status(), PAGE_STATUS);
     Ok(())
 }
 
@@ -453,7 +453,7 @@ async fn the_docs_leave_websocket_routes_out_like_fastapi() -> TestResult {
     let app = App::new()
         .websocket("/rooms/{room}", chat)?
         .get("/page", || async { "page" })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
 

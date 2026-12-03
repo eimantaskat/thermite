@@ -5,7 +5,7 @@ use thermite::{
     OAuth2PasswordRequestFormStrict, RouteError, SecurityScheme, StatusCode, TestClient,
 };
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 #[derive(SecurityScheme)]
 #[security(http_basic, realm = "simple")]
@@ -95,7 +95,7 @@ fn app() -> Result<App, RouteError> {
 }
 
 async fn client() -> Result<TestClient, Box<dyn std::error::Error>> {
-    Ok(TestClient::start(app()?).await?)
+    Ok(TestClient::start(with_docs(app()?)).await?)
 }
 
 #[tokio::test]

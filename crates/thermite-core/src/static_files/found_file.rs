@@ -11,8 +11,7 @@ use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt, stream};
 use http::header::{
     ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
-    HeaderName, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE,
-    X_CONTENT_TYPE_OPTIONS,
+    HeaderName, IF_MODIFIED_SINCE, IF_RANGE, LAST_MODIFIED, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use tokio::fs::File;
@@ -23,7 +22,7 @@ use super::range::{self, RangeRequest};
 use crate::body::Body;
 use crate::handler::{Request, Response};
 use crate::parse::decode_latin1;
-use crate::response::{LATEST_HTTP_DATE, plain_text};
+use crate::response::{LATEST_HTTP_DATE, matches_if_none_match, plain_text};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 
@@ -110,16 +109,8 @@ impl FoundFile {
 
     // as Starlette 1.10 decides it: any If-None-Match is read before If-Modified-Since
     fn is_not_modified(&self, headers: &HeaderMap) -> bool {
-        if let Some(tags) = headers
-            .get(IF_NONE_MATCH)
-            .map(|tags| decode_latin1(tags.as_bytes()))
-            .filter(|tags| !tags.is_empty())
-        {
-            return tags.trim() == "*"
-                || tags.split(',').any(|tag| {
-                    let tag = tag.trim();
-                    tag.strip_prefix("W/").unwrap_or(tag) == self.etag
-                });
+        if let Some(matches) = matches_if_none_match(headers, &self.etag) {
+            return matches;
         }
         headers
             .get(IF_MODIFIED_SINCE)

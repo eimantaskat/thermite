@@ -2,7 +2,7 @@
 use std::error::Error;
 
 use serde::Serialize;
-use thermite::{App, Json, Model, RouteError, Server, get, routes};
+use thermite::{App, DocsPaths, Json, Model, RouteError, Server, get, routes};
 
 // ANCHOR: model
 #[derive(Serialize, Model)]
@@ -23,7 +23,9 @@ async fn root() -> Json<Message> {
 
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![root])
+    App::new()
+        .docs(DocsPaths::new().swagger_ui("/docs").redoc("/redoc"))
+        .routes(routes![root])
 }
 // ANCHOR_END: app
 
@@ -71,10 +73,12 @@ mod openapi_tests {
         let client = TestClient::start(app()?).await?;
 
         let docs = client.get("/docs").send().await?;
+        let redoc = client.get("/redoc").send().await?;
         let openapi: Value = client.get("/openapi.json").send().await?.json()?;
 
         assert_eq!(docs.status(), StatusCode::OK);
-        assert!(docs.text()?.contains(r#"url: "/openapi.json""#));
+        assert!(docs.text()?.contains(r#"data-openapi-url="/openapi.json""#));
+        assert!(redoc.text()?.contains(r#"spec-url="/openapi.json""#));
         assert_eq!(
             openapi["paths"],
             json!({

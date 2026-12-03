@@ -15,6 +15,8 @@ use thermite::{
 };
 
 use crate::support::TestResult;
+#[cfg(feature = "docs-ui")]
+use crate::support::with_docs;
 
 #[derive(Serialize, Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -121,10 +123,10 @@ async fn answers_validation_errors_and_unknown_routes_as_the_server_does() -> Te
     Ok(())
 }
 
-#[cfg(feature = "openapi")]
+#[cfg(feature = "docs-ui")]
 #[tokio::test]
 async fn serves_the_docs_built_when_the_app_starts() -> TestResult {
-    let client = TestClient::start(items()?).await?;
+    let client = TestClient::start(with_docs(items()?)).await?;
 
     let document: serde_json::Value = client.get("/openapi.json").send().await?.json()?;
     let page = client.head("/docs").send().await?;

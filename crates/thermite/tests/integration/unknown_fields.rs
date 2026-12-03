@@ -8,7 +8,7 @@ use thermite::{
     UnknownFields,
 };
 
-use crate::support::TestResult;
+use crate::support::{TestResult, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +55,7 @@ async fn client() -> Result<TestClient, Box<dyn std::error::Error>> {
             "/form",
             |Form(owner): Form<Owner>| async move { owner.name },
         )?;
-    Ok(TestClient::start(app).await?)
+    Ok(TestClient::start(with_docs(app)).await?)
 }
 
 #[tokio::test]
@@ -422,7 +422,7 @@ async fn a_body_model_ignoring_unknown_fields_drops_them() -> TestResult {
     let app = App::new()
         .post("/notes", |Json(note): Json<Note>| async move { note.text })?
         .post("/forms", |Form(note): Form<Note>| async move { note.text })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(with_docs(app)).await?;
 
     let json = client
         .post("/notes")

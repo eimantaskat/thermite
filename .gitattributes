@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# vendored as published, so their hashes match the npm packages
+crates/thermite-core/vendor/** -text

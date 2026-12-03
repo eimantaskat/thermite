@@ -50,6 +50,13 @@ jobs:
           tool: cargo-hack
       - run: cargo hack test --workspace --each-feature
 
+  # the Swagger UI and ReDoc files built into the docs pages, byte for byte those of their pinned npm packages
+  docs-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/update-docs-assets.sh --check
+
   # each benchmark runs once, so one that no longer sets up fails here rather than in a timing run
   benches:
     runs-on: ubuntu-latest
