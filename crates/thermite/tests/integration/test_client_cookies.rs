@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use thermite::http::header::COOKIE;
-use thermite::{
-    App, RequestInfo, ResponseParts, SetCookie, TestClient, WebSocket, WebSocketDisconnect,
-};
+use thermite::{App, RequestInfo, ResponseParts, SetCookie, TestClient};
+#[cfg(feature = "websocket")]
+use thermite::{WebSocket, WebSocketDisconnect};
 
 use crate::support::TestResult;
 
@@ -40,6 +40,7 @@ async fn echo(request: RequestInfo) -> String {
     sent_cookies(&request)
 }
 
+#[cfg(feature = "websocket")]
 async fn report_cookies(
     socket: WebSocket,
     request: RequestInfo,
@@ -49,13 +50,15 @@ async fn report_cookies(
 }
 
 fn app() -> Result<App, Box<dyn std::error::Error>> {
-    Ok(App::new()
+    let app = App::new()
         .get("/login", login)?
         .get("/login-both-ways", login_both_ways)?
         .get("/logout", logout)?
         .get("/echo", echo)?
-        .get("/admin/echo", echo)?
-        .websocket("/socket", report_cookies)?)
+        .get("/admin/echo", echo)?;
+    #[cfg(feature = "websocket")]
+    let app = app.websocket("/socket", report_cookies)?;
+    Ok(app)
 }
 
 #[tokio::test]
@@ -152,6 +155,7 @@ async fn a_cookie_the_test_sets_goes_to_every_host_until_cleared() -> TestResult
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_websocket_handshake_carries_the_cookies() -> TestResult {
     let client = TestClient::start(app()?).await?;

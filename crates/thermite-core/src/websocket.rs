@@ -1,6 +1,6 @@
+mod accept;
 mod connection;
 mod driver;
-mod handshake;
 mod limits;
 mod origins;
 mod session;
@@ -10,14 +10,14 @@ use std::fmt;
 
 use bytes::Bytes;
 
+pub(crate) use accept::{AcceptKey, check_handshake};
 pub(crate) use connection::{BoxedWebSocketHandler, open};
 pub use connection::{WebSocket, WebSocketConnection, WebSocketHandler};
-pub(crate) use handshake::{AcceptKey, check_handshake, is_handshake, is_handshake_head, refusal};
 pub(crate) use limits::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 pub use limits::{WebSocketLimits, WebSocketSetting};
 pub use origins::{InvalidOrigin, WebSocketOrigins};
 pub(crate) use session::{Session, take_session};
-pub(crate) use socket::{CLOSE_TIMEOUT, Shutdown, Socket};
+pub(crate) use socket::{CLOSE_TIMEOUT, Socket};
 
 /// A WebSocket message.
 #[derive(Debug, Clone, PartialEq, Eq)]

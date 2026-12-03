@@ -5,7 +5,10 @@ mod mount;
 mod path;
 mod table;
 mod urls;
+#[cfg(feature = "websocket")]
+mod websocket;
 
+#[cfg(feature = "static-files")]
 use std::borrow::Cow;
 use std::future::Future;
 use std::panic::resume_unwind;
@@ -22,6 +25,9 @@ use crate::description::RouteDescription;
 #[cfg(feature = "openapi")]
 use crate::description::{BodyEncoding, OperationDocs, Parameter, ResponseDescription};
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
+use crate::handshake::{is_handshake, is_handshake_head};
+#[cfg(not(feature = "websocket"))]
+use crate::handshake::{refusal, valid_key};
 use crate::http_error::HttpError;
 use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
 use crate::response::internal_server_error;
@@ -33,11 +39,8 @@ use crate::security::SecuritySchemeDescription;
 #[cfg(feature = "static-files")]
 use crate::static_files::{self, StaticFiles};
 use crate::validation::validation_failed;
-use crate::websocket::{
-    AcceptKey, BoxedWebSocketHandler, LONGEST_TIMEOUT, SHORTEST_TIMEOUT, WebSocketHandler,
-    WebSocketLimits, WebSocketOrigins, check_handshake, is_handshake, is_handshake_head, open,
-    refusal,
-};
+#[cfg(feature = "websocket")]
+use crate::websocket::{AcceptKey, BoxedWebSocketHandler, WebSocketLimits, WebSocketOrigins, open};
 use check::{Checked, Inputs, check_description};
 use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
 #[cfg(feature = "static-files")]
@@ -45,6 +48,8 @@ use mount::Mount;
 use path::{PathPattern, decode_segments};
 use table::{Lookup, RouteTable};
 pub use urls::{RouteUrls, UrlForError};
+#[cfg(feature = "websocket")]
+use websocket::WebSocketRoute;
 
 /// The routes of an app: it checks each route's description as it is added, and answers requests.
 ///
@@ -54,12 +59,15 @@ pub use urls::{RouteUrls, UrlForError};
 pub struct Router {
     routes: RouteTable<Route>,
     // like Starlette, a WebSocket route answers only handshakes, which no other route answers
+    #[cfg(feature = "websocket")]
     websockets: RouteTable<WebSocketRoute>,
     // the deepest first, so a mount inside another answers for its own paths
     #[cfg(feature = "static-files")]
     mounts: Vec<Mount>,
     limits: InputLimits,
+    #[cfg(feature = "websocket")]
     websocket_limits: WebSocketLimits,
+    #[cfg(feature = "websocket")]
     websocket_origins: WebSocketOrigins,
     // so a router whose routes all keep the server's body limit looks nothing up for it
     has_body_limits: bool,
@@ -100,12 +108,6 @@ impl Limits for InputLimits {
     }
 }
 
-impl Limits for WebSocketLimits {
-    fn or(self, router: Self) -> Self {
-        WebSocketLimits::or(self, router)
-    }
-}
-
 // resolved whenever the router's limits change, so a request reads one set
 struct Resolved<T> {
     own: T,
@@ -125,17 +127,6 @@ impl<T: Limits> Resolved<T> {
     }
 }
 
-struct WebSocketRoute {
-    name: Option<String>,
-    inputs: Inputs,
-    input_limits: Resolved<InputLimits>,
-    websocket_limits: Resolved<WebSocketLimits>,
-    // the router's when the route has none of its own
-    websocket_origins: Option<WebSocketOrigins>,
-    // the handler's future outlives the request once the connection is upgraded
-    handler: Arc<dyn BoxedWebSocketHandler>,
-}
-
 // what the docs show of a route
 #[cfg(feature = "openapi")]
 pub(crate) struct Operation<'router> {
@@ -153,6 +144,7 @@ pub(crate) struct Operation<'router> {
 
 enum Dispatch<'router> {
     Endpoint(&'router dyn Endpoint, Arguments),
+    #[cfg(feature = "websocket")]
     WebSocket(
         &'router Arc<dyn BoxedWebSocketHandler>,
         Arguments,
@@ -169,11 +161,14 @@ impl Default for Router {
     fn default() -> Self {
         Self {
             routes: RouteTable::new(),
+            #[cfg(feature = "websocket")]
             websockets: RouteTable::new(),
             #[cfg(feature = "static-files")]
             mounts: Vec::new(),
             limits: InputLimits::default(),
+            #[cfg(feature = "websocket")]
             websocket_limits: WebSocketLimits::default(),
+            #[cfg(feature = "websocket")]
             websocket_origins: WebSocketOrigins::default(),
             has_body_limits: false,
         }
@@ -196,35 +191,10 @@ impl Router {
         for route in self.routes.values_mut() {
             route.input_limits.resolve(limits);
         }
+        #[cfg(feature = "websocket")]
         for route in self.websockets.values_mut() {
             route.input_limits.resolve(limits);
         }
-    }
-
-    /// Sets the message size, pings and idle timeout of every WebSocket route.
-    ///
-    /// A route with [its own](RouteDescription::with_websocket_limits) limits keeps those, and
-    /// takes the rest from these, whether it was added before or after.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RouteError::WebSocketTimeoutOutOfRange`] for a timeout of zero or over a year,
-    /// leaving the router's limits as they were.
-    pub fn set_websocket_limits(&mut self, limits: WebSocketLimits) -> Result<(), RouteError> {
-        limits.check()?;
-        self.websocket_limits = limits;
-        for route in self.websockets.values_mut() {
-            route.websocket_limits.resolve(limits);
-        }
-        Ok(())
-    }
-
-    /// Sets the pages a browser may open every WebSocket route from, the same origin by default.
-    ///
-    /// A route with [its own](RouteDescription::with_websocket_origins) origins keeps those,
-    /// whether it was added before or after.
-    pub fn set_websocket_origins(&mut self, origins: WebSocketOrigins) {
-        self.websocket_origins = origins;
     }
 
     /// Adds a route answered by `handler`.
@@ -235,7 +205,7 @@ impl Router {
     /// requests as one already added; the router is then left as it was.
     pub fn route(
         &mut self,
-        mut description: RouteDescription,
+        description: RouteDescription,
         handler: impl RouteHandler,
     ) -> Result<(), RouteError> {
         let pattern = parse_path(&description)?;
@@ -244,18 +214,8 @@ impl Router {
         #[cfg(feature = "openapi")]
         let (tags, docs) = (description.tags().to_vec(), description.docs().clone());
         let body_limit = description.body_limit();
-        if description.websocket_limits().is_some() {
-            return Err(RouteError::WebSocketLimitsOnHttpRoute {
-                method,
-                path: description.path().to_owned(),
-            });
-        }
-        if description.take_websocket_origins().is_some() {
-            return Err(RouteError::WebSocketOriginsOnHttpRoute {
-                method,
-                path: description.path().to_owned(),
-            });
-        }
+        #[cfg(feature = "websocket")]
+        websocket::refuse_websocket_settings(&description)?;
         let input_limits = Resolved::new(description.input_limits(), self.limits);
         let Checked {
             inputs,
@@ -287,55 +247,6 @@ impl Router {
         )?;
         self.has_body_limits |= body_limit.is_some();
         Ok(())
-    }
-
-    /// Adds a WebSocket route answered by `handler`, whose parameters are read from the handshake.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`RouteError`] when the description is invalid, its method is not GET, it
-    /// declares a body or a body limit, a timeout of its [`WebSocketLimits`] is out of range, or
-    /// it matches the same handshakes as a WebSocket route already added.
-    pub fn websocket(
-        &mut self,
-        mut description: RouteDescription,
-        handler: impl WebSocketHandler,
-    ) -> Result<(), RouteError> {
-        let pattern = parse_path(&description)?;
-        let path = description.path().to_owned();
-        let name = description.name().map(str::to_owned);
-        if description.method() != Method::GET {
-            return Err(RouteError::WebSocketMethod {
-                method: description.method().clone(),
-                path,
-            });
-        }
-        if description.body_limit().is_some() {
-            return Err(RouteError::WebSocketBodyLimit { path });
-        }
-        let input_limits = Resolved::new(description.input_limits(), self.limits);
-        let websocket_limits = Resolved::new(
-            description.websocket_limits().unwrap_or_default(),
-            self.websocket_limits,
-        );
-        check_websocket_limits(&websocket_limits.resolved, Some(&path))?;
-        let websocket_origins = description.take_websocket_origins();
-        let Checked { inputs, .. } = check_description(description, &pattern)?;
-        if inputs.body.is_some() {
-            return Err(RouteError::WebSocketBody { path });
-        }
-        self.websockets.insert(
-            Method::GET,
-            pattern,
-            WebSocketRoute {
-                name,
-                inputs,
-                input_limits,
-                websocket_limits,
-                websocket_origins,
-                handler: Arc::new(handler),
-            },
-        )
     }
 
     /// Serves `files` under `path`, for the paths below it that no route matches, as a Starlette mount after its routes would.
@@ -370,10 +281,11 @@ impl Router {
         let routes = self.routes.iter().filter_map(|(_, pattern, route)| {
             Some((route.name.as_deref()?, pattern, Protocol::Http))
         });
-        let websockets = self.websockets.iter().filter_map(|(_, pattern, route)| {
+        #[cfg(feature = "websocket")]
+        let routes = routes.chain(self.websockets.iter().filter_map(|(_, pattern, route)| {
             Some((route.name.as_deref()?, pattern, Protocol::WebSocket))
-        });
-        RouteUrls::new(routes.chain(websockets))
+        }));
+        RouteUrls::new(routes)
     }
 
     #[cfg(feature = "openapi")]
@@ -410,7 +322,14 @@ impl Router {
             }
         };
         if is_handshake(request) {
+            #[cfg(feature = "websocket")]
             return self.dispatch_websocket(request, &segments);
+            // without WebSocket routes, every valid handshake is one no route takes
+            #[cfg(not(feature = "websocket"))]
+            return Dispatch::Respond(match valid_key(request) {
+                Ok(_) => refusal(StatusCode::FORBIDDEN),
+                Err(invalid) => invalid.into_response(),
+            });
         }
         match self.routes.lookup(request.method(), &segments) {
             Lookup::Found {
@@ -463,55 +382,6 @@ impl Router {
             .map(|(files, relative)| Dispatch::Files(files, relative))
     }
 
-    // whatever keeps a routed WebSocket from being accepted answers 403, as uvicorn does
-    fn dispatch_websocket(&self, request: &Request, segments: &[Cow<'_, str>]) -> Dispatch<'_> {
-        let key = match check_handshake(request) {
-            Ok(key) => key,
-            Err(invalid) => return Dispatch::Respond(invalid.into_response()),
-        };
-        match self.websockets.lookup(request.method(), segments) {
-            Lookup::Found {
-                value: route,
-                parameters,
-            } => {
-                let origins = route
-                    .websocket_origins
-                    .as_ref()
-                    .unwrap_or(&self.websocket_origins);
-                if let Err(status) = origins.check(request.headers()) {
-                    return Dispatch::Respond(refusal(status));
-                }
-                let limits = &route.input_limits.resolved;
-                let arguments = read_query(&route.inputs, request, limits)
-                    .ok()
-                    .and_then(|query| {
-                        extract_arguments(
-                            &route.inputs,
-                            &parameters,
-                            &query,
-                            request,
-                            ReadBody::default(),
-                            limits,
-                        )
-                        .ok()
-                    });
-                match arguments {
-                    Some(arguments) => Dispatch::WebSocket(
-                        &route.handler,
-                        arguments,
-                        key,
-                        &route.websocket_limits.resolved,
-                    ),
-                    // FastAPI closes with 1008 before accepting, which uvicorn answers with 403
-                    None => Dispatch::Respond(refusal(StatusCode::FORBIDDEN)),
-                }
-            }
-            Lookup::MethodNotAllowed { .. } | Lookup::NotFound => {
-                Dispatch::Respond(refusal(StatusCode::FORBIDDEN))
-            }
-        }
-    }
-
     /// The body limit of the route `head` matches, when that route has [its own](RouteDescription::with_body_limit).
     ///
     /// A server asks before it reads the body, so `None`, for a request matching no such route,
@@ -541,6 +411,7 @@ impl Router {
             Dispatch::Endpoint(endpoint, arguments) => {
                 endpoint.call_boxed(request, arguments).await
             }
+            #[cfg(feature = "websocket")]
             Dispatch::WebSocket(handler, arguments, key, limits) => {
                 open(handler, request, arguments, key, *limits).await
             }
@@ -595,40 +466,6 @@ fn malformed(error: InputError) -> Response {
     HttpError::new(error.status(), error.to_string()).into_response()
 }
 
-impl WebSocketLimits {
-    /// Checks the limits as a route, router or app does when it is given them, for a front-end that holds them before then.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RouteError::WebSocketTimeoutOutOfRange`], with no path, for a timeout of zero
-    /// or over a year.
-    ///
-    /// ```
-    /// use std::time::Duration;
-    ///
-    /// use thermite_core::WebSocketLimits;
-    ///
-    /// assert!(WebSocketLimits::default().check().is_ok());
-    /// assert!(WebSocketLimits::default().with_ping_interval(Duration::ZERO).check().is_err());
-    /// ```
-    pub fn check(&self) -> Result<(), RouteError> {
-        check_websocket_limits(self, None)
-    }
-}
-
-fn check_websocket_limits(limits: &WebSocketLimits, path: Option<&str>) -> Result<(), RouteError> {
-    match limits.out_of_range() {
-        None => Ok(()),
-        Some((setting, timeout)) => Err(RouteError::WebSocketTimeoutOutOfRange {
-            path: path.map(str::to_owned),
-            setting,
-            timeout,
-            shortest: SHORTEST_TIMEOUT,
-            longest: LONGEST_TIMEOUT,
-        }),
-    }
-}
-
 fn parse_path(description: &RouteDescription) -> Result<PathPattern, RouteError> {
     if let Some(prefix) = description.invalid_prefix() {
         return Err(RouteError::InvalidPrefix {
@@ -660,7 +497,7 @@ mod tests {
     use super::*;
     use crate::security::{ApiKeyLocation, SecuritySchemeDescription};
 
-    // a router with these routes and nothing else set, its mounts and file limits listed only with their features
+    // a router with these routes and nothing else set, its mounts, file limits and WebSocket parts listed only with their features
     fn unchanged_router_with(listed: &str) -> String {
         let mounts = if cfg!(feature = "static-files") {
             "mounts: [], "
@@ -672,11 +509,18 @@ mod tests {
         } else {
             "InputLimits { query_parameters: None, form_fields: None, field_size: None, errors: None, error_input_size: None }"
         };
+        let (websockets, websocket_settings) = if cfg!(feature = "websocket") {
+            (
+                "websockets: [], ",
+                "websocket_limits: WebSocketLimits { message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }, \
+                 websocket_origins: WebSocketOrigins(Only { same_origin: Allowed, listed: [] }), ",
+            )
+        } else {
+            ("", "")
+        };
         format!(
-            "Router {{ routes: [{listed}], websockets: [], {mounts}limits: {limits}, \
-             websocket_limits: WebSocketLimits {{ message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, unread_timeout: Unset }}, \
-             websocket_origins: WebSocketOrigins(Only {{ same_origin: Allowed, listed: [] }}), \
-             has_body_limits: false }}"
+            "Router {{ routes: [{listed}], {websockets}{mounts}limits: {limits}, \
+             {websocket_settings}has_body_limits: false }}"
         )
     }
 

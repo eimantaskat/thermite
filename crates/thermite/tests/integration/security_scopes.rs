@@ -8,9 +8,10 @@ use thermite::http::HeaderValue;
 use thermite::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use thermite::{
     App, Dependency, Depends, Handler as _, HttpError, Json, Router, SecurityScheme,
-    SecurityScopes, ServerError, StartupError, StatusCode, TestClient, WebSocket,
-    WebSocketHandler as _, get, routes, websocket,
+    SecurityScopes, ServerError, StartupError, StatusCode, TestClient, get, routes,
 };
+#[cfg(feature = "websocket")]
+use thermite::{WebSocket, WebSocketHandler as _, websocket};
 
 use crate::support::TestResult;
 
@@ -86,6 +87,7 @@ async fn read_both(Key(key): Key, Depends(CurrentUser(scopes)): Depends<CurrentU
     format!("{key} {scopes}")
 }
 
+#[cfg(feature = "websocket")]
 #[websocket("/chat", scopes("chat"))]
 async fn chat(socket: WebSocket, scopes: SecurityScopes) {
     if let Ok(mut connection) = socket.accept().await {
@@ -93,6 +95,7 @@ async fn chat(socket: WebSocket, scopes: SecurityScopes) {
     }
 }
 
+#[cfg(feature = "websocket")]
 async fn chat_by_method(socket: WebSocket, scopes: SecurityScopes) {
     chat(socket, scopes).await;
 }
@@ -109,17 +112,19 @@ fn admin() -> Router {
 }
 
 fn app() -> Result<App, thermite::RouteError> {
-    App::new()
+    let app = App::new()
         .routes(routes![
             read_own_items,
             read_status,
             read_guarded,
-            read_both,
-            chat
+            read_both
         ])?
-        .get("/users/me", read_me.scopes(["me"]))?
-        .websocket("/chat/by-method", chat_by_method.scopes(["chat", "voice"]))?
-        .include_router(admin())
+        .get("/users/me", read_me.scopes(["me"]))?;
+    #[cfg(feature = "websocket")]
+    let app = app
+        .routes(routes![chat])?
+        .websocket("/chat/by-method", chat_by_method.scopes(["chat", "voice"]))?;
+    app.include_router(admin())
 }
 
 async fn get_as(
@@ -181,6 +186,7 @@ async fn a_token_without_the_scopes_is_refused_with_them_in_the_challenge() -> T
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_websocket_handshake_reads_the_scopes_of_its_route() -> TestResult {
     let client = TestClient::start(app()?).await?;

@@ -8,8 +8,9 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout_at};
 
 use super::limits::WebSocketLimits;
-use super::socket::{Event, Shutdown, Socket};
+use super::socket::{Event, Socket};
 use super::{CloseCode, Message, WebSocketDisconnect};
+use crate::shutdown::Shutdown;
 
 // what the handler asks of the server's end
 pub(crate) enum Command {

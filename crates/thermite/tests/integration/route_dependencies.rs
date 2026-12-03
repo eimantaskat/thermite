@@ -9,9 +9,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thermite::{
     App, Closes, Dependency, Depends, Handler, Header, HttpError, Model, Outcome, Router,
-    ServerError, StartupError, State, StatusCode, TestClient, TestWebSocketError, WebSocket,
-    WebSocketHandler as _, get, routes, websocket,
+    ServerError, StartupError, State, StatusCode, TestClient, get, routes,
 };
+#[cfg(feature = "websocket")]
+use thermite::{TestWebSocketError, WebSocket, WebSocketHandler as _, websocket};
 
 use crate::support::{DOCS_STATUS, TestResult};
 
@@ -355,6 +356,7 @@ async fn a_route_dependency_closes_after_the_handler_and_when_a_later_one_reject
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[websocket("/greeting", dependencies(VerifiedToken))]
 async fn greet(socket: WebSocket) {
     if let Ok(mut connection) = socket.accept().await {
@@ -362,10 +364,12 @@ async fn greet(socket: WebSocket) {
     }
 }
 
+#[cfg(feature = "websocket")]
 async fn greet_by_method(socket: WebSocket) {
     greet(socket).await;
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_websocket_handshake_runs_its_route_dependencies() -> TestResult {
     let client = TestClient::start(

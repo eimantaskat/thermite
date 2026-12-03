@@ -6,9 +6,10 @@ use serde::Deserialize;
 use thermite::{ApiServer, Value};
 use thermite::{
     App, Error, Hsts, HttpsRedirectMiddleware, InvalidHostPattern, InvalidHsts, Model, Path,
-    RequestInfo, StatusCode, TestClient, TestWebSocketError, TrustedHostMiddleware, TrustedProxies,
-    WebSocket, WebSocketDisconnect, get, routes, websocket,
+    RequestInfo, StatusCode, TestClient, TrustedHostMiddleware, TrustedProxies, get, routes,
 };
+#[cfg(feature = "websocket")]
+use thermite::{TestWebSocketError, WebSocket, WebSocketDisconnect, websocket};
 
 use crate::support::{RunningServer, TestResult};
 
@@ -20,13 +21,16 @@ struct ItemPath {
 
 #[get("/items/{item_id}")]
 async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<String, Error> {
+    #[cfg(feature = "websocket")]
+    let chat = format!(" {}", request.url_for("chat", [("room", "lobby")])?);
+    #[cfg(not(feature = "websocket"))]
+    let chat = String::new();
     Ok(format!(
-        "{} {} {} {} {} {}",
+        "{} {} {} {}{chat} {}",
         request.root_path(),
         request.url(),
         request.base_url(),
         request.url_for("read_item", [("item_id", &item.item_id)])?,
-        request.url_for("chat", [("room", "lobby")])?,
         request
             .client()
             .map(|client| client.to_string())
@@ -34,12 +38,14 @@ async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<S
     ))
 }
 
+#[cfg(feature = "websocket")]
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
 struct RoomPath {
     room: String,
 }
 
+#[cfg(feature = "websocket")]
 #[websocket("/rooms/{room}")]
 async fn chat(socket: WebSocket, Path(room): Path<RoomPath>) -> Result<(), WebSocketDisconnect> {
     let mut connection = socket.accept().await?;
@@ -47,7 +53,15 @@ async fn chat(socket: WebSocket, Path(room): Path<RoomPath>) -> Result<(), WebSo
 }
 
 fn app() -> Result<App, thermite::RouteError> {
-    App::new().routes(routes![read_item, chat])
+    let app = App::new().routes(routes![read_item])?;
+    #[cfg(feature = "websocket")]
+    let app = app.routes(routes![chat])?;
+    Ok(app)
+}
+
+// the chat route's URL, which the item route writes only in a build with WebSocket routes
+fn with_chat(url: &str) -> &str {
+    if cfg!(feature = "websocket") { url } else { "" }
 }
 
 #[tokio::test]
@@ -61,8 +75,11 @@ async fn a_root_path_goes_in_front_of_the_urls_and_the_docs_links() -> TestResul
 
     assert_eq!(
         item.text()?,
-        "/api/v1 https://testserver/api/v1/items/5?q=1 https://testserver/api/v1/ \
-         https://testserver/api/v1/items/5 wss://testserver/api/v1/rooms/lobby 127.0.0.1:50000"
+        format!(
+            "/api/v1 https://testserver/api/v1/items/5?q=1 https://testserver/api/v1/ \
+             https://testserver/api/v1/items/5{} 127.0.0.1:50000",
+            with_chat(" wss://testserver/api/v1/rooms/lobby")
+        )
     );
     #[cfg(feature = "openapi")]
     {
@@ -112,8 +129,11 @@ async fn a_trusted_proxy_names_the_client_and_scheme() -> TestResult {
 
     assert_eq!(
         text,
-        "/api https://example.com/api/items/5 https://example.com/api/ \
-         https://example.com/api/items/5 wss://example.com/api/rooms/lobby 10.0.0.1:0"
+        format!(
+            "/api https://example.com/api/items/5 https://example.com/api/ \
+             https://example.com/api/items/5{} 10.0.0.1:0",
+            with_chat(" wss://example.com/api/rooms/lobby")
+        )
     );
     server.stop().await
 }
@@ -147,18 +167,22 @@ async fn trusted_host_refuses_other_hosts_websockets_included() -> TestResult {
         TestClient::start(app()?.middleware(TrustedHostMiddleware::new(["example.com"])?)).await?;
 
     let passed = allowed.get("/items/5").send().await?;
-    let mut socket = allowed.websocket("/rooms/lobby").connect().await?;
     let refused = refusing.get("/items/5").send().await?;
-    let denied = refusing.websocket("/rooms/lobby").connect().await;
 
     assert_eq!(passed.status(), StatusCode::OK);
-    assert_eq!(socket.receive_text().await?, "lobby");
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     assert_eq!(refused.text()?, "Invalid host header");
-    let Err(TestWebSocketError::Denied(denial)) = denied else {
-        return Err("the handshake was accepted".into());
-    };
-    assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    #[cfg(feature = "websocket")]
+    {
+        let mut socket = allowed.websocket("/rooms/lobby").connect().await?;
+        let denied = refusing.websocket("/rooms/lobby").connect().await;
+
+        assert_eq!(socket.receive_text().await?, "lobby");
+        let Err(TestWebSocketError::Denied(denial)) = denied else {
+            return Err("the handshake was accepted".into());
+        };
+        assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    }
     allowed.stop().await;
     refusing.stop().await;
     Ok(())
@@ -206,20 +230,24 @@ async fn https_redirect_sends_plain_requests_and_handshakes_to_their_secure_sche
         .follow_redirects(false)
         .send()
         .await?;
-    let denied = client.websocket("/rooms/lobby").connect().await;
 
     assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(
         redirected.headers()[LOCATION],
         "https://testserver/api/items/5?q=1"
     );
-    let Err(TestWebSocketError::Denied(denial)) = denied else {
-        return Err("the handshake was accepted".into());
-    };
-    assert_eq!(
-        denial.headers()[LOCATION],
-        "wss://testserver/api/rooms/lobby"
-    );
+    #[cfg(feature = "websocket")]
+    {
+        let denied = client.websocket("/rooms/lobby").connect().await;
+
+        let Err(TestWebSocketError::Denied(denial)) = denied else {
+            return Err("the handshake was accepted".into());
+        };
+        assert_eq!(
+            denial.headers()[LOCATION],
+            "wss://testserver/api/rooms/lobby"
+        );
+    }
     client.stop().await;
     Ok(())
 }
@@ -242,16 +270,20 @@ async fn https_redirect_answers_400_to_a_host_it_does_not_list_websockets_includ
         .follow_redirects(false)
         .send()
         .await?;
-    let denied = client.websocket("/rooms/lobby").connect().await;
 
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     assert_eq!(refused.text()?, "Invalid host header");
     assert!(refused.headers().get(LOCATION).is_none());
     assert_eq!(listed.headers()[LOCATION], "https://example.com/items/5");
-    let Err(TestWebSocketError::Denied(denial)) = denied else {
-        return Err("the handshake was accepted".into());
-    };
-    assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    #[cfg(feature = "websocket")]
+    {
+        let denied = client.websocket("/rooms/lobby").connect().await;
+
+        let Err(TestWebSocketError::Denied(denial)) = denied else {
+            return Err("the handshake was accepted".into());
+        };
+        assert_eq!(denial.status(), StatusCode::BAD_REQUEST);
+    }
     client.stop().await;
     Ok(())
 }
@@ -297,7 +329,6 @@ async fn https_redirect_sends_hsts_on_what_it_lets_through_only() -> TestResult 
 
     let item = client.get("/items/5").send().await?;
     let missing = client.get("/users").send().await?;
-    let socket = client.websocket("/rooms/lobby").connect().await?;
     let redirected = plain.get("/items/5").follow_redirects(false).send().await?;
     let refused = plain
         .get("/items/5")
@@ -308,7 +339,11 @@ async fn https_redirect_sends_hsts_on_what_it_lets_through_only() -> TestResult 
     assert_eq!(item.headers()[STRICT_TRANSPORT_SECURITY], expected);
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     assert_eq!(missing.headers()[STRICT_TRANSPORT_SECURITY], expected);
-    assert_eq!(socket.headers()[STRICT_TRANSPORT_SECURITY], expected);
+    #[cfg(feature = "websocket")]
+    {
+        let socket = client.websocket("/rooms/lobby").connect().await?;
+        assert_eq!(socket.headers()[STRICT_TRANSPORT_SECURITY], expected);
+    }
     assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
     assert!(
         redirected

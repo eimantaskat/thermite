@@ -45,6 +45,7 @@ State it has to change, such as a switch turned on and off while the app runs, g
 A [WebSocket handshake](websockets.md#how-it-differs-from-http-routes) skips a middleware, as it skips FastAPI's `http` middleware.
 A middleware that has to check handshakes too, as a Starlette ASGI middleware does, overrides the trait's second method, `fn runs_on_handshakes(&self) -> bool`, to return `true`; it returns `false` unless overridden, as a Python method on a base class would.
 It then gets the handshake as a `GET` request; passing it on to `next` lets the WebSocket route accept it, and answering it by itself, with anything but the route's `101`, denies it.
+A handshake is told apart the same way without the `websocket` feature, where no route accepts one, so a middleware sees the same requests in either build.
 
 ## The middleware Thermite provides
 

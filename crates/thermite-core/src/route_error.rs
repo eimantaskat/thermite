@@ -1,11 +1,13 @@
 use std::fmt;
 #[cfg(feature = "static-files")]
 use std::path::PathBuf;
+#[cfg(feature = "websocket")]
 use std::time::Duration;
 
 use http::{Method, StatusCode};
 
 use crate::description::ParameterLocation;
+#[cfg(feature = "websocket")]
 use crate::websocket::WebSocketSetting;
 
 /// Why a route, router or mount could not be added.
@@ -220,6 +222,7 @@ pub enum RouteError {
         name: String,
     },
     /// A WebSocket route added with a method other than GET.
+    #[cfg(feature = "websocket")]
     #[error("the WebSocket route `{path}` is opened with GET, not {method}")]
     WebSocketMethod {
         /// The method of the route being added.
@@ -228,18 +231,21 @@ pub enum RouteError {
         path: String,
     },
     /// A WebSocket route declaring a body.
+    #[cfg(feature = "websocket")]
     #[error("the WebSocket route `{path}` declares a body, which a handshake does not have")]
     WebSocketBody {
         /// The route's path, prefix included.
         path: String,
     },
     /// A WebSocket route given a body limit, which a handshake has no body for.
+    #[cfg(feature = "websocket")]
     #[error("the WebSocket route `{path}` has a body limit, which a handshake has no body for")]
     WebSocketBodyLimit {
         /// The route's path, prefix included.
         path: String,
     },
     /// An HTTP route given [`WebSocketLimits`](crate::WebSocketLimits), which only a WebSocket route has.
+    #[cfg(feature = "websocket")]
     #[error("the route {method} `{path}` has WebSocket limits, which only a WebSocket route has")]
     WebSocketLimitsOnHttpRoute {
         /// The method of the route being added.
@@ -248,6 +254,7 @@ pub enum RouteError {
         path: String,
     },
     /// An HTTP route given [`WebSocketOrigins`](crate::WebSocketOrigins), which only a WebSocket route has.
+    #[cfg(feature = "websocket")]
     #[error("the route {method} `{path}` has WebSocket origins, which only a WebSocket route has")]
     WebSocketOriginsOnHttpRoute {
         /// The method of the route being added.
@@ -256,6 +263,7 @@ pub enum RouteError {
         path: String,
     },
     /// A WebSocket timeout outside the range it takes, given to a route, a router or the app.
+    #[cfg(feature = "websocket")]
     #[error(
         "the WebSocket {setting} of {timeout:?}{} is outside the range it takes, {shortest:?} to {longest:?}",
         for_route(path.as_deref())
@@ -405,6 +413,7 @@ impl fmt::Display for SchemaLocation {
     }
 }
 
+#[cfg(feature = "websocket")]
 fn for_route(path: Option<&str>) -> String {
     path.map(|path| format!(" for `{path}`"))
         .unwrap_or_default()

@@ -15,6 +15,7 @@ impl<Function> WithScopes<Function> {
         Self { handler, scopes }
     }
 
+    #[cfg(feature = "websocket")]
     pub(crate) fn handler(&self) -> &Function {
         &self.handler
     }

@@ -25,6 +25,8 @@ openapi = ["thermite-core/openapi"]
 regex = ["thermite-core/regex", "thermite-macros/regex"]
 # StaticFiles and mounting it
 static-files = ["thermite-core/static-files"]
+# WebSocket routes, read and written with tokio-tungstenite
+websocket = ["thermite-core/websocket"]
 
 [dependencies]
 bytes.workspace = true

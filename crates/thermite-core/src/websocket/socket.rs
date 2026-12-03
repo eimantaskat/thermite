@@ -1,11 +1,9 @@
-use std::future::pending;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::watch;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
@@ -21,25 +19,6 @@ const REASON_LIMIT: usize = 123;
 pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> Io for T {}
-
-// fires once the server starts shutting down; a connection outside a server never sees it
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Shutdown(Option<watch::Receiver<bool>>);
-
-impl Shutdown {
-    pub(crate) fn new(stopping: watch::Receiver<bool>) -> Self {
-        Self(Some(stopping))
-    }
-
-    pub(crate) async fn requested(&mut self) {
-        if let Some(stopping) = &mut self.0
-            && stopping.wait_for(|stopping| *stopping).await.is_ok()
-        {
-            return;
-        }
-        pending::<()>().await;
-    }
-}
 
 // what a socket read from the other end
 pub(crate) enum Event {

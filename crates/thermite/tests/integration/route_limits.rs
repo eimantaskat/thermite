@@ -1,9 +1,11 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use thermite::{
-    App, Form, InputLimits, Json, Method, Model, Query, Route, RouteError, Router, StatusCode,
-    TestClient, TestWebSocketError, WebSocket, WebSocketDisconnect, post, routes, websocket,
+    App, Form, InputLimits, Json, Method, Model, Query, Route, Router, StatusCode, TestClient,
+    post, routes,
 };
+#[cfg(feature = "websocket")]
+use thermite::{RouteError, TestWebSocketError, WebSocket, WebSocketDisconnect, websocket};
 
 use crate::support::{RunningServer, TestResult};
 
@@ -39,6 +41,7 @@ async fn count_names(Form(fields): Form<Fields>) -> Json<Value> {
     Json(json!(fields.name.len()))
 }
 
+#[cfg(feature = "websocket")]
 async fn feed(socket: WebSocket, Query(search): Query<Search>) -> Result<(), WebSocketDisconnect> {
     let mut connection = socket.accept().await?;
     connection.send_text(search.tag.len().to_string()).await
@@ -153,6 +156,7 @@ async fn a_routers_body_limit_reaches_its_routes_without_their_own() -> TestResu
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_routers_body_limit_leaves_its_websocket_routes_as_they_are() -> TestResult {
     let router = Router::new().body_limit(4).websocket("/feed", feed);
@@ -165,6 +169,7 @@ async fn a_routers_body_limit_leaves_its_websocket_routes_as_they_are() -> TestR
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_routers_input_limits_reach_its_websocket_routes() -> TestResult {
     let router = Router::new()
@@ -184,6 +189,7 @@ async fn a_routers_input_limits_reach_its_websocket_routes() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[test]
 fn a_websocket_route_with_a_body_limit_is_refused() {
     let added = App::new().routes([Route::websocket("/feed", feed).body_limit(4)]);
@@ -299,6 +305,7 @@ async fn names(Form(fields): Form<Fields>) -> Json<Value> {
     Json(json!(fields.name.len()))
 }
 
+#[cfg(feature = "websocket")]
 #[websocket("/limited-feed", input_limits = InputLimits::default().with_query_parameter_limit(1))]
 async fn limited_feed(
     socket: WebSocket,
@@ -310,8 +317,10 @@ async fn limited_feed(
 #[tokio::test]
 async fn the_route_attributes_set_the_body_and_input_limits() -> TestResult {
     let app = App::new()
-        .routes(routes![names, limited_feed])?
+        .routes(routes![names])?
         .post("/other-names", count_names)?;
+    #[cfg(feature = "websocket")]
+    let app = app.routes(routes![limited_feed])?;
     let client = TestClient::start(app).await?;
     let large_name = "a".repeat(3 * MIB);
 
@@ -331,11 +340,6 @@ async fn the_route_attributes_set_the_body_and_input_limits() -> TestResult {
         .form([("name", "a"), ("name", "b")])
         .send()
         .await?;
-    let mut accepted = client.websocket("/limited-feed?tag=a").connect().await?;
-    let refused = client
-        .websocket("/limited-feed?tag=a&tag=b")
-        .connect()
-        .await;
 
     // one field padded with the empty pairs a form may hold, which count against no field limit
     let form_of_length = |length: usize| {
@@ -361,11 +365,20 @@ async fn the_route_attributes_set_the_body_and_input_limits() -> TestResult {
         json!({"detail": "Part exceeded maximum size of 1024KB."})
     );
     assert_eq!(other_two.json::<Value>()?, json!(2));
-    assert_eq!(accepted.receive_text().await?, "1");
-    assert!(matches!(
-        refused,
-        Err(TestWebSocketError::Denied(response)) if response.status() == StatusCode::FORBIDDEN
-    ));
+    #[cfg(feature = "websocket")]
+    {
+        let mut accepted = client.websocket("/limited-feed?tag=a").connect().await?;
+        let refused = client
+            .websocket("/limited-feed?tag=a&tag=b")
+            .connect()
+            .await;
+
+        assert_eq!(accepted.receive_text().await?, "1");
+        assert!(matches!(
+            refused,
+            Err(TestWebSocketError::Denied(response)) if response.status() == StatusCode::FORBIDDEN
+        ));
+    }
     client.stop().await;
     Ok(())
 }

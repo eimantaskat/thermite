@@ -92,7 +92,7 @@ What changes on the way:
 | `item: Item` | `Json<Item>`, [Request body](../tutorial/body.md) |
 | `Header()`, `Cookie()` | `Header<T>`, `Cookie<T>`, [Header and cookie parameters](../tutorial/header-cookie-params.md) |
 | `Form()` | `Form<T>`, [Form data](../tutorial/request-forms.md) |
-| `UploadFile` | `UploadFile` as a field of a `Form<T>` model, [Request files](../tutorial/request-files.md) |
+| `UploadFile` | `UploadFile` as a field of a `Form<T>` model (needs `multipart`), [Request files](../tutorial/request-files.md) |
 | `request: Request` | `request: RequestInfo`, or a `FromRequest` of your own, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.client`, `request.url_for(...)` | `request.client()`, `request.url_for(name, [(parameter, value)])`, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.url`, `request.url.scheme`, `request.scope["root_path"]` | `request.url()`, `request.scheme()`, `request.root_path()` |
@@ -142,14 +142,14 @@ What changes on the way:
 | --- | --- |
 | `@app.middleware("http")` | `App::middleware(\|request: Request, next: Next\| ...)`, [Middleware](../tutorial/middleware.md) |
 | A Starlette `BaseHTTPMiddleware` class | A type implementing `Middleware`, [Advanced middleware](../advanced/middleware.md) |
-| `CORSMiddleware`, `GZipMiddleware` | `CorsMiddleware`, [CORS](../tutorial/cors.md); `GZipMiddleware`, [Middleware](../tutorial/middleware.md#gzip) |
+| `CORSMiddleware`, `GZipMiddleware` | `CorsMiddleware`, [CORS](../tutorial/cors.md); `GZipMiddleware` (needs `gzip`), [Middleware](../tutorial/middleware.md#gzip) |
 | `TrustedHostMiddleware`, `HTTPSRedirectMiddleware` | `TrustedHostMiddleware::new([...])?`, `HttpsRedirectMiddleware::new([...])?`, [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) |
 | Security headers set by hand in a middleware | `SecurityHeadersMiddleware::new()`, and `HttpsRedirectMiddleware::hsts` for `Strict-Transport-Security`, [Advanced middleware](../advanced/middleware.md#the-middleware-thermite-provides) |
 | `BackgroundTasks` | `BackgroundTasks`, [Background tasks](../tutorial/background-tasks.md) |
 | `app.state`, a module-level global | `App::state(value)` and `State<T>` |
 | `lifespan=` | A `Resource` added with `App::resource::<T>()`, [Lifespan events](../advanced/events.md) |
-| `app.mount("/static", StaticFiles(directory="static"))` | `App::mount("/static", StaticFiles::new("static"))?`, [Static files](../tutorial/static-files.md) |
-| `@app.websocket("/ws")` | `#[websocket("/ws")]`, [WebSockets](../advanced/websockets.md) |
+| `app.mount("/static", StaticFiles(directory="static"))` | `App::mount("/static", StaticFiles::new("static"))?` (needs `static-files`), [Static files](../tutorial/static-files.md) |
+| `@app.websocket("/ws")` | `#[websocket("/ws")]` (needs `websocket`), [WebSockets](../advanced/websockets.md) |
 | `TestClient(app)` | `TestClient::start(app).await?`, [Testing](../tutorial/testing.md) |
 | `with TestClient(app) as client:` | `TestClient::start(app).await?.run(async \|client\| { ... }).await`, [Testing](../tutorial/testing.md#run) |
 | `TestClient(app, base_url="https://example.com")` | `TestClient::with_base_url("https://example.com")`, [Testing](../tutorial/testing.md#the-base-url-and-redirects-left-as-they-are) |

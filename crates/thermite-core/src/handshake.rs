@@ -1,19 +1,13 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use http::header::{
-    CONNECTION, CONTENT_TYPE, HeaderName, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
-    SEC_WEBSOCKET_PROTOCOL, SEC_WEBSOCKET_VERSION, UPGRADE,
+    CONNECTION, CONTENT_TYPE, HeaderName, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Version};
-use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use crate::handler::{Request, Response};
 
 const VERSION: &str = "13";
-
-// the Sec-WebSocket-Accept a response accepting the handshake answers with
-#[derive(Debug)]
-pub(crate) struct AcceptKey(HeaderValue);
 
 // RFC 6455 refuses an unknown version with 426, and anything else it cannot read with 400
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +44,8 @@ pub(crate) fn is_handshake_head(method: &Method, headers: &HeaderMap) -> bool {
         && has_token(headers, &UPGRADE, "websocket")
 }
 
-pub(crate) fn check_handshake(request: &Request) -> Result<AcceptKey, InvalidHandshake> {
+// the handshake's key, once its HTTP version, WebSocket version and key are all valid
+pub(crate) fn valid_key(request: &Request) -> Result<&HeaderValue, InvalidHandshake> {
     if request.version() != Version::HTTP_11 {
         return Err(InvalidHandshake::HttpVersion);
     }
@@ -61,33 +56,9 @@ pub(crate) fn check_handshake(request: &Request) -> Result<AcceptKey, InvalidHan
     }
     let mut keys = headers.get_all(SEC_WEBSOCKET_KEY).iter();
     match (keys.next(), keys.next()) {
-        (Some(key), None) if STANDARD.decode(key).is_ok_and(|key| key.len() == 16) => {
-            // base64 is always a valid header value
-            HeaderValue::from_str(&derive_accept_key(key.as_bytes()))
-                .map(AcceptKey)
-                .map_err(|_| InvalidHandshake::Key)
-        }
+        (Some(key), None) if STANDARD.decode(key).is_ok_and(|key| key.len() == 16) => Ok(key),
         _ => Err(InvalidHandshake::Key),
     }
-}
-
-pub(crate) fn requested_subprotocols(request: &Request) -> Vec<String> {
-    tokens(request.headers(), &SEC_WEBSOCKET_PROTOCOL)
-        .map(str::to_owned)
-        .collect()
-}
-
-pub(crate) fn accepted(key: AcceptKey, subprotocol: Option<HeaderValue>) -> Response {
-    let mut response = Response::default();
-    *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
-    let headers = response.headers_mut();
-    headers.insert(UPGRADE, HeaderValue::from_static("websocket"));
-    headers.insert(CONNECTION, HeaderValue::from_static("Upgrade"));
-    headers.insert(SEC_WEBSOCKET_ACCEPT, key.0);
-    if let Some(subprotocol) = subprotocol {
-        headers.insert(SEC_WEBSOCKET_PROTOCOL, subprotocol);
-    }
-    response
 }
 
 // like uvicorn's answer to a WebSocket that is closed before it is accepted
@@ -105,7 +76,7 @@ fn has_token(headers: &HeaderMap, name: &HeaderName, token: &str) -> bool {
     tokens(headers, name).any(|found| found.eq_ignore_ascii_case(token))
 }
 
-fn tokens<'headers>(
+pub(crate) fn tokens<'headers>(
     headers: &'headers HeaderMap,
     name: &HeaderName,
 ) -> impl Iterator<Item = &'headers str> {
@@ -120,12 +91,12 @@ fn tokens<'headers>(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+    pub(crate) const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
-    fn handshake(headers: &[(&str, &str)]) -> Request {
+    pub(crate) fn handshake(headers: &[(&str, &str)]) -> Request {
         let mut builder = http::Request::builder().uri("/chat");
         for (name, value) in headers {
             builder = builder.header(*name, *value);
@@ -133,7 +104,7 @@ mod tests {
         builder.body(bytes::Bytes::new()).unwrap()
     }
 
-    fn valid() -> Vec<(&'static str, &'static str)> {
+    pub(crate) fn valid() -> Vec<(&'static str, &'static str)> {
         vec![
             ("connection", "keep-alive, Upgrade"),
             ("upgrade", "WebSocket"),
@@ -154,20 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn accepts_the_key_with_the_answer_of_rfc_6455() {
-        let key = check_handshake(&handshake(&valid())).unwrap();
+    fn reads_the_key_of_a_valid_handshake() {
+        let request = handshake(&valid());
 
-        let response = accepted(key, Some(HeaderValue::from_static("chat")));
-
-        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
-        let headers = response.headers();
-        assert_eq!(
-            headers[SEC_WEBSOCKET_ACCEPT],
-            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-        );
-        assert_eq!(headers[UPGRADE], "websocket");
-        assert_eq!(headers[CONNECTION], "Upgrade");
-        assert_eq!(headers[SEC_WEBSOCKET_PROTOCOL], "chat");
+        assert_eq!(valid_key(&request).unwrap(), KEY);
     }
 
     #[test]
@@ -176,7 +137,7 @@ mod tests {
             let mut request = handshake(&valid());
             *request.version_mut() = version;
 
-            let refused = check_handshake(&request).unwrap_err();
+            let refused = valid_key(&request).unwrap_err();
 
             assert_eq!(refused, InvalidHandshake::HttpVersion);
             assert_eq!(refused.into_response().status(), StatusCode::BAD_REQUEST);
@@ -196,7 +157,7 @@ mod tests {
                     .append(SEC_WEBSOCKET_VERSION, HeaderValue::from_static(version));
             }
 
-            let response = check_handshake(&request).unwrap_err().into_response();
+            let response = valid_key(&request).unwrap_err().into_response();
 
             assert_eq!(
                 response.status(),
@@ -218,23 +179,10 @@ mod tests {
                     .append(SEC_WEBSOCKET_KEY, HeaderValue::from_str(key).unwrap());
             }
 
-            let response = check_handshake(&request).unwrap_err().into_response();
+            let response = valid_key(&request).unwrap_err().into_response();
 
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{keys:?}");
             assert_eq!(response.body().as_bytes().map(bytes::Bytes::len), Some(0));
         }
-    }
-
-    #[test]
-    fn reads_every_requested_subprotocol() {
-        let request = handshake(&[
-            ("sec-websocket-protocol", "graphql-ws, chat"),
-            ("sec-websocket-protocol", " json ,"),
-        ]);
-
-        assert_eq!(
-            requested_subprotocols(&request),
-            ["graphql-ws", "chat", "json"]
-        );
     }
 }

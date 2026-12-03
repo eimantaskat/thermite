@@ -1,9 +1,11 @@
 use http::header::HOST;
 use serde::Deserialize;
+#[cfg(feature = "websocket")]
+use thermite::WebSocket;
 use thermite::{
     App, Error, Extension, HttpError, Model, Next, Path, Request, RequestInfo,
     RequestValidationError, Response, Router, StatusCode, TestClient, UrlForError, Value,
-    WebSocket, exception_handlers, get, routes,
+    exception_handlers, get, routes,
 };
 
 use crate::support::{RunningServer, TestResult};
@@ -107,8 +109,11 @@ async fn read_item(Path(item): Path<ItemPath>, request: RequestInfo) -> Result<S
     let url = request.url_for("read_item", [("item_id", format!("{} b", item.item_id))])?;
     let path = request.url_path_for("read_item", [("item_id", 7)])?;
     let user = request.url_path_for("read_user", [("user_id", "u")])?;
-    let socket = request.url_path_for::<&str>("echo", [])?;
-    Ok(format!("{url} {path} {user} {socket}"))
+    #[cfg(feature = "websocket")]
+    let socket = format!(" {}", request.url_path_for::<&str>("echo", [])?);
+    #[cfg(not(feature = "websocket"))]
+    let socket = String::new();
+    Ok(format!("{url} {path} {user}{socket}"))
 }
 
 #[derive(Deserialize, Model)]
@@ -127,13 +132,16 @@ async fn missing(request: RequestInfo) -> Result<String, Error> {
     Ok(request.url_for("nothing", [("a", 1)])?)
 }
 
+#[cfg(feature = "websocket")]
 async fn echo(_: WebSocket) {}
 
 fn url_app() -> Result<App, thermite::RouteError> {
-    App::new()
+    let app = App::new()
         .routes(routes![read_item, missing])?
-        .include_router(Router::new().prefix("/users").routes(routes![read_user]))?
-        .websocket("/echo", echo)
+        .include_router(Router::new().prefix("/users").routes(routes![read_user]))?;
+    #[cfg(feature = "websocket")]
+    let app = app.websocket("/echo", echo)?;
+    Ok(app)
 }
 
 #[tokio::test]
@@ -147,9 +155,14 @@ async fn url_for_builds_the_url_of_a_named_route() -> TestResult {
         .send()
         .await?;
 
+    let socket = if cfg!(feature = "websocket") {
+        " /echo"
+    } else {
+        ""
+    };
     assert_eq!(
         local.text()?,
-        "https://testserver/items/a%20b /items/7 /users/u /echo"
+        format!("https://testserver/items/a%20b /items/7 /users/u{socket}")
     );
     assert!(
         elsewhere

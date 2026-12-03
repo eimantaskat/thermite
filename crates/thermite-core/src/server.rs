@@ -32,17 +32,23 @@ use crate::background::{Task, take_background_tasks};
 use crate::connection::{Connection, RootPath, TrustedProxies};
 use crate::handler::{RequestHandler, Response};
 use crate::http_error::HttpError;
-use crate::websocket::{Session, Shutdown, take_session};
+use crate::shutdown::Shutdown;
+#[cfg(feature = "websocket")]
+use crate::websocket::{Session, take_session};
 use access::AccessLog;
 use idle::{ConnectionPhase, TimedStream};
-use panic::{call_catching_panics, run_session_catching_panics};
+use panic::call_catching_panics;
+#[cfg(feature = "websocket")]
+use panic::run_session_catching_panics;
 use response_body::ResponseBody;
 use settings::{DEFAULT_BODY_LIMIT, RequestLimits, Settings};
 use slots::{Slot, Slots};
 use tasks::ResponseTasks;
 
 pub use error::{ServerError, ServerSetting};
-pub use in_process::{InProcessServer, InProcessWebSocket, WebSocketHandshake};
+pub use in_process::InProcessServer;
+#[cfg(feature = "websocket")]
+pub use in_process::{InProcessWebSocket, WebSocketHandshake};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
@@ -286,8 +292,8 @@ impl Server {
     /// Serves `handler` until the future `shutdown_requested` returns finishes, then shuts down gracefully.
     ///
     /// The server stops accepting connections, lets requests in progress finish within the
-    /// shutdown timeout and closes WebSockets with 1012. As in uvicorn, a second shutdown
-    /// request skips what is left of the wait.
+    /// shutdown timeout, and WebSockets (with the `websocket` feature) close with 1012. As in
+    /// uvicorn, a second shutdown request skips what is left of the wait.
     ///
     /// # Errors
     ///
@@ -404,6 +410,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
         slot: Slot,
     ) -> impl Future<Output = ()> + Send + 'static {
         let (sent, mut received) = mpsc::unbounded_channel::<Task>();
+        #[cfg(feature = "websocket")]
         let session_shutdown = shutdown.clone();
         // fails only for a socket already closed, which sends no request to read it
         let server_address = stream
@@ -421,6 +428,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
             let handler = Arc::clone(&handler);
             let task_slots = task_slots.clone();
             let sent = sent.clone();
+            #[cfg(feature = "websocket")]
             let shutdown = session_shutdown.clone();
             let phase = phase.clone();
             let mut connection = Connection::new(peer_address, server_address);
@@ -435,11 +443,15 @@ impl<Handler: RequestHandler> Serving<Handler> {
                 // taken before the body is read and the app called, so with every place taken the request waits
                 let task_slot = task_slots.acquire().await;
                 let access = AccessLog::start(connection.client, &request);
+                // taken out in either build, so the app sees the same request with or without WebSockets
                 let upgrade = request.extensions_mut().remove::<OnUpgrade>();
+                #[cfg(not(feature = "websocket"))]
+                drop(upgrade);
                 let mut response = handle_request(&handler, request, limits).await;
                 if let Some(access) = access {
                     access.finish(response.status());
                 }
+                #[cfg(feature = "websocket")]
                 if let (Some(session), Some(upgrade)) = (take_session(&mut response), upgrade) {
                     phase.upgraded();
                     let _ = sent.send(Box::pin(run_session(session, upgrade, shutdown)));
@@ -454,10 +466,9 @@ impl<Handler: RequestHandler> Serving<Handler> {
                 )
             }
         });
-        let connection = self
-            .builder
-            .serve_connection(TokioIo::new(stream), service)
-            .with_upgrades();
+        let connection = self.builder.serve_connection(TokioIo::new(stream), service);
+        #[cfg(feature = "websocket")]
+        let connection = connection.with_upgrades();
         let serving = async move {
             let mut connection = std::pin::pin!(connection);
             let mut shutdown = shutdown;
@@ -498,6 +509,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
     }
 }
 
+#[cfg(feature = "websocket")]
 async fn run_session(session: Session, upgrade: OnUpgrade, shutdown: Shutdown) {
     let upgraded = match upgrade.await {
         Ok(upgraded) => upgraded,

@@ -25,6 +25,10 @@ jobs:
           ! grep -E '(ERROR|WARN) ' mdbook.log
       # the API reference is served beside the book, under /api/
       - uses: Swatinem/rust-cache@v2
+      # with no features too, so a link to an item behind a feature fails here
+      - run: cargo doc --no-deps -p thermite -p thermite-core -p thermite-macros
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: cargo doc --no-deps --all-features -p thermite -p thermite-core -p thermite-macros
         env:
           RUSTDOCFLAGS: -D warnings

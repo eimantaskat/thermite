@@ -1,5 +1,5 @@
 error[E0277]: `fn(WebSocket) -> impl Future<Output = i64> {chat}` cannot handle a WebSocket route
- --> tests/route_errors/not_a_websocket_handler.rs:4:10
+ --> tests/route_errors/websocket/not_a_websocket_handler.rs:4:10
   |
 3 | #[websocket("/chat")]
   | --------------------- required by a bound introduced by this call

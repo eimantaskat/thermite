@@ -1,12 +1,15 @@
 use std::fmt;
 
 use http::Method;
-use thermite_core::{InputLimits, RouteDescription, RouteError, WebSocketLimits, WebSocketOrigins};
+use thermite_core::{InputLimits, RouteDescription, RouteError};
+#[cfg(feature = "websocket")]
+use thermite_core::{WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{RouteDependencies, RouteDependency};
 use crate::handler::{Handler, HandlerEndpoint, RequestSetup};
 use crate::lifespan::Lifespan;
 use crate::requirements::Requirements;
+#[cfg(feature = "websocket")]
 use crate::websocket::{WebSocketEndpoint, WebSocketHandler};
 
 // the scope and dependencies are known only once the routers around the route have added theirs
@@ -32,6 +35,7 @@ pub struct Route {
     tags: Vec<String>,
     limits: RouteLimits,
     // the route's own, or else the innermost router's that sets them, taken whole
+    #[cfg(feature = "websocket")]
     websocket_origins: Option<WebSocketOrigins>,
     requirements: Requirements,
     add: AddRoute,
@@ -44,6 +48,7 @@ pub(crate) struct RouteLimits {
     // each input limit merged on its own, as `InputLimits::or` does
     pub(crate) input: InputLimits,
     // set on an HTTP route only by its own call, which the core refuses
+    #[cfg(feature = "websocket")]
     pub(crate) websocket: Option<WebSocketLimits>,
 }
 
@@ -52,6 +57,7 @@ impl RouteLimits {
         Self {
             body: self.body.or(outer.body),
             input: self.input.or(outer.input),
+            #[cfg(feature = "websocket")]
             websocket: match (self.websocket, outer.websocket) {
                 (Some(own), Some(outer)) => Some(own.or(outer)),
                 (own, outer) => own.or(outer),
@@ -63,6 +69,7 @@ impl RouteLimits {
         if let Some(bytes) = self.body {
             description = description.with_body_limit(bytes);
         }
+        #[cfg(feature = "websocket")]
         if let Some(limits) = self.websocket {
             description = description.with_websocket_limits(limits);
         }
@@ -70,9 +77,21 @@ impl RouteLimits {
     }
 }
 
+// what a router passes on to each of its routes
+pub(crate) struct Nesting<'router> {
+    pub(crate) prefix: &'router str,
+    pub(crate) tags: &'router [String],
+    pub(crate) dependencies: &'router [RouteDependency],
+    pub(crate) scopes: &'router [String],
+    pub(crate) limits: RouteLimits,
+    #[cfg(feature = "websocket")]
+    pub(crate) websocket_origins: Option<&'router WebSocketOrigins>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Http,
+    #[cfg(feature = "websocket")]
     WebSocket,
 }
 
@@ -94,6 +113,7 @@ impl Route {
             description: handler.describe(RouteDescription::new(method, path)),
             tags: Vec::new(),
             limits: RouteLimits::default(),
+            #[cfg(feature = "websocket")]
             websocket_origins: None,
             requirements,
             add: Box::new(move |router, description, setup, dependencies| {
@@ -106,6 +126,7 @@ impl Route {
     }
 
     /// A WebSocket route at `path`; the handshake is a GET, which only WebSocket routes answer.
+    #[cfg(feature = "websocket")]
     pub fn websocket<Function, Extractors>(path: impl Into<String>, handler: Function) -> Self
     where
         Function: WebSocketHandler<Extractors>,
@@ -259,6 +280,7 @@ impl Route {
     /// }
     /// # assert!(app().is_ok());
     /// ```
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Self {
         self.limits.websocket = Some(limits);
@@ -286,37 +308,41 @@ impl Route {
     /// }
     /// # assert!(app().is_ok());
     /// ```
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
         self.websocket_origins = Some(origins);
         self
     }
 
-    pub(crate) fn nest_in(
-        mut self,
-        prefix: &str,
-        tags: &[String],
-        dependencies: &[RouteDependency],
-        scopes: &[String],
-        mut limits: RouteLimits,
-        websocket_origins: Option<&WebSocketOrigins>,
-    ) -> Self {
+    pub(crate) fn nest_in(mut self, router: &Nesting<'_>) -> Self {
         self.description = self
             .description
-            .with_prefix(prefix)
-            .with_scopes_first(scopes.iter().cloned());
-        self.tags.splice(0..0, tags.iter().cloned());
-        self.requirements.add_route_dependencies_first(dependencies);
+            .with_prefix(router.prefix)
+            .with_scopes_first(router.scopes.iter().cloned());
+        self.tags.splice(0..0, router.tags.iter().cloned());
+        self.requirements
+            .add_route_dependencies_first(router.dependencies);
         // a router's body limit is for the routes that read a body, which a handshake has not
-        match self.kind {
+        let limits = match self.kind {
+            #[cfg(feature = "websocket")]
             Kind::WebSocket => {
-                limits.body = None;
                 if self.websocket_origins.is_none() {
-                    self.websocket_origins = websocket_origins.cloned();
+                    self.websocket_origins = router.websocket_origins.cloned();
+                }
+                RouteLimits {
+                    body: None,
+                    ..router.limits
                 }
             }
-            Kind::Http => limits.websocket = None,
-        }
+            #[cfg(feature = "websocket")]
+            Kind::Http => RouteLimits {
+                websocket: None,
+                ..router.limits
+            },
+            #[cfg(not(feature = "websocket"))]
+            Kind::Http => router.limits,
+        };
         self.limits = self.limits.or(limits);
         self
     }
@@ -335,10 +361,12 @@ impl Route {
             .tags
             .into_iter()
             .fold(description, RouteDescription::with_tag);
-        let mut description = self.limits.add_to(description);
-        if let Some(origins) = self.websocket_origins {
-            description = description.with_websocket_origins(origins);
-        }
+        let description = self.limits.add_to(description);
+        #[cfg(feature = "websocket")]
+        let description = match self.websocket_origins {
+            Some(origins) => description.with_websocket_origins(origins),
+            None => description,
+        };
         let needed_by = shown(self.kind, &description);
         let scope = self.requirements.request_scope();
         if !scope.security_scopes && !description.scopes().is_empty() {
@@ -365,6 +393,7 @@ impl fmt::Debug for Route {
 fn shown(kind: Kind, description: &RouteDescription) -> String {
     match kind {
         Kind::Http => format!("{} {}", description.method(), description.path()),
+        #[cfg(feature = "websocket")]
         Kind::WebSocket => format!("WEBSOCKET {}", description.path()),
     }
 }

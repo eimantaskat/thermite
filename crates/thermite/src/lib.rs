@@ -85,6 +85,7 @@ mod test_client;
 mod type_map;
 #[cfg(feature = "multipart")]
 mod upload;
+#[cfg(feature = "websocket")]
 mod websocket;
 
 pub use app::App;
@@ -116,30 +117,40 @@ pub use state::State;
 pub use streaming::StreamingResponse;
 pub use test_client::{
     InvalidBaseUrl, TestClient, TestMultipart, TestRequest, TestRequestError, TestResponse,
-    TestStreamingResponse, TestWebSocket, TestWebSocketError, TestWebSocketRequest,
+    TestStreamingResponse,
 };
+#[cfg(feature = "websocket")]
+pub use test_client::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
 #[cfg(feature = "gzip")]
 pub use thermite_core::GZipMiddleware;
 #[cfg(feature = "static-files")]
 pub use thermite_core::StaticFiles;
 pub use thermite_core::{
-    ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CloseCode,
-    CorsMiddleware, CorsMiddlewareBuilder, Field, FileError, FileResponse, FrameOptions, Hsts,
+    ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CorsMiddleware,
+    CorsMiddlewareBuilder, Field, FileError, FileResponse, FrameOptions, Hsts,
     HttpAuthorizationCredentials, HttpBasicCredentials, HttpError, HttpsRedirectMiddleware,
     InputLimits, InvalidCookie, InvalidCors, InvalidCredentials, InvalidHostPattern, InvalidHsts,
-    InvalidOrigin, InvalidProxy, Limit, Message, Middleware, Next, NotLocal, OAuth2Flow, Parameter,
-    ParameterLocation, Redirect, ReferrerPolicy, Request, RequestValidationError, Response,
-    ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
-    SchemaProblem, SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError,
-    ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError,
-    Value, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, WebSocketSetting, read_api_key,
-    read_authorization, read_basic_credentials, read_bearer_credentials, read_bearer_token,
+    InvalidProxy, Limit, Middleware, Next, NotLocal, OAuth2Flow, Parameter, ParameterLocation,
+    Redirect, ReferrerPolicy, Request, RequestValidationError, Response, ResponseDescription,
+    RouteDescription, RouteError, SameSite, Schema, SchemaLocation, SchemaProblem,
+    SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError, ServerSetting,
+    SetCookie, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value,
+    read_api_key, read_authorization, read_basic_credentials, read_bearer_credentials,
+    read_bearer_token,
 };
 #[cfg(feature = "openapi")]
 pub use thermite_core::{ApiServer, Contact, ExternalDocs, License, OpenApiError, Tag};
+#[cfg(feature = "websocket")]
+pub use thermite_core::{
+    CloseCode, InvalidOrigin, Message, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins,
+    WebSocketSetting,
+};
+#[cfg(feature = "websocket")]
+pub use thermite_macros::websocket;
 pub use thermite_macros::{
-    Model, SecurityScheme, delete, get, head, options, patch, post, put, trace, websocket,
+    Model, SecurityScheme, delete, get, head, options, patch, post, put, trace,
 };
 #[cfg(feature = "multipart")]
 pub use upload::UploadFile;
+#[cfg(feature = "websocket")]
 pub use websocket::{WebSocket, WebSocketConnection, WebSocketHandler, WebSocketOutput};

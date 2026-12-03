@@ -14,8 +14,10 @@ use thermite_core::StaticFiles;
 use thermite_core::{Docs, OpenApi, RequestValidationError};
 use thermite_core::{
     InputLimits, Middleware, MiddlewareStack, Next, Pipeline, Request, RequestHandler, Response,
-    RouteError, RouteUrls, WebSocketLimits, WebSocketOrigins,
+    RouteError, RouteUrls,
 };
+#[cfg(feature = "websocket")]
+use thermite_core::{WebSocketLimits, WebSocketOrigins};
 use tokio::sync::OnceCell;
 
 use crate::dependency::{Dependency, RouteDependency};
@@ -28,6 +30,7 @@ use crate::resource::Resource;
 use crate::response::IntoResponse;
 use crate::route::Route;
 use crate::router::Router;
+#[cfg(feature = "websocket")]
 use crate::websocket::WebSocketHandler;
 
 /// An app, like FastAPI's `FastAPI`: its routes, state, resources, middleware and, with the `openapi` feature, docs.
@@ -147,6 +150,7 @@ impl App {
     /// # Errors
     ///
     /// Returns [`RouteError::WebSocketTimeoutOutOfRange`] for a timeout of zero or over a year.
+    #[cfg(feature = "websocket")]
     pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Result<Self, RouteError> {
         self.router.set_websocket_limits(limits)?;
         Ok(self)
@@ -169,6 +173,7 @@ impl App {
     /// }
     /// # assert!(app().is_ok());
     /// ```
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
         self.router.set_websocket_origins(origins);
@@ -376,6 +381,7 @@ impl App {
     ///
     /// Returns a [`RouteError`] when the route's path or what its handler reads is invalid, or it
     /// matches the same handshakes as a WebSocket route already added.
+    #[cfg(feature = "websocket")]
     pub fn websocket<Function, Extractors>(
         mut self,
         path: impl Into<String>,

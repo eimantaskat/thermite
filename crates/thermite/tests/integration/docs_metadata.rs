@@ -1,9 +1,11 @@
 use serde::Serialize;
 use serde_json::json;
 use thermite::http::header::CONTENT_TYPE;
+#[cfg(feature = "websocket")]
+use thermite::websocket;
 use thermite::{
     App, Contact, ExternalDocs, Json, License, Method, Model, Route, Router, StatusCode, Tag,
-    TestClient, Value, get, post, routes, websocket,
+    TestClient, Value, get, post, routes,
 };
 
 use crate::support::TestResult;
@@ -53,6 +55,7 @@ async fn hidden() -> &'static str {
     "still here"
 }
 
+#[cfg(feature = "websocket")]
 /// Not in the docs, as in FastAPI
 #[websocket("/chat")]
 async fn chat(_socket: thermite::WebSocket) {}
@@ -153,7 +156,10 @@ async fn explicit_settings_replace_what_the_handler_gives() -> TestResult {
 
 #[tokio::test]
 async fn marks_a_deprecated_handler_and_leaves_out_a_hidden_one_while_serving_both() -> TestResult {
-    let client = TestClient::start(app().routes(routes![read_elements, hidden, chat])?).await?;
+    let app = app().routes(routes![read_elements, hidden])?;
+    #[cfg(feature = "websocket")]
+    let app = app.routes(routes![chat])?;
+    let client = TestClient::start(app).await?;
 
     let openapi: Value = client.get("/openapi.json").send().await?.json()?;
     let elements = client.get("/elements").send().await?;

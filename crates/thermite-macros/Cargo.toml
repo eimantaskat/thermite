@@ -18,10 +18,10 @@ proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true
 
-# for the doctests, which use the macros as an app does
+# for the doctests, which use the macros as an app does; the `#[websocket]` one needs its feature
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }
-thermite.workspace = true
+thermite = { workspace = true, features = ["websocket"] }
 
 [lints]
 workspace = true

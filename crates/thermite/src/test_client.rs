@@ -3,6 +3,7 @@ mod test_multipart;
 mod test_request;
 mod test_response;
 mod test_url;
+#[cfg(feature = "websocket")]
 mod test_websocket;
 
 use std::future::poll_fn;
@@ -23,6 +24,7 @@ pub use test_multipart::TestMultipart;
 pub use test_request::{TestRequest, TestRequestError};
 pub use test_response::{TestResponse, TestStreamingResponse};
 pub use test_url::InvalidBaseUrl;
+#[cfg(feature = "websocket")]
 pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
 
 /// Sends requests to an app in process, like FastAPI's `TestClient`, without a socket.
@@ -211,6 +213,7 @@ impl TestClient {
     }
 
     /// A WebSocket handshake for `path`, like `websocket_connect`, with the headers Starlette's `TestClient` sends.
+    #[cfg(feature = "websocket")]
     pub fn websocket(&self, path: impl Into<String>) -> TestWebSocketRequest<'_> {
         TestWebSocketRequest::new(self.request(Method::GET, path))
     }

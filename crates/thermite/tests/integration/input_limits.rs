@@ -8,10 +8,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thermite::{
     App, Dependency, Depends, Form, InputLimits, Json, Model, Query, SecurityScheme, StatusCode,
-    TestClient, TestWebSocketError, WebSocket, WebSocketDisconnect,
+    TestClient,
 };
 #[cfg(feature = "multipart")]
 use thermite::{TestMultipart, UploadFile};
+#[cfg(feature = "websocket")]
+use thermite::{TestWebSocketError, WebSocket, WebSocketDisconnect};
 
 use crate::support::TestResult;
 
@@ -357,6 +359,7 @@ async fn a_text_field_and_a_file_are_each_held_to_their_own_size() -> TestResult
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_websocket_handshake_past_the_query_limit_is_refused_with_403() -> TestResult {
     let handler = |socket: WebSocket, Query(search): Query<Search>| async move {

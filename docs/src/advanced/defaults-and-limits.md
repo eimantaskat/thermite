@@ -80,6 +80,8 @@ Pydantic bounds neither, and echoes a plain password field as it was sent.
 
 ## WebSockets
 
+These come with the `websocket` feature, as the WebSocket routes do.
+
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
 | Size of a message or a frame from the client | 1 MiB | `WebSocketLimits::with_message_size_limit` | The connection is closed with 1009 |

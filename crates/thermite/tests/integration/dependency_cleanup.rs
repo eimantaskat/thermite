@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::stream;
 use serde::Deserialize;
 use thermite::{
-    App, BackgroundTasks, Bytes, CloseCode, Closes, Dependency, Depends, HttpError, Model, Outcome,
-    Query, StartupError, State, StatusCode, StreamingResponse, TestClient, WebSocket,
-    WebSocketDisconnect,
+    App, BackgroundTasks, Bytes, Closes, Dependency, Depends, HttpError, Model, Outcome, Query,
+    StartupError, State, StatusCode, StreamingResponse, TestClient,
 };
+#[cfg(feature = "websocket")]
+use thermite::{CloseCode, WebSocket, WebSocketDisconnect};
 
 use crate::support::TestResult;
 
@@ -349,6 +350,7 @@ async fn closes_failed_when_the_handler_panics() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 async fn greet(socket: WebSocket, Depends(session): Depends<Session>) {
     if let Ok(mut connection) = socket.accept().await {
         let _ = connection.send_text("hello").await;
@@ -356,6 +358,7 @@ async fn greet(socket: WebSocket, Depends(session): Depends<Session>) {
     }
 }
 
+#[cfg(feature = "websocket")]
 async fn listen(
     socket: WebSocket,
     Depends(session): Depends<Session>,
@@ -366,6 +369,7 @@ async fn listen(
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_websocket_closes_its_dependencies_once_its_handler_returns() -> TestResult {
     let log = Log::default();
@@ -593,9 +597,11 @@ async fn refuses_to_start_a_dependency_closing_after_the_response_that_needs_one
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 #[derive(Clone)]
 struct Guard;
 
+#[cfg(feature = "websocket")]
 impl Dependency for Guard {
     type Needs = ();
     type Rejection = HttpError;
@@ -605,10 +611,12 @@ impl Dependency for Guard {
     }
 }
 
+#[cfg(feature = "websocket")]
 async fn refused_socket(socket: WebSocket, _: Depends<Flaky>, _: Depends<Guard>) {
     let _ = socket;
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_dependency_failing_to_close_answers_in_place_of_a_websocket_rejection() -> TestResult {
     let log = Log::default();

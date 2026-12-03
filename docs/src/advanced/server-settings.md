@@ -85,7 +85,7 @@ Under `TestClient`, a response's tasks run before `send` returns, so neither app
 `serve` runs until the process is killed.
 `serve_with_shutdown(app, shutdown_requested)` also takes a function returning a future, and stops when that future ends, here on Ctrl+C.
 
-A graceful shutdown stops accepting connections and closes WebSockets with 1012, lets every request in progress finish and runs the background tasks that are left, and then stops the app's [resources](events.md).
+A graceful shutdown stops accepting connections and closes WebSockets with 1012 (with the `websocket` feature), lets every request in progress finish and runs the background tasks that are left, and then stops the app's [resources](events.md).
 What hasn't finished when the shutdown timeout passes is dropped.
 The function is called a second time while shutting down, so a second Ctrl+C skips what is left of it, as in uvicorn.
 

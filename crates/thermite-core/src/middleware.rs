@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::handler::{BoxedResponseFuture, Request, Response};
-use crate::websocket::is_handshake;
+use crate::handshake::is_handshake;
 
 mod cors;
 #[cfg(feature = "gzip")]

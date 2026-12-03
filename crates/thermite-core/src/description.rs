@@ -10,6 +10,7 @@ use crate::parse::InputLimits;
 use crate::response::allows_body;
 use crate::schema::{Field, Schema, UnknownFields};
 use crate::security::SecuritySchemeDescription;
+#[cfg(feature = "websocket")]
 use crate::websocket::{WebSocketLimits, WebSocketOrigins};
 pub use response::ResponseDescription;
 #[cfg(feature = "openapi")]
@@ -35,7 +36,9 @@ pub struct RouteDescription {
     scopes: Vec<String>,
     body_limit: Option<usize>,
     input_limits: InputLimits,
+    #[cfg(feature = "websocket")]
     websocket_limits: Option<WebSocketLimits>,
+    #[cfg(feature = "websocket")]
     websocket_origins: Option<WebSocketOrigins>,
 }
 
@@ -154,7 +157,9 @@ impl RouteDescription {
             scopes: Vec::new(),
             body_limit: None,
             input_limits: InputLimits::default(),
+            #[cfg(feature = "websocket")]
             websocket_limits: None,
+            #[cfg(feature = "websocket")]
             websocket_origins: None,
         }
     }
@@ -175,8 +180,8 @@ impl RouteDescription {
     /// closure calling [`Router::handle`](crate::Router::handle) leaves every request to the
     /// server's limit. The body must still arrive within the server's
     /// [body read timeout](crate::Server::with_body_read_timeout).
-    /// A WebSocket route reads no body, so adding one with a limit fails with
-    /// [`RouteError::WebSocketBodyLimit`](crate::RouteError::WebSocketBodyLimit).
+    /// A WebSocket route, with the `websocket` feature, reads no body, so adding one with a
+    /// limit fails with `RouteError::WebSocketBodyLimit`.
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = Some(bytes);
@@ -198,6 +203,7 @@ impl RouteDescription {
     /// As with [`with_input_limits`](Self::with_input_limits), each limit left unset is the
     /// router's. Only a WebSocket route has them, so adding an HTTP route with them fails with
     /// [`RouteError::WebSocketLimitsOnHttpRoute`](crate::RouteError::WebSocketLimitsOnHttpRoute).
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn with_websocket_limits(mut self, limits: WebSocketLimits) -> Self {
         self.websocket_limits = Some(limits);
@@ -209,6 +215,7 @@ impl RouteDescription {
     /// Unlike limits, the origins are taken whole: the route's replace the router's. Only a
     /// WebSocket route has them, so adding an HTTP route with them fails with
     /// [`RouteError::WebSocketOriginsOnHttpRoute`](crate::RouteError::WebSocketOriginsOnHttpRoute).
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn with_websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
         self.websocket_origins = Some(origins);
@@ -503,10 +510,17 @@ impl RouteDescription {
         self.input_limits
     }
 
+    #[cfg(feature = "websocket")]
     pub(crate) fn websocket_limits(&self) -> Option<WebSocketLimits> {
         self.websocket_limits
     }
 
+    #[cfg(feature = "websocket")]
+    pub(crate) fn has_websocket_origins(&self) -> bool {
+        self.websocket_origins.is_some()
+    }
+
+    #[cfg(feature = "websocket")]
     pub(crate) fn take_websocket_origins(&mut self) -> Option<WebSocketOrigins> {
         self.websocket_origins.take()
     }

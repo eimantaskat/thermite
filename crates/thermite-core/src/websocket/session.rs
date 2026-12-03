@@ -7,9 +7,10 @@ use tokio::sync::oneshot;
 use super::CloseCode;
 use super::driver::{Driver, Handle};
 use super::limits::WebSocketLimits;
-use super::socket::{Io, Shutdown, Socket};
+use super::socket::{Io, Socket};
 use crate::background::Task;
 use crate::handler::Response;
+use crate::shutdown::Shutdown;
 
 pub(crate) enum Decision {
     Accept { subprotocol: Option<HeaderValue> },

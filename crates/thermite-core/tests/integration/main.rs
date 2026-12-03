@@ -1,5 +1,6 @@
 mod background;
 mod background_limits;
+mod handshake;
 mod in_process;
 mod large_body;
 #[cfg(feature = "openapi")]
@@ -9,6 +10,9 @@ mod server;
 mod server_limits;
 mod support;
 mod validation;
+#[cfg(feature = "websocket")]
 mod websocket;
+#[cfg(feature = "websocket")]
 mod websocket_limits;
+#[cfg(feature = "websocket")]
 mod websocket_origins;

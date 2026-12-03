@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use thermite::{
-    App, CloseCode, Closes, Dependency, Depends, HttpError, Model, Outcome, Query, ServerError,
-    StartupError, State, StatusCode, TestClient, WebSocket,
+    App, Closes, Dependency, Depends, HttpError, Model, Outcome, Query, ServerError, StartupError,
+    State, StatusCode, TestClient,
 };
+#[cfg(feature = "websocket")]
+use thermite::{CloseCode, WebSocket};
 
 use crate::support::TestResult;
 
@@ -317,12 +319,14 @@ async fn an_overridden_dependency_closing_after_the_response_no_longer_needs_one
     Ok(())
 }
 
+#[cfg(feature = "websocket")]
 async fn greet_socket(socket: WebSocket, Depends(Greeting(greeting)): Depends<Greeting>) {
     if let Ok(mut connection) = socket.accept().await {
         let _ = connection.send_text(greeting).await;
     }
 }
 
+#[cfg(feature = "websocket")]
 #[tokio::test]
 async fn a_websocket_takes_the_override_too() -> TestResult {
     let client = TestClient::start(

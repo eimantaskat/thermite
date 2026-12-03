@@ -7,8 +7,8 @@ use bytes::Bytes;
 use http::HeaderValue;
 use tokio::sync::{mpsc, oneshot};
 
+use super::accept::{AcceptKey, accepted, requested_subprotocols};
 use super::driver::{Command, Handle};
-use super::handshake::{AcceptKey, accepted, requested_subprotocols};
 use super::limits::WebSocketLimits;
 use super::session::{Decision, Session, attach_session};
 use super::{CloseCode, Message, WebSocketDisconnect};

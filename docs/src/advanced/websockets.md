@@ -2,6 +2,11 @@
 
 A WebSocket keeps a connection open so the client and the server can both send messages whenever they like, as in a chat.
 This page follows FastAPI's WebSockets page.
+WebSockets need Thermite's `websocket` feature, which builds the tokio-tungstenite crate, so this page's app turns it on; without it `WebSocket` and `#[websocket]` don't exist, as [Cargo features](features.md) explains:
+
+```toml
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["websocket"] }
+```
 
 ```rust
 {{#include ../../../docs_src/src/bin/websockets.rs:imports}}

@@ -9,7 +9,7 @@ use super::Handler;
 use crate::dependency::{Dependency, RouteDependency};
 use crate::requirements::Requirements;
 
-/// A handler that runs the dependency `T` before its arguments, made by [`Handler::dependency`](crate::Handler::dependency) or [`WebSocketHandler::dependency`](crate::WebSocketHandler::dependency).
+/// A handler that runs the dependency `T` before its arguments, made by [`Handler::dependency`](crate::Handler::dependency) or, with the `websocket` feature, `WebSocketHandler::dependency`.
 ///
 /// The route it answers runs and documents `T`, beside the dependencies of its routers and the app.
 pub struct WithDependency<Function, T> {
@@ -26,6 +26,7 @@ impl<Function, T> WithDependency<Function, T> {
         }
     }
 
+    #[cfg(feature = "websocket")]
     pub(crate) fn handler(&self) -> &Function {
         &self.handler
     }

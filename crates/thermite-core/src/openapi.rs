@@ -12,9 +12,9 @@ use serde_json::Value;
 use crate::connection::root_path;
 use crate::description::ResponseDescription;
 use crate::handler::{Request, Response};
+use crate::handshake::is_handshake;
 use crate::route_error::SchemaProblem;
 use crate::router::Router;
-use crate::websocket::is_handshake;
 pub use info::{Contact, ExternalDocs, License, Tag};
 pub use servers::ApiServer;
 

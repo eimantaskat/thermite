@@ -65,6 +65,7 @@ impl ConnectionPhase {
         self.change(Phase::Busy, Phase::Finishing);
     }
 
+    #[cfg(feature = "websocket")]
     pub(super) fn upgraded(&self) {
         self.0.store(Phase::Upgraded as u8, Ordering::Relaxed);
     }

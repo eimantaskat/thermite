@@ -26,7 +26,7 @@ getrandom = { version = "0.4.3", default-features = false }
 http = "1.5.0"
 # gzip for GZipMiddleware, on the pure-Rust miniz_oxide backend
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend", "runtime_detection"] }
-futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3.34", default-features = false }
 http-body-util = "0.1.5"
 # HTTP dates for StaticFiles' Last-Modified and the test client's cookie expiry, already built for hyper
 httpdate = "1.0.3"

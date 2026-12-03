@@ -7,8 +7,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use http::header::HOST;
 use http::uri::Authority;
 
+use crate::handshake::is_handshake;
 use crate::parse::parse_authority;
-use crate::websocket::is_handshake;
 
 pub(crate) use root_path::RootPath;
 pub use trusted_proxies::{InvalidProxy, TrustedProxies};

@@ -17,6 +17,7 @@ multipart = ["dep:multer"]
 openapi = []
 regex = ["dep:regex"]
 static-files = []
+websocket = ["dep:tokio-tungstenite", "futures-util/sink"]
 
 [dependencies]
 base64.workspace = true
@@ -35,7 +36,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
-tokio-tungstenite.workspace = true
+tokio-tungstenite = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]

@@ -15,6 +15,7 @@ mod connection;
 mod decoder;
 mod description;
 mod handler;
+mod handshake;
 mod http_error;
 mod middleware;
 #[cfg(feature = "openapi")]
@@ -26,9 +27,11 @@ mod router;
 mod schema;
 mod security;
 mod server;
+mod shutdown;
 mod static_files;
 mod upload;
 mod validation;
+#[cfg(feature = "websocket")]
 mod websocket;
 
 pub use arguments::Arguments;
@@ -63,15 +66,16 @@ pub use security::{
     read_basic_credentials, read_bearer_credentials, read_bearer_token,
 };
 pub use serde_json::Value;
-pub use server::{
-    InProcessServer, InProcessWebSocket, Server, ServerError, ServerSetting, WebSocketHandshake,
-};
+pub use server::{InProcessServer, Server, ServerError, ServerSetting};
+#[cfg(feature = "websocket")]
+pub use server::{InProcessWebSocket, WebSocketHandshake};
 #[cfg(feature = "static-files")]
 pub use static_files::StaticFiles;
 pub use static_files::{FileError, FileResponse};
 #[cfg(feature = "multipart")]
 pub use upload::{UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;
+#[cfg(feature = "websocket")]
 pub use websocket::{
     CloseCode, InvalidOrigin, Message, WebSocket, WebSocketConnection, WebSocketDisconnect,
     WebSocketHandler, WebSocketLimits, WebSocketOrigins, WebSocketSetting,

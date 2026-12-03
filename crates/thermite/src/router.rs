@@ -4,12 +4,15 @@ mod mount;
 use http::Method;
 #[cfg(feature = "static-files")]
 use thermite_core::StaticFiles;
-use thermite_core::{InputLimits, RouteError, WebSocketLimits, WebSocketOrigins};
+use thermite_core::{InputLimits, RouteError};
+#[cfg(feature = "websocket")]
+use thermite_core::{WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
 use crate::method_routes::method_routes;
-use crate::route::{Route, RouteLimits};
+use crate::route::{Nesting, Route, RouteLimits};
+#[cfg(feature = "websocket")]
 use crate::websocket::WebSocketHandler;
 #[cfg(feature = "static-files")]
 use mount::Mount;
@@ -46,6 +49,7 @@ pub struct Router {
     dependencies: Vec<RouteDependency>,
     scopes: Vec<String>,
     limits: RouteLimits,
+    #[cfg(feature = "websocket")]
     websocket_origins: Option<WebSocketOrigins>,
     routes: Vec<Route>,
     #[cfg(feature = "static-files")]
@@ -128,6 +132,7 @@ impl Router {
     /// this one too; HTTP routes are left as they are. A later call replaces an earlier one, and
     /// a timeout out of range makes including the router in the app fail with
     /// [`RouteError::WebSocketTimeoutOutOfRange`], whether or not a route takes it.
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket_limits(mut self, limits: WebSocketLimits) -> Self {
         self.limits.websocket = Some(limits);
@@ -139,6 +144,7 @@ impl Router {
     /// They are taken whole: a route's own come first, then the innermost router's, then the
     /// app's [`WebSocketOrigins`](crate::App::websocket_origins). They reach the routers included
     /// in this one too; HTTP routes are left as they are. A later call replaces an earlier one.
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
         self.websocket_origins = Some(origins);
@@ -230,6 +236,7 @@ impl Router {
     );
 
     /// Adds `handler` as the WebSocket route at `path`.
+    #[cfg(feature = "websocket")]
     #[must_use]
     pub fn websocket<Function, Extractors>(
         mut self,
@@ -280,12 +287,14 @@ impl Router {
             dependencies,
             scopes,
             limits,
+            #[cfg(feature = "websocket")]
             websocket_origins,
             routes,
             #[cfg(feature = "static-files")]
             mounts,
             invalid,
         } = self;
+        #[cfg(feature = "websocket")]
         let invalid = invalid.or_else(|| {
             limits
                 .websocket
@@ -297,14 +306,15 @@ impl Router {
             .map(|mount| mount.nest_in(&prefix))
             .collect();
         let routes = routes.into_iter().map(move |route| {
-            route.nest_in(
-                &prefix,
-                &tags,
-                &dependencies,
-                &scopes,
+            route.nest_in(&Nesting {
+                prefix: &prefix,
+                tags: &tags,
+                dependencies: &dependencies,
+                scopes: &scopes,
                 limits,
-                websocket_origins.as_ref(),
-            )
+                #[cfg(feature = "websocket")]
+                websocket_origins: websocket_origins.as_ref(),
+            })
         });
         RouterParts {
             routes,

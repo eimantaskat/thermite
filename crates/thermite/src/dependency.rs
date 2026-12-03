@@ -14,8 +14,10 @@ use crate::extract::{FromRequest, describe_extractor};
 use crate::requirements::Requirements;
 use crate::response::{IntoResponse, describe_failures};
 
+#[cfg(feature = "websocket")]
+pub(crate) use close::close_all;
 use close::{Close, Pending};
-pub(crate) use close::{close_all, close_before_response, closing_on_panic};
+pub(crate) use close::{close_before_response, closing_on_panic};
 pub(crate) use overrides::DependencyOverrides;
 pub(crate) use route_dependencies::{RouteDependencies, RouteDependency};
 

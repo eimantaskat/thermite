@@ -214,6 +214,7 @@ impl<'client> TestRequest<'client> {
     }
 
     // the request with the client's cookies, and the URL they were sent to
+    #[cfg(feature = "websocket")]
     pub(super) fn build(self) -> Result<(Request, TestUrl), TestRequestError> {
         let client = self.client;
         let prepared = self.prepare()?;
@@ -221,6 +222,7 @@ impl<'client> TestRequest<'client> {
         Ok((request, prepared.url))
     }
 
+    #[cfg(feature = "websocket")]
     pub(super) fn client(&self) -> &'client TestClient {
         self.client
     }
