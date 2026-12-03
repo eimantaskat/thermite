@@ -55,6 +55,13 @@ trybuild = "1.0.122"
 # UUIDs for models, behind thermite's `uuid` feature; only the type is needed
 uuid = { version = "1.25.0", default-features = false }
 
+# full debug info for every feature combination the checks build ran to hundreds of GB; backtraces keep file and line
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # a password takes seconds to hash unoptimized, so the full example's tests would crawl
 [profile.dev.package.argon2]
 opt-level = 3
