@@ -1,4 +1,6 @@
+use std::any::Any;
 use std::future::{Future, ready};
+use std::marker::PhantomData;
 
 use proptest::prelude::*;
 use proptest::strategy::BoxedStrategy;
@@ -11,9 +13,12 @@ use thermite::{
     App, Arguments, Bytes, FromRequest, Json, Model, Request, Response, RouteDescription,
     StatusCode, TestClient, ToSchema,
 };
+use thermite_core::{BodyDecoder, Schema, deserialize_checked};
 use tokio::runtime::Builder;
 
 use crate::support::TestResult;
+
+mod hand_written;
 
 #[derive(Serialize, Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +41,21 @@ struct Item {
     extra: Value,
 }
 
+// without the any-value field, which alone sends a body to validation, so serde decodes it
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Plain {
+    name: String,
+    price: f64,
+    quantity: i64,
+    active: bool,
+    tags: Vec<String>,
+    note: Option<String>,
+    #[model(default = 1)]
+    count: i64,
+    owner: Option<Owner>,
+}
+
 // the body as the core validated it, the only path `Json` had before it decoded bodies itself
 struct Validated<T>(T);
 
@@ -51,11 +71,51 @@ impl<T: ToSchema + DeserializeOwned + Send> FromRequest for Validated<T> {
         arguments: &Arguments,
     ) -> impl Future<Output = Result<Self, Response>> + Send {
         let body = arguments.body().unwrap_or(&Value::Null);
-        ready(T::deserialize(body).map(Self).map_err(|_| {
-            let mut response = Response::default();
-            *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
-            response
-        }))
+        ready(
+            T::deserialize(body)
+                .map(Self)
+                .map_err(|_| internal_server_error()),
+        )
+    }
+}
+
+fn internal_server_error() -> Response {
+    let mut response = Response::default();
+    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+    response
+}
+
+// the body only as the decoder read it, answering 500 when it gave the body to validation
+struct DecodedOnly<T>(T);
+
+struct Checked<T>(PhantomData<fn() -> T>);
+
+impl<T: DeserializeOwned + Send + 'static> BodyDecoder for Checked<T> {
+    fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
+        let decoded: T = deserialize_checked(schema, body)?;
+        Some(Box::new(decoded))
+    }
+}
+
+impl<T: ToSchema + DeserializeOwned + Send + 'static> FromRequest for DecodedOnly<T> {
+    type Rejection = Response;
+
+    fn describe(description: RouteDescription) -> RouteDescription {
+        description.body_with_decoder(T::schema(), Checked::<T>(PhantomData))
+    }
+
+    fn from_request(
+        _: &Request,
+        arguments: &Arguments,
+    ) -> impl Future<Output = Result<Self, Response>> + Send {
+        let decoded = arguments
+            .take_decoded_body()
+            .and_then(|decoded| decoded.downcast::<T>().ok());
+        ready(
+            decoded
+                .map(|decoded| Self(*decoded))
+                .ok_or_else(internal_server_error),
+        )
     }
 }
 
@@ -67,6 +127,18 @@ fn app() -> Result<App, thermite::RouteError> {
         .post(
             "/validated",
             |Validated(items): Validated<Vec<Item>>| async move { Json(items) },
+        )?
+        .post(
+            "/decoded/plain",
+            |Json(items): Json<Vec<Plain>>| async move { Json(items) },
+        )?
+        .post(
+            "/validated/plain",
+            |Validated(items): Validated<Vec<Plain>>| async move { Json(items) },
+        )?
+        .post(
+            "/decoder-only/plain",
+            |DecodedOnly(items): DecodedOnly<Vec<Plain>>| async move { Json(items) },
         )
 }
 
@@ -130,7 +202,7 @@ fn item(clean: bool) -> impl Strategy<Value = Value> {
         ),
         pick(
             vec![json!({"name": "ada"}), json!({"name": "ada", "age": 36})],
-            vec![json!({}), json!("ada"), json!(null)],
+            vec![json!({}), json!("ada"), json!(null), json!(["ada"])],
             false,
         ),
         pick(
@@ -159,6 +231,31 @@ fn item(clean: bool) -> impl Strategy<Value = Value> {
     )
 }
 
+// a `Plain` valid as it is, with its default given, so that serde decodes it
+fn clean_plain() -> impl Strategy<Value = Value> {
+    item(true).prop_map(|item| {
+        let mut plain = without(&item, &["extra", "unknown"]);
+        plain["owner"] = json!({"name": "ada"});
+        if plain.get("count").is_none() {
+            plain["count"] = json!(2);
+        }
+        plain
+    })
+}
+
+// a valid `Plain` sent as the array of its values, or with its owner so, which serde would read into a struct
+fn plain_as_array() -> impl Strategy<Value = Value> {
+    let names = [
+        "name", "price", "quantity", "active", "tags", "note", "count", "owner",
+    ];
+    clean_plain().prop_flat_map(move |plain| {
+        let values: Vec<Value> = names.iter().map(|name| plain[name].clone()).collect();
+        let mut owner_as_array = plain.clone();
+        owner_as_array["owner"] = json!(["ada"]);
+        prop_oneof![Just(Value::Array(values)), Just(owner_as_array)]
+    })
+}
+
 fn body() -> impl Strategy<Value = Value> {
     prop_oneof![
         4 => proptest::collection::vec(item(true), 1..4).prop_map(Value::Array),
@@ -166,6 +263,29 @@ fn body() -> impl Strategy<Value = Value> {
         1 => item(true),
         1 => Just(json!(null)),
     ]
+}
+
+fn plain_body() -> impl Strategy<Value = Value> {
+    let unclean = item(false).prop_map(|item| without(&item, &["extra"]));
+    prop_oneof![
+        6 => proptest::collection::vec(clean_plain(), 1..4).prop_map(Value::Array),
+        3 => proptest::collection::vec(unclean, 0..4).prop_map(Value::Array),
+        2 => proptest::collection::vec(plain_as_array(), 1..3).prop_map(Value::Array),
+        1 => Just(json!(null)),
+    ]
+}
+
+fn without(item: &Value, names: &[&str]) -> Value {
+    match item {
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .filter(|(name, _)| !names.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 #[test]
@@ -184,19 +304,38 @@ fn a_decoded_body_answers_as_the_validated_one_does() -> TestResult {
         })
     };
 
-    let mut runner = TestRunner::new(Config::with_cases(512));
+    let cases = 512;
+    let decoder_answered = std::cell::Cell::new(0);
+    let mut runner = TestRunner::new(Config::with_cases(cases));
     runner
-        .run(&body(), |body| {
+        .run(&(body(), plain_body()), |(body, plain)| {
+            let failed = |error: thermite::TestRequestError| TestCaseError::fail(error.to_string());
             let body = Bytes::from(body.to_string());
-            let decoded = send("/decoded", body.clone())
-                .map_err(|error| TestCaseError::fail(error.to_string()))?;
-            let validated =
-                send("/validated", body).map_err(|error| TestCaseError::fail(error.to_string()))?;
-            prop_assert_ne!(validated.0, StatusCode::INTERNAL_SERVER_ERROR);
-            prop_assert_eq!(decoded, validated);
+            let plain = Bytes::from(plain.to_string());
+            for (decoding, validating, body) in [
+                ("/decoded", "/validated", &body),
+                ("/decoded/plain", "/validated/plain", &plain),
+            ] {
+                let decoded = send(decoding, body.clone()).map_err(failed)?;
+                let validated = send(validating, body.clone()).map_err(failed)?;
+                prop_assert_ne!(validated.0, StatusCode::INTERNAL_SERVER_ERROR);
+                prop_assert_eq!(decoded, validated);
+            }
+            let decoder_only = send("/decoder-only/plain", plain.clone()).map_err(failed)?;
+            if decoder_only.0 == StatusCode::OK {
+                let validated = send("/validated/plain", plain).map_err(failed)?;
+                prop_assert_eq!(decoder_only, validated);
+                decoder_answered.set(decoder_answered.get() + 1);
+            }
             Ok(())
         })
         .map_err(|error| error.to_string())?;
+    // the plain bodies are mostly clean, so the decoder must have read a good share of them
+    assert!(
+        decoder_answered.get() * 4 >= cases,
+        "the decoder read {} of {cases} bodies",
+        decoder_answered.get()
+    );
 
     // raw bodies serde_json cannot write: a repeated key, refused whether or not the route decodes, and a body cut short
     for body in [
@@ -208,7 +347,113 @@ fn a_decoded_body_answers_as_the_validated_one_does() -> TestResult {
         let validated = send("/validated", Bytes::from_static(body.as_bytes()))?;
         assert_eq!(decoded, validated, "{body}");
     }
+    for body in [
+        r#"[{"name": "a", "name": "b", "price": 1, "quantity": 1, "active": true, "tags": [], "count": 1}]"#,
+        r#"[{"name": "a", "price": 1, "quantity": 1, "active": true, "tags": [], "count": 1, "owner": {"name": "o", "name": 2}}]"#,
+        r#"[{"name": "a", "price": 1, "quantity": 1, "active": true, "tags": [], "count": 1, "count": 2}]"#,
+        r#"[{"name": "a""#,
+    ] {
+        let decoded = send("/decoded/plain", Bytes::from_static(body.as_bytes()))?;
+        let validated = send("/validated/plain", Bytes::from_static(body.as_bytes()))?;
+        assert_eq!(decoded, validated, "{body}");
+    }
     runtime.block_on(client.stop());
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Model)]
+enum Colour {
+    Red,
+}
+
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Paint {
+    colour: Colour,
+    owner: Option<Owner>,
+    sizes: Vec<i64>,
+}
+
+async fn decoded_and_validated(
+    client: &TestClient,
+    path: &str,
+    body: &'static str,
+) -> Result<[(StatusCode, Value); 2], Box<dyn std::error::Error>> {
+    let mut answers = Vec::new();
+    for route in ["decoded", "validated"] {
+        let response = client
+            .post(format!("/{route}{path}"))
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await?;
+        answers.push((response.status(), response.json::<Value>()?));
+    }
+    let [decoded, validated] = <[_; 2]>::try_from(answers).map_err(|_| "two answers")?;
+    Ok([decoded, validated])
+}
+
+#[tokio::test]
+async fn a_decoded_body_refuses_the_shapes_serde_accepts_beyond_the_schema() -> TestResult {
+    let app = App::new()
+        .post("/decoded/owner", |Json(owner): Json<Owner>| async move {
+            Json(owner)
+        })?
+        .post(
+            "/validated/owner",
+            |Validated(owner): Validated<Owner>| async move { Json(owner) },
+        )?
+        .post("/decoded/colour", |Json(colour): Json<Colour>| async move {
+            Json(colour)
+        })?
+        .post(
+            "/validated/colour",
+            |Validated(colour): Validated<Colour>| async move { Json(colour) },
+        )?
+        .post("/decoded/paint", |Json(paint): Json<Paint>| async move {
+            Json(paint)
+        })?
+        .post(
+            "/validated/paint",
+            |Validated(paint): Validated<Paint>| async move { Json(paint) },
+        )?;
+    let client = TestClient::start(app).await?;
+
+    for (path, body) in [
+        ("/owner", r#"["ada"]"#),
+        ("/colour", r#"{"Red": null}"#),
+        ("/colour", r#"{"Red": []}"#),
+        ("/paint", r#"{"colour": {"Red": null}, "sizes": []}"#),
+        (
+            "/paint",
+            r#"{"colour": "Red", "owner": ["ada"], "sizes": []}"#,
+        ),
+        ("/paint", r#"["Red", null, []]"#),
+        ("/paint", r#"{"colour": "Red", "sizes": [true]}"#),
+        ("/paint", r#"{"colour": "Red", "sizes": {"0": 1}}"#),
+        ("/owner", r#"{"name": 1}"#),
+    ] {
+        let [decoded, validated] = decoded_and_validated(&client, path, body).await?;
+        assert_eq!(validated.0, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(decoded, validated, "{body}");
+    }
+    for (path, body) in [
+        ("/owner", r#"{"name": "ada"}"#),
+        ("/colour", r#""Red""#),
+        (
+            "/paint",
+            r#"{"colour": "Red", "owner": null, "sizes": [1]}"#,
+        ),
+        (
+            "/paint",
+            r#"{"colour": "Red", "owner": {"name": "ada"}, "sizes": []}"#,
+        ),
+    ] {
+        let [decoded, validated] = decoded_and_validated(&client, path, body).await?;
+        assert_eq!(validated.0, StatusCode::OK, "{body}");
+        assert_eq!(decoded, validated, "{body}");
+    }
+    client.stop().await;
     Ok(())
 }
 

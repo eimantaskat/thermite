@@ -74,7 +74,7 @@ struct Holding {
 }
 
 impl BodyDecoder for Holding {
-    fn decode(&self, _body: &[u8]) -> Option<Box<dyn Any + Send>> {
+    fn decode(&self, _body: &[u8], _: &Schema) -> Option<Box<dyn Any + Send>> {
         self.started.notify_one();
         let released = self
             .release
@@ -132,7 +132,7 @@ async fn answers_other_requests_while_a_large_body_is_read() -> TestResult {
 struct Panicking;
 
 impl BodyDecoder for Panicking {
-    fn decode(&self, body: &[u8]) -> Option<Box<dyn Any + Send>> {
+    fn decode(&self, body: &[u8], _: &Schema) -> Option<Box<dyn Any + Send>> {
         assert!(body.is_empty(), "the decoder failed");
         None
     }

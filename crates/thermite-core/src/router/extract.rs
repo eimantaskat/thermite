@@ -120,7 +120,10 @@ pub(super) fn read_body(
         )));
     }
     // a decoded body is valid, so only the parameters are left to report
-    if let Some(decoded) = decoder.as_ref().and_then(|decoder| decoder.decode(body)) {
+    if let Some(decoded) = decoder
+        .as_ref()
+        .and_then(|decoder| decoder.decode(body, schema))
+    {
         return Ok(ReadBody {
             decoded: Some(decoded),
             ..ReadBody::default()
@@ -537,7 +540,7 @@ mod tests {
     struct Integer;
 
     impl BodyDecoder for Integer {
-        fn decode(&self, body: &[u8]) -> Option<Box<dyn Any + Send>> {
+        fn decode(&self, body: &[u8], _: &Schema) -> Option<Box<dyn Any + Send>> {
             let integer: i64 = serde_json::from_slice(body).ok()?;
             Some(Box::new(integer))
         }
@@ -582,7 +585,7 @@ mod tests {
     struct Anything;
 
     impl BodyDecoder for Anything {
-        fn decode(&self, _: &[u8]) -> Option<Box<dyn Any + Send>> {
+        fn decode(&self, _: &[u8], _: &Schema) -> Option<Box<dyn Any + Send>> {
             Some(Box::new(()))
         }
     }

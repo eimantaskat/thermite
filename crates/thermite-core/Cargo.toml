@@ -49,6 +49,7 @@ criterion.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 proptest.workspace = true
 reqwest.workspace = true
+serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["io-util", "sync", "test-util"] }
 
 [[bench]]

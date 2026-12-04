@@ -40,7 +40,7 @@ pub use body::{Body, BodyError, BoxError};
 pub use connection::{
     InvalidProxy, TrustedProxies, base_url, client_address, request_url, root_path, scheme,
 };
-pub use decoder::BodyDecoder;
+pub use decoder::{BodyDecoder, deserialize_checked};
 pub use description::{Parameter, ParameterLocation, ResponseDescription, RouteDescription};
 pub use handler::{Request, RequestHandler, Response, RouteHandler};
 pub use http_error::HttpError;

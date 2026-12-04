@@ -448,38 +448,38 @@ async fn a_body_model_ignoring_unknown_fields_drops_them() -> TestResult {
     Ok(())
 }
 
-// read as an integer by validation, but as anything by serde, so the answer tells which of them read the body
-struct Lax;
+// an integer that notes whether serde read it from the body or from the `Value` validation made
+struct ReadFrom(&'static str);
 
-impl ToSchema for Lax {
+impl ToSchema for ReadFrom {
     fn schema() -> Schema {
         Schema::integer()
     }
 }
 
-impl<'de> Deserialize<'de> for Lax {
+impl<'de> Deserialize<'de> for ReadFrom {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
+        let validated = std::any::type_name::<D>().contains("serde_json::value::Value");
+        i64::deserialize(deserializer)?;
+        Ok(Self(if validated { "validated" } else { "decoded" }))
     }
 }
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "only how the body is read matters")]
 struct Derived {
-    value: Lax,
+    value: ReadFrom,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "only how the body is read matters")]
 struct ByHand {
-    value: Lax,
+    value: ReadFrom,
 }
 
 impl Model for ByHand {
     fn fields() -> Vec<Field> {
-        vec![Field::new("value", Lax::schema())]
+        vec![Field::new("value", ReadFrom::schema())]
     }
 
     fn unknown_fields() -> UnknownFields {
@@ -490,10 +490,14 @@ impl Model for ByHand {
 #[tokio::test]
 async fn a_derived_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> TestResult {
     let app = App::new()
-        .post("/derived", |_: Json<Derived>| async { "decoded" })?
-        .post("/by-hand", |_: Json<ByHand>| async { "decoded" })?;
+        .post("/derived", |Json(body): Json<Derived>| async move {
+            body.value.0
+        })?
+        .post("/by-hand", |Json(body): Json<ByHand>| async move {
+            body.value.0
+        })?;
     let client = TestClient::start(app).await?;
-    let body = json!({"value": "not an integer"});
+    let body = json!({"value": 1});
 
     let derived = client.post("/derived").json(&body).send().await?;
     let by_hand = client.post("/by-hand").json(&body).send().await?;
@@ -504,7 +508,7 @@ async fn a_derived_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> 
         .await?;
 
     assert_eq!(derived.text()?, "decoded");
-    assert_eq!(by_hand.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(by_hand.text()?, "validated");
     assert_eq!(
         unknown.json::<Value>()?,
         json!({"detail": [extra(&["body", "admin"], &json!(true))]})

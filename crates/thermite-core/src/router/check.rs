@@ -353,7 +353,7 @@ mod tests {
     struct Anything;
 
     impl crate::BodyDecoder for Anything {
-        fn decode(&self, _: &[u8]) -> Option<Box<dyn std::any::Any + Send>> {
+        fn decode(&self, _: &[u8], _: &Schema) -> Option<Box<dyn std::any::Any + Send>> {
             Some(Box::new(()))
         }
     }

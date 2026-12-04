@@ -2,6 +2,7 @@ mod coerce;
 mod constraints;
 mod date_time;
 mod echo;
+mod guided;
 #[cfg(feature = "openapi")]
 mod json_schema;
 mod pattern;
@@ -508,6 +509,14 @@ impl Schema {
                 .find_map(|field| field.schema.invalid_constraint(Some(field.name()))),
             _ => None,
         }
+    }
+
+    // a deserializer that refuses a value of a shape this schema doesn't allow, before the type reads it
+    pub(crate) fn guide<'de, D: serde::Deserializer<'de>>(
+        &self,
+        deserializer: D,
+    ) -> impl serde::Deserializer<'de, Error = D::Error> {
+        guided::Guided::new(self, deserializer)
     }
 
     // what a decoder can't vouch for: constraints; dates and times, which serde's date types read more loosely than RFC 3339; and keys serde doesn't check for repeats, those of a map or any value, and those an object ignores

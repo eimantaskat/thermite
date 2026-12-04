@@ -6,7 +6,8 @@ use http::StatusCode;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thermite_core::{
-    Arguments, BodyDecoder, Request, Response, ResponseDescription, RouteDescription, Value,
+    Arguments, BodyDecoder, Request, Response, ResponseDescription, RouteDescription, Schema,
+    Value, deserialize_checked,
 };
 
 use crate::extract::FromRequest;
@@ -62,12 +63,12 @@ impl<T: ToSchema + DeserializeOwned + Send + 'static> FromRequest for Json<T> {
     }
 }
 
-// serde is never more lenient than the schema `derive(Model)` writes but for dates and times, which the core validates itself
+// serde reads through the schema, so it takes only a body validation would accept, constraints aside, which the core keeps from the decoder
 struct Serde<T>(PhantomData<fn() -> T>);
 
 impl<T: DeserializeOwned + Send + 'static> BodyDecoder for Serde<T> {
-    fn decode(&self, body: &[u8]) -> Option<Box<dyn Any + Send>> {
-        let decoded: T = serde_json::from_slice(body).ok()?;
+    fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
+        let decoded: T = deserialize_checked(schema, body)?;
         Some(Box::new(decoded))
     }
 }
