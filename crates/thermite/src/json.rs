@@ -63,13 +63,17 @@ impl<T: ToSchema + DeserializeOwned + Send + 'static> FromRequest for Json<T> {
     }
 }
 
-// serde reads through the schema, so it takes only a body validation would accept, constraints aside, which the core keeps from the decoder
+// serde reads through the schema, so it takes only a body validation would accept
 struct Serde<T>(PhantomData<fn() -> T>);
 
 impl<T: DeserializeOwned + Send + 'static> BodyDecoder for Serde<T> {
     fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
         let decoded: T = deserialize_checked(schema, body)?;
         Some(Box::new(decoded))
+    }
+
+    fn checks_schema(&self) -> bool {
+        true
     }
 }
 

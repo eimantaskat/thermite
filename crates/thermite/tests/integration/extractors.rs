@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use thermite::http::header::CONTENT_TYPE;
-use thermite::{App, Cookie, Field, Header, Json, Model, Path, Query, StatusCode, ToSchema};
+use thermite::{
+    App, Cookie, Field, Header, Json, Model, Path, Query, ServerError, StatusCode, TestClient,
+    ToSchema,
+};
 
 use crate::support::{RunningServer, TestResult};
 
@@ -196,6 +199,76 @@ async fn answers_500_when_a_model_and_its_serde_impl_disagree() -> TestResult {
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(response.text().await?, "Internal Server Error");
     server.stop().await
+}
+
+// serde reads it as a map rather than a struct, so the extractor names its fields from the model
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct Labels(std::collections::BTreeMap<String, Option<String>>);
+
+impl Model for Labels {
+    fn fields() -> Vec<Field> {
+        vec![
+            Field::new("colour", String::schema()),
+            Field::new("size", String::schema()).optional(),
+        ]
+    }
+}
+
+#[tokio::test]
+async fn a_model_serde_reads_as_a_map_takes_the_fields_the_model_declares() -> TestResult {
+    let app = App::new().get("/labels", |Query(labels): Query<Labels>| async move {
+        format!("{:?}", labels.0)
+    })?;
+    let server = RunningServer::start(app).await?;
+
+    let both = reqwest::get(server.url("/labels?colour=red&size=xl&other=1")).await?;
+    let one = reqwest::get(server.url("/labels?colour=red")).await?;
+
+    assert_eq!(
+        both.text().await?,
+        r#"{"colour": Some("red"), "size": Some("xl")}"#
+    );
+    assert_eq!(
+        one.text().await?,
+        r#"{"colour": Some("red"), "size": None}"#
+    );
+    server.stop().await
+}
+
+#[derive(Deserialize)]
+struct Unread {
+    id: i64,
+}
+
+impl Model for Unread {
+    fn fields() -> Vec<Field> {
+        vec![
+            Field::new("id", i64::schema()),
+            Field::new("extra", String::schema()),
+        ]
+    }
+}
+
+#[tokio::test]
+async fn refuses_to_start_with_a_model_declaring_a_field_its_deserialize_does_not_read()
+-> TestResult {
+    let app = App::new().get("/items", |Query(item): Query<Unread>| async move {
+        item.id.to_string()
+    })?;
+
+    let Some(ServerError::Startup(error)) = TestClient::start(app).await.err() else {
+        return Err("the app started".into());
+    };
+
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "GET /items reads {} from the query parameters, which declares the field extra that its Deserialize doesn't read",
+            std::any::type_name::<Unread>()
+        )
+    );
+    Ok(())
 }
 
 #[test]

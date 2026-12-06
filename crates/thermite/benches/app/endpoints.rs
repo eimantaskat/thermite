@@ -47,6 +47,28 @@ struct Order {
     items: Vec<Item>,
 }
 
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct ConstrainedItem {
+    #[model(min_length = 1, max_length = 50)]
+    name: String,
+    #[model(gt = 0)]
+    price: f64,
+    #[model(ge = 0)]
+    quantity: i64,
+    active: bool,
+    #[model(max_length = 10)]
+    tags: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct ConstrainedOrder {
+    #[model(gt = 0)]
+    id: i64,
+    items: Vec<ConstrainedItem>,
+}
+
 const LARGE_ORDER_ITEMS: i64 = 100;
 
 async fn plaintext() -> &'static str {
@@ -74,6 +96,10 @@ async fn create_order(Json(order): Json<Order>) -> Json<Order> {
     Json(order)
 }
 
+async fn create_constrained_order(Json(order): Json<ConstrainedOrder>) -> Json<ConstrainedOrder> {
+    Json(order)
+}
+
 fn item(quantity: i64) -> Item {
     Item {
         name: format!("item {quantity}"),
@@ -96,6 +122,7 @@ fn endpoints(criterion: &mut Criterion) {
         .and_then(|app| app.get("/items/{item_id}", read_item))
         .and_then(|app| app.post("/items", create_item))
         .and_then(|app| app.post("/orders", create_order))
+        .and_then(|app| app.post("/constrained-orders", create_constrained_order))
         .expect("routes that register");
     let server = start(&runtime, app);
     let small = to_body(&item(1));
@@ -139,6 +166,13 @@ fn endpoints(criterion: &mut Criterion) {
     bench("json_body/large", &|| {
         request(
             thermite::http::Request::post("/orders").header(CONTENT_TYPE, "application/json"),
+            large.clone(),
+        )
+    });
+    bench("json_body/large_constrained", &|| {
+        request(
+            thermite::http::Request::post("/constrained-orders")
+                .header(CONTENT_TYPE, "application/json"),
             large.clone(),
         )
     });

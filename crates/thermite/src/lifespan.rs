@@ -58,6 +58,23 @@ pub enum StartupError {
         /// The route that reads it.
         needed_by: String,
     },
+    /// A parameter model declaring a field that its `Deserialize` doesn't read, so the parameter would be declared but never read.
+    ///
+    /// `#[derive(Model)]` always agrees with serde; a model written by hand lists in
+    /// [`Model::fields`](crate::Model::fields) the names its `Deserialize` reads.
+    #[error(
+        "{needed_by} reads {model} from the {location} parameters, which declares the field {field} that its Deserialize doesn't read"
+    )]
+    UnreadParameterField {
+        /// The model's type.
+        model: &'static str,
+        /// Where it is read from.
+        location: ParameterLocation,
+        /// The field its `Deserialize` doesn't read.
+        field: String,
+        /// The route that reads it.
+        needed_by: String,
+    },
     /// A dependency added to the app with [`App::dependency`](crate::App::dependency) after a route, which doesn't run it.
     #[error(
         "the app dependency {dependency} is added after {route}, which doesn't run it; add app dependencies before the routes"
@@ -270,6 +287,14 @@ impl Lifespan {
                 return Err(StartupError::DependencyScope {
                     dependency: conflict.dependency,
                     needs: conflict.needs,
+                    needed_by: needed_by.clone(),
+                });
+            }
+            if let Some(unread) = requirements.unread_parameter_field() {
+                return Err(StartupError::UnreadParameterField {
+                    model: unread.model,
+                    location: unread.location,
+                    field: unread.field.clone(),
                     needed_by: needed_by.clone(),
                 });
             }

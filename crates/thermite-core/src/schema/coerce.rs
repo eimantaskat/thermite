@@ -67,6 +67,18 @@ impl From<ErrorKind> for Refusal {
 
 // unlike pydantic's lax mode, a JSON value keeps its type, and only text from a URL, a header or a form is parsed into numbers and booleans
 impl Schema {
+    // a parameter's text, already the integer the schema wants when it holds one, which saves copying the text;
+    // the text grammar takes no `+`, leading zero or `-0`, so the integer prints back as the text sent
+    pub(crate) fn text_input(&self, text: &str) -> Value {
+        if matches!(self.kind, Kind::Integer(_))
+            && let Ok(integer) = integer_from_text(text)
+            && let Ok(integer) = i64::try_from(integer)
+        {
+            return Value::from(integer);
+        }
+        Value::from(text)
+    }
+
     pub(crate) fn validate(
         &self,
         value: Value,
@@ -477,7 +489,7 @@ fn uuid(value: &Value) -> Result<Coerced, Refusal> {
     Ok(Coerced::Converted(uuid.into()))
 }
 
-fn lengths(constraints: Option<&Constraints>) -> (Option<usize>, Option<usize>) {
+pub(super) fn lengths(constraints: Option<&Constraints>) -> (Option<usize>, Option<usize>) {
     constraints.map_or((None, None), |constraints| {
         (constraints.min_length, constraints.max_length)
     })

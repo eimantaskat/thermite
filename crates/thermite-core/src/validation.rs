@@ -368,6 +368,11 @@ impl ValidationError {
         }
     }
 
+    // for an input validated in another form than it was sent in
+    pub(crate) fn set_input(&mut self, input: Value) {
+        self.input = input;
+    }
+
     pub(crate) fn with_context(mut self, context: Value) -> Self {
         self.context = Some(context);
         self

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::path::PathPattern;
+use crate::decoder::Decoder;
 #[cfg(feature = "openapi")]
 use crate::description::ResponseDescription;
 use crate::description::{
@@ -116,8 +117,11 @@ pub(super) fn check_description(
             check_form_fields(body, &path)?;
         } else if body.contains_file() {
             return Err(RouteError::FileInJsonBody { path });
-        } else if body.needs_validation() {
-            inputs.encoding = BodyEncoding::Json(None);
+        } else if let BodyEncoding::Json(decoder) = &mut inputs.encoding
+            && !decoder.as_ref().is_some_and(Decoder::checks_schema)
+            && body.needs_validation()
+        {
+            *decoder = None;
         }
     }
     for response in &responses {

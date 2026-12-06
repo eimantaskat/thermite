@@ -1,9 +1,11 @@
 use std::any::{TypeId, type_name};
 use std::mem;
 
-use thermite_core::{ParameterLocation, UnknownFields};
+use serde::de::DeserializeOwned;
+use thermite_core::{Field, ParameterLocation, UnknownFields};
 
 use crate::dependency::{Closes, RouteDependency};
+use crate::extract::serde_field_names;
 use crate::model::Model;
 
 /// What a route or resource needs, gathered once when it is added, so the app can check it before starting.
@@ -22,6 +24,15 @@ pub struct Requirements {
     route_dependencies: Vec<RouteDependency>,
     // models forbidding unknown fields read from headers or cookies, which always ignore them
     header_or_cookie_models_forbidding_unknown: Vec<ParameterModel>,
+    // a field a parameter model declares that its `Deserialize`, reading a struct, doesn't read
+    unread_parameter_fields: Vec<UnreadField>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct UnreadField {
+    pub(crate) model: &'static str,
+    pub(crate) location: ParameterLocation,
+    pub(crate) field: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -124,7 +135,23 @@ impl Requirements {
             .map(|conflict| conflict.need)
     }
 
-    pub(crate) fn read_parameter_model<T: Model>(&mut self, location: ParameterLocation) {
+    pub(crate) fn read_parameter_model<T: Model + DeserializeOwned>(
+        &mut self,
+        location: ParameterLocation,
+    ) {
+        // the extractor reads by serde's names, so a field the model declares beyond them would go unread
+        if let Some(names) = serde_field_names::<T>()
+            && let Some(field) = T::fields()
+                .iter()
+                .map(Field::name)
+                .find(|field| !names.contains(field))
+        {
+            self.unread_parameter_fields.push(UnreadField {
+                model: type_name::<T>(),
+                location,
+                field: field.to_owned(),
+            });
+        }
         let ignores_unknown = matches!(
             location,
             ParameterLocation::Header | ParameterLocation::Cookie
@@ -136,6 +163,10 @@ impl Requirements {
                     location,
                 });
         }
+    }
+
+    pub(crate) fn unread_parameter_field(&self) -> Option<&UnreadField> {
+        self.unread_parameter_fields.first()
     }
 
     pub(crate) fn header_or_cookie_model_forbidding_unknown(&self) -> Option<ParameterModel> {

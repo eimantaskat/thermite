@@ -1,12 +1,17 @@
 mod members;
+mod target;
+mod visitors;
 
 use std::fmt;
 
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use super::date_time::{Date, DateTime, Time};
-use super::{Field, IntegerRange, Kind, Models, Offset, Schema, uuid};
-use members::{Items, Members, Values};
+use super::coerce::lengths;
+use super::constraints::Constraints;
+use super::{IntegerRange, Kind, Models, Schema};
+use members::{Counted, Items, Members, Values};
+use target::{Target, TextKind};
+use visitors::{AsBytes, VariantName};
 
 const REFUSED: &str = "a value the schema does not allow";
 
@@ -24,50 +29,6 @@ struct Guide<'schema> {
     models: Models<'schema>,
 }
 
-// what the schema makes of a value, a reference followed to its model
-enum Target<'schema> {
-    // any value, or a reference to no model, which validation passes unchecked too
-    Unchecked,
-    Text(TextKind<'schema>),
-    Integer(Option<IntegerRange>),
-    Number,
-    Boolean,
-    Items(&'schema Schema),
-    Values(&'schema Schema),
-    Fields {
-        name: Option<&'schema str>,
-        object: &'schema Schema,
-        fields: &'schema [Field],
-    },
-    // a file, which JSON can't hold
-    Nothing,
-}
-
-#[derive(Clone, Copy)]
-enum TextKind<'schema> {
-    Plain,
-    Enumeration(&'schema [String]),
-    Date,
-    Time,
-    DateTime(Offset),
-    Uuid,
-}
-
-impl TextKind<'_> {
-    // what validation reads from text of this kind, so a decoder can't take what validation refuses
-    fn allows(self, text: &str) -> bool {
-        match self {
-            Self::Plain => true,
-            Self::Enumeration(values) => values.iter().any(|value| value == text),
-            Self::Date => Date::parse(text).is_ok(),
-            Self::Time => matches!(Time::parse(text), Ok((_, None))),
-            Self::DateTime(offset) => DateTime::parse(text)
-                .is_ok_and(|parsed| parsed.has_offset() == matches!(offset, Offset::Required)),
-            Self::Uuid => uuid::parse(text).is_ok(),
-        }
-    }
-}
-
 impl<'schema> Guide<'schema> {
     fn new(schema: &'schema Schema, nullable: bool, models: Models<'schema>) -> Self {
         Self {
@@ -78,14 +39,19 @@ impl<'schema> Guide<'schema> {
     }
 
     fn target(&self) -> Target<'schema> {
+        self.constrained().0
+    }
+
+    // the target, with the constraints of the schema or of the model a reference stands for
+    fn constrained(&self) -> (Target<'schema>, Option<&'schema Constraints>) {
         let schema = match &self.schema.kind {
             Kind::Reference(name) => match self.models.find(name) {
                 Some(model) => model,
-                None => return Target::Unchecked,
+                None => return (Target::Unchecked, None),
             },
             _ => self.schema,
         };
-        match &schema.kind {
+        let target = match &schema.kind {
             Kind::String(_) => Target::Text(TextKind::Plain),
             Kind::Enumeration { values, .. } => Target::Text(TextKind::Enumeration(values)),
             Kind::Date => Target::Text(TextKind::Date),
@@ -95,7 +61,14 @@ impl<'schema> Guide<'schema> {
             Kind::Integer(range) => Target::Integer(*range),
             Kind::Number => Target::Number,
             Kind::Boolean => Target::Boolean,
-            Kind::Array(items) | Kind::Set(items) => Target::Items(items),
+            Kind::Array(items) => Target::Items {
+                items,
+                distinct: false,
+            },
+            Kind::Set(items) => Target::Items {
+                items,
+                distinct: true,
+            },
             Kind::Map(values) => Target::Values(values),
             Kind::Object { name, fields } => Target::Fields {
                 name: name.as_deref(),
@@ -104,7 +77,8 @@ impl<'schema> Guide<'schema> {
             },
             Kind::Any | Kind::Reference(_) => Target::Unchecked,
             Kind::File => Target::Nothing,
-        }
+        };
+        (target, schema.constraints.as_deref())
     }
 
     // an element, a map's value or a key, which is never a missing field
@@ -117,32 +91,68 @@ impl<'schema> Guide<'schema> {
     }
 
     fn allows_text(&self, text: &str) -> bool {
-        match self.target() {
+        let (target, constraints) = self.constrained();
+        match target {
             Target::Unchecked => true,
-            Target::Text(kind) => kind.allows(text),
+            Target::Text(kind) => kind.allows(text, constraints),
             _ => false,
         }
     }
 
-    // like validation, an integer fits its type's range, or an i64 without one
+    // like validation, an integer meets its constraints, then fits its type's range, or an i64 without one
     fn allows_integer(&self, integer: i128) -> bool {
-        match self.target() {
-            Target::Unchecked | Target::Number => true,
-            Target::Integer(Some(IntegerRange { minimum, maximum })) => {
-                (minimum..=maximum).contains(&integer)
+        let (target, constraints) = self.constrained();
+        match target {
+            Target::Unchecked => true,
+            // validation reads the integer as a float here too
+            #[allow(clippy::cast_precision_loss)]
+            Target::Number => allows_number(constraints, integer as f64),
+            Target::Integer(range) => {
+                constraints
+                    .is_none_or(|constraints| allows_constrained_integer(constraints, integer))
+                    && match range {
+                        Some(IntegerRange { minimum, maximum }) => {
+                            (minimum..=maximum).contains(&integer)
+                        }
+                        None => i64::try_from(integer).is_ok(),
+                    }
             }
-            Target::Integer(None) => i64::try_from(integer).is_ok(),
             _ => false,
         }
     }
 
-    fn allows_float(&self) -> bool {
-        matches!(self.target(), Target::Unchecked | Target::Number)
+    fn allows_float(&self, float: f64) -> bool {
+        let (target, constraints) = self.constrained();
+        match target {
+            Target::Unchecked => true,
+            Target::Number => allows_number(constraints, float),
+            _ => false,
+        }
     }
 
     fn allows_boolean(&self) -> bool {
         matches!(self.target(), Target::Unchecked | Target::Boolean)
     }
+}
+
+fn allows_number(constraints: Option<&Constraints>, number: f64) -> bool {
+    constraints.is_none_or(|constraints| allows_constrained_number(constraints, number))
+}
+
+// the constraint checks stay out of line, so that a value without constraints reads as fast as before them
+#[inline(never)]
+fn allows_string(constraints: &Constraints, text: &str) -> bool {
+    constraints.check_string(text).is_ok()
+}
+
+#[inline(never)]
+fn allows_constrained_integer(constraints: &Constraints, integer: i128) -> bool {
+    constraints.check_integer(integer).is_ok()
+}
+
+#[inline(never)]
+fn allows_constrained_number(constraints: &Constraints, number: f64) -> bool {
+    constraints.check_number(number).is_ok()
 }
 
 fn refused<E: de::Error, T>() -> Result<T, E> {
@@ -228,15 +238,15 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Guided<'_, D> {
         self.deserialize_bytes(visitor)
     }
 
-    // serde_json reads `{"Variant": null}` as a unit variant too, where the schema holds only its name
+    // serde_json reads `{"Variant": null}` as a unit variant too, where the schema holds only its name;
+    // an enum under any value is left to validation, as its variant's content would be read unguided
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        name: &'static str,
-        variants: &'static [&'static str],
+        _: &'static str,
+        _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         match self.guide.target() {
-            Target::Unchecked => self.inner.deserialize_enum(name, variants, visitor),
             Target::Text(_) => {
                 let (inner, visitor) = self.split(VariantName(visitor));
                 inner.deserialize_str(visitor)
@@ -291,7 +301,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Checked<'_, V> {
     }
 
     fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-        if !self.guide.allows_float() {
+        if !self.guide.allows_float(value) {
             return refused();
         }
         self.visitor.visit_f64(value)
@@ -347,17 +357,32 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Checked<'_, V> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
-        let items = match self.guide.target() {
+        let (target, constraints) = self.guide.constrained();
+        let lengths = lengths(constraints);
+        let items = match target {
             Target::Unchecked => &ANY,
-            Target::Items(items) => items,
+            // a set's length counts its items told apart, so it holds at least as many as sent only when that least is 1
+            Target::Items { distinct: true, .. }
+                if lengths.0.is_some_and(|minimum| minimum > 1) =>
+            {
+                return refused();
+            }
+            Target::Items { items, .. } => items,
             _ => return refused(),
         };
-        self.visitor
-            .visit_seq(Items::new(self.guide.inside(items), sequence))
+        let items = Items::new(self.guide.inside(items), sequence);
+        if lengths == (None, None) {
+            return self.visitor.visit_seq(items);
+        }
+        let mut counted = Counted::new(items);
+        let value = self.visitor.visit_seq(&mut counted)?;
+        counted.finish(lengths)?;
+        Ok(value)
     }
 
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        let values = match self.guide.target() {
+        let (target, constraints) = self.guide.constrained();
+        let values = match target {
             Target::Unchecked => &ANY,
             Target::Values(values) => values,
             Target::Fields {
@@ -373,76 +398,14 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Checked<'_, V> {
             }
             _ => return refused(),
         };
-        self.visitor
-            .visit_map(Values::new(self.guide.inside(values), map))
-    }
-}
-
-// the variant's name, already checked as the text the schema allows, handed to the type as a unit variant
-struct VariantName<V>(V);
-
-impl<'de, V: Visitor<'de>> Visitor<'de> for VariantName<V> {
-    type Value = V::Value;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.expecting(formatter)
-    }
-
-    fn visit_str<E: de::Error>(self, name: &str) -> Result<Self::Value, E> {
-        self.0.visit_enum(de::value::StrDeserializer::new(name))
-    }
-
-    fn visit_borrowed_str<E: de::Error>(self, name: &'de str) -> Result<Self::Value, E> {
-        self.0
-            .visit_enum(de::value::BorrowedStrDeserializer::new(name))
-    }
-}
-
-// a type that asked for bytes, given the bytes of text read as JSON and anything else as it came
-struct AsBytes<V>(V);
-
-impl<'de, V: Visitor<'de>> Visitor<'de> for AsBytes<V> {
-    type Value = V::Value;
-
-    // serde_json's `deserialize_any` never names what it expected, so this is not reached through it
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.expecting(formatter)
-    }
-
-    fn visit_str<E: de::Error>(self, text: &str) -> Result<Self::Value, E> {
-        self.0.visit_bytes(text.as_bytes())
-    }
-
-    fn visit_borrowed_str<E: de::Error>(self, text: &'de str) -> Result<Self::Value, E> {
-        self.0.visit_borrowed_bytes(text.as_bytes())
-    }
-
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
-        self.0.visit_bool(value)
-    }
-
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-        self.0.visit_i64(value)
-    }
-
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-        self.0.visit_u64(value)
-    }
-
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-        self.0.visit_f64(value)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        self.0.visit_unit()
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
-        self.0.visit_seq(sequence)
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        self.0.visit_map(map)
+        let lengths = lengths(constraints);
+        let mut values = Values::new(self.guide.inside(values), map);
+        if lengths == (None, None) {
+            return self.visitor.visit_map(values);
+        }
+        let value = self.visitor.visit_map(&mut values)?;
+        values.finish(lengths)?;
+        Ok(value)
     }
 }
 

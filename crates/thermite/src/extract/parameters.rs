@@ -1,10 +1,12 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::future::{Future, ready};
 
-use serde::de::DeserializeOwned;
 use serde::de::value::MapDeserializer;
+use serde::de::{self, DeserializeOwned, Deserializer, Visitor};
+use serde::forward_to_deserialize_any;
 use thermite_core::{
-    Arguments, Parameter, ParameterLocation, Request, RouteDescription, UnknownFields,
+    Arguments, Field, Parameter, ParameterLocation, Request, RouteDescription, UnknownFields, Value,
 };
 
 use crate::extract::FromRequest;
@@ -126,15 +128,98 @@ fn read_fields<T: Model + DeserializeOwned>(
     arguments: &Arguments,
     location: ParameterLocation,
 ) -> Result<T, ModelMismatch> {
-    let fields = T::fields();
+    T::deserialize(Parameters {
+        arguments,
+        location,
+        fields: T::fields,
+    })
+    .map_err(ModelMismatch::new::<T>)
+}
+
+// the names a `Deserialize` reads a struct by, found without a request; `None` for one that asks for anything else
+pub(crate) fn serde_field_names<T: DeserializeOwned>() -> Option<&'static [&'static str]> {
+    let found = Cell::new(None);
+    // the probe always fails, so whatever `T` does with the error is never seen
+    let _ = T::deserialize(Probe(&found));
+    found.get()
+}
+
+struct Probe<'found>(&'found Cell<Option<&'static [&'static str]>>);
+
+impl<'de> Deserializer<'de> for Probe<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        names: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.set(Some(names));
+        Err(de::Error::custom("probed"))
+    }
+
+    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(de::Error::custom("probed"))
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+// a model's parameters, read like an object by the names serde asks for, or else by the model's fields
+struct Parameters<'de> {
+    arguments: &'de Arguments,
+    location: ParameterLocation,
+    fields: fn() -> Vec<Field>,
+}
+
+impl<'de> Parameters<'de> {
     // pairs of field names and borrowed values deserialize like an object, without copying the values
-    let values = fields.iter().filter_map(|field| {
-        arguments
-            .parameter(location, &name_in_request(location, field.name()))
-            .map(|value| (field.name(), value))
-    });
-    T::deserialize(MapDeserializer::<_, serde_json::Error>::new(values))
-        .map_err(ModelMismatch::new::<T>)
+    fn read<'name, V: Visitor<'de>>(
+        &self,
+        names: impl Iterator<Item = &'name str>,
+        visitor: V,
+    ) -> Result<V::Value, serde_json::Error> {
+        let values = names.filter_map(|name| self.value(name).map(|value| (name, value)));
+        let mut map = MapDeserializer::new(values);
+        let value = visitor.visit_map(&mut map)?;
+        map.end()?;
+        Ok(value)
+    }
+
+    fn value(&self, name: &str) -> Option<&'de Value> {
+        self.arguments
+            .parameter(self.location, &name_in_request(self.location, name))
+    }
+}
+
+impl<'de> Deserializer<'de> for Parameters<'de> {
+    type Error = serde_json::Error;
+
+    // a derived `Deserialize` names its fields here, so the model's need not be built for each request
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        names: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.read(names.iter().copied(), visitor)
+    }
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        let fields = (self.fields)();
+        self.read(fields.iter().map(Field::name), visitor)
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
 }
 
 #[cfg(test)]

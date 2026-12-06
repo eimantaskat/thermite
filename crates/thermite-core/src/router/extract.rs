@@ -168,7 +168,9 @@ pub(super) fn extract_arguments(
         collect_all(parameters.iter().map(|parameter| {
             let name = parameter.field().name();
             let input = match parameter.location() {
-                ParameterLocation::Path => path_parameters.get(name).map(Value::from),
+                ParameterLocation::Path => path_parameters
+                    .get(name)
+                    .map(|text| parameter.field().schema().text_input(text)),
                 ParameterLocation::Query => query_input(parameter, query),
                 ParameterLocation::Header => parameter
                     .header_name()
@@ -176,6 +178,7 @@ pub(super) fn extract_arguments(
                 ParameterLocation::Cookie => once_or_repeated(
                     cookies.iter().filter(|(found, _)| *found == name),
                     |_| true,
+                    |(_, value)| parameter.field().schema().text_input(value),
                     |(_, value)| Value::from(value.as_ref()),
                 ),
             };
@@ -301,9 +304,25 @@ fn validate_parameter(
     let field = parameter.field();
     let root = Location::root(parameter.location().as_str());
     let location = root.key(field.shared_name());
+    // only a value sent once is read as an integer, and a number copies without allocating
+    let read_from_text = match &input {
+        Some(Value::Number(number)) => Some(number.clone()),
+        _ => None,
+    };
     field
         .validate(input, Source::Text, &location, None, report)
         .map(|value| (parameter.location(), Arc::clone(field.shared_name()), value))
+        .map_err(|mut errors| {
+            // the grammar takes no `+`, leading zero or `-0`, so the integer prints back as the text sent
+            if let Some(number) = read_from_text {
+                let sent = Value::String(number.to_string());
+                let echoed = echo_unknown(&sent, report.input_size_limit());
+                for error in &mut errors {
+                    error.set_input(echoed.clone());
+                }
+            }
+            errors
+        })
 }
 
 fn error_report(limits: &InputLimits) -> ErrorReport {
@@ -314,16 +333,19 @@ fn query_input(parameter: &Parameter, query: &[(Cow<'_, str>, Cow<'_, str>)]) ->
     named_values(
         query,
         parameter.field(),
+        |value| parameter.field().schema().text_input(value),
         |value| Value::from(value.as_ref()),
         |_| true,
         |_| true,
     )
 }
 
-// a list collects every value of a repeated name that `keep_item` keeps, a single value is the one sent if `keep_single` keeps it
+// a list collects every value of a repeated name that `keep_item` keeps, a single value is the one sent if `keep_single` keeps it;
+// `to_single` reads a value sent once, `to_value` each of several
 fn named_values<V>(
     pairs: &[(Cow<'_, str>, V)],
     field: &Field,
+    to_single: impl Fn(&V) -> Value,
     to_value: impl Fn(&V) -> Value,
     keep_single: impl Fn(&V) -> bool,
     keep_item: impl Fn(&V) -> bool,
@@ -335,7 +357,7 @@ fn named_values<V>(
     if field.schema().is_array() {
         list(values.filter(|value| keep_item(value)).map(to_value))
     } else {
-        once_or_repeated(values, |value| keep_single(value), to_value)
+        once_or_repeated(values, |value| keep_single(value), to_single, to_value)
     }
 }
 
@@ -343,11 +365,12 @@ fn named_values<V>(
 fn once_or_repeated<V>(
     mut values: impl Iterator<Item = V>,
     keep: impl Fn(&V) -> bool,
+    to_single: impl Fn(V) -> Value,
     to_value: impl Fn(V) -> Value,
 ) -> Option<Value> {
     let first = values.next()?;
     match values.next() {
-        None => keep(&first).then(|| to_value(first)),
+        None => keep(&first).then(|| to_single(first)),
         Some(second) => Some(Value::Array(
             [first, second]
                 .into_iter()
@@ -372,7 +395,7 @@ fn header_input(
     if parameter.field().schema().is_array() {
         list(values)
     } else {
-        once_or_repeated(values, |_| true, |value| value)
+        once_or_repeated(values, |_| true, |value| value, |value| value)
     }
 }
 
@@ -520,8 +543,21 @@ mod tests {
         path_parameters: &PathParameters<'_, '_>,
         request: &Request,
     ) -> Result<Arguments, Vec<ValidationError>> {
+        extract_within(
+            description,
+            path_parameters,
+            request,
+            InputLimits::default(),
+        )
+    }
+
+    fn extract_within(
+        description: &RouteDescription,
+        path_parameters: &PathParameters<'_, '_>,
+        request: &Request,
+        limits: InputLimits,
+    ) -> Result<Arguments, Vec<ValidationError>> {
         let inputs = inputs(description);
-        let limits = InputLimits::default();
         // a test that expects a malformed body or query reads it with `read_body` or `read_query` itself
         let query = read_query(&inputs, request, &limits).unwrap();
         let body = read_body(&inputs, request.body(), &content(request), &limits)
@@ -573,6 +609,39 @@ mod tests {
 
         assert_eq!(valid.body(), Some(&json!(42)));
         assert_eq!(decoded(&valid), None);
+        assert_eq!(
+            invalid.err(),
+            Some(vec![
+                ValidationError::at(ErrorKind::GreaterThan, json!(["body"]), json!(0))
+                    .with_context(json!({"gt": 0}))
+            ])
+        );
+    }
+
+    // checks the schema through `deserialize_checked`, so the core keeps it whatever the schema holds
+    struct CheckedInteger;
+
+    impl BodyDecoder for CheckedInteger {
+        fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
+            let integer: i64 = crate::deserialize_checked(schema, body)?;
+            Some(Box::new(integer))
+        }
+
+        fn checks_schema(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_decoder_checking_the_schema_reads_a_body_with_constraints() {
+        let description = RouteDescription::new(Method::POST, "/items")
+            .body_with_decoder(Schema::integer().greater_than(0), CheckedInteger);
+
+        let valid = extract(&description, &json_request("/items", "42")).unwrap();
+        let invalid = extract(&description, &json_request("/items", "0"));
+
+        assert_eq!(valid.body(), None);
+        assert_eq!(decoded(&valid), Some(42));
         assert_eq!(
             invalid.err(),
             Some(vec![
@@ -1258,6 +1327,83 @@ mod tests {
         let errors = extract(&description, &json_request("/items", r#"{"a": 1, "a": 2}"#));
 
         assert_eq!(errors.err(), Some(json_invalid_at(11, "duplicate key `a`")));
+    }
+
+    #[test]
+    fn an_integer_parameter_is_read_from_its_text_and_echoed_as_sent() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::query("limit", Schema::integer().greater_than(0)))
+            .parameter(Parameter::query("page", Schema::integer()));
+        let refused = |input: Value| {
+            vec![
+                ValidationError::at(ErrorKind::GreaterThan, json!(["query", "limit"]), input)
+                    .with_context(json!({"gt": 0})),
+            ]
+        };
+
+        let read = |uri| extract(&description, &request(uri, None, "")).err();
+        let repeated = |input: Value| {
+            vec![ValidationError::at(
+                ErrorKind::MultipleValues,
+                json!(["query", "page"]),
+                input,
+            )]
+        };
+
+        assert_eq!(read("/items?limit=5&page=3"), None);
+        assert_eq!(read("/items?limit=0&page=3"), Some(refused(json!("0"))));
+        assert_eq!(read("/items?limit=-7&page=3"), Some(refused(json!("-7"))));
+        assert_eq!(
+            read("/items?limit=1&page=1&page=2"),
+            Some(repeated(json!(["1", "2"])))
+        );
+        assert_eq!(
+            read("/items?limit=1&page=1&page=x"),
+            Some(repeated(json!(["1", "x"])))
+        );
+    }
+
+    #[test]
+    fn a_refused_integer_parameter_counts_once_toward_the_error_limit() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::query("a", Schema::integer().greater_than(0)))
+            .parameter(Parameter::query("ids", Schema::array(Schema::integer())));
+        let limits = InputLimits::default().with_error_limit(3);
+
+        let errors = extract_within(
+            &description,
+            &PathParameters::default(),
+            &request("/items?a=0&ids=x&ids=y&ids=z", None, ""),
+            limits,
+        );
+
+        assert_eq!(errors.err().map(|errors| errors.len()), Some(3));
+    }
+
+    #[test]
+    fn an_integer_parameter_echoes_its_text_cut_to_the_error_input_size_limit() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::query("a", Schema::integer().greater_than(0)));
+        let read = |uri, limit| {
+            let limits = InputLimits::default().with_error_input_size_limit(limit);
+            extract_within(
+                &description,
+                &PathParameters::default(),
+                &request(uri, None, ""),
+                limits,
+            )
+            .err()
+        };
+        let refused = |input: Value| {
+            Some(vec![
+                ValidationError::at(ErrorKind::GreaterThan, json!(["query", "a"]), input)
+                    .with_context(json!({"gt": 0})),
+            ])
+        };
+
+        assert_eq!(read("/items?a=-77", 5), refused(json!("-77")));
+        assert_eq!(read("/items?a=-77", 4), refused(json!("-7")));
+        assert_eq!(read("/items?a=-77", 2), refused(json!("")));
     }
 
     #[test]

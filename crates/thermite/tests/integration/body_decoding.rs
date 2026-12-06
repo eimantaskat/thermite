@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, ready};
 use std::marker::PhantomData;
 
@@ -41,7 +42,7 @@ struct Item {
     extra: Value,
 }
 
-// without the any-value field, which alone sends a body to validation, so serde decodes it
+// a model whose clean bodies serde reads as they are, with no unknown key and its default given, so the decoder-only route reaches the decoder; its optional owner also takes an array for a struct
 #[derive(Serialize, Deserialize, Model)]
 #[serde(deny_unknown_fields)]
 struct Plain {
@@ -54,6 +55,25 @@ struct Plain {
     #[model(default = 1)]
     count: i64,
     owner: Option<Owner>,
+}
+
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Bounded {
+    #[model(min_length = 1, max_length = 3)]
+    name: String,
+    #[model(gt = 0, le = 10)]
+    price: f64,
+    #[model(ge = 0, lt = 9, multiple_of = 3)]
+    quantity: i64,
+    #[model(min_length = 1, max_length = 2)]
+    tags: Vec<String>,
+    #[model(max_length = 1)]
+    labels: BTreeMap<String, i64>,
+    #[model(min_length = 1, max_length = 2)]
+    sizes: BTreeSet<i64>,
+    #[model(max_length = 2)]
+    note: Option<String>,
 }
 
 // the body as the core validated it, the only path `Json` had before it decoded bodies itself
@@ -94,6 +114,10 @@ impl<T: DeserializeOwned + Send + 'static> BodyDecoder for Checked<T> {
     fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
         let decoded: T = deserialize_checked(schema, body)?;
         Some(Box::new(decoded))
+    }
+
+    fn checks_schema(&self) -> bool {
+        true
     }
 }
 
@@ -139,6 +163,18 @@ fn app() -> Result<App, thermite::RouteError> {
         .post(
             "/decoder-only/plain",
             |DecodedOnly(items): DecodedOnly<Vec<Plain>>| async move { Json(items) },
+        )?
+        .post(
+            "/decoded/bounded",
+            |Json(items): Json<Vec<Bounded>>| async move { Json(items) },
+        )?
+        .post(
+            "/validated/bounded",
+            |Validated(items): Validated<Vec<Bounded>>| async move { Json(items) },
+        )?
+        .post(
+            "/decoder-only/bounded",
+            |DecodedOnly(items): DecodedOnly<Vec<Bounded>>| async move { Json(items) },
         )
 }
 
@@ -275,6 +311,75 @@ fn plain_body() -> impl Strategy<Value = Value> {
     ]
 }
 
+// a `Bounded` with each value at, inside or just past its limits, mostly within them
+fn bounded() -> impl Strategy<Value = Value> {
+    let pick = |within: Vec<Value>, past: Vec<Value>| prop_oneof![9 => proptest::sample::select(within), 1 => proptest::sample::select(past)];
+    (
+        pick(
+            vec![
+                json!("a"),
+                json!("abc"),
+                json!("\u{e9}\u{e9}\u{e9}"),
+                json!("\u{1f600}\u{1f600}\u{1f600}"),
+            ],
+            vec![
+                json!(""),
+                json!("abcd"),
+                json!(3),
+                json!("\u{1f600}\u{1f600}\u{1f600}\u{1f600}"),
+            ],
+        ),
+        pick(
+            vec![json!(10), json!(0.5), json!(10.0)],
+            vec![json!(0), json!(-1.5), json!(10.5)],
+        ),
+        pick(
+            vec![json!(0), json!(3), json!(6)],
+            vec![
+                json!(9),
+                json!(4),
+                json!(-3),
+                json!(3.0),
+                json!(9_223_372_036_854_775_808_u64),
+            ],
+        ),
+        pick(
+            vec![json!(["a"]), json!(["a", "b"])],
+            vec![json!([]), json!(["a", "b", "c"]), json!(["a", 1])],
+        ),
+        pick(
+            vec![json!({}), json!({"a": 1})],
+            vec![json!({"a": 1, "b": 2}), json!({"a": "1"})],
+        ),
+        pick(
+            vec![json!([1]), json!([1, 2])],
+            vec![json!([]), json!([1, 1, 1]), json!([1, 2, 3])],
+        ),
+        prop_oneof![
+            4 => pick(vec![json!("ab"), json!(null)], vec![json!("abc"), json!(1)]).prop_map(Some),
+            1 => Just(None),
+        ],
+    )
+        .prop_map(|(name, price, quantity, tags, labels, sizes, note)| {
+            let mut item = json!({
+                "name": name,
+                "price": price,
+                "quantity": quantity,
+                "tags": tags,
+                "labels": labels,
+                "sizes": sizes,
+            });
+            if let Some(note) = note {
+                item["note"] = note;
+            }
+            item
+        })
+}
+
+fn bounded_body() -> impl Strategy<Value = Value> {
+    proptest::collection::vec(bounded(), 1..3).prop_map(Value::Array)
+}
+
 fn without(item: &Value, names: &[&str]) -> Value {
     match item {
         Value::Object(members) => Value::Object(
@@ -305,37 +410,61 @@ fn a_decoded_body_answers_as_the_validated_one_does() -> TestResult {
     };
 
     let cases = 512;
-    let decoder_answered = std::cell::Cell::new(0);
+    let plain_decoded = std::cell::Cell::new(0);
+    let bounded_decoded = std::cell::Cell::new(0);
     let mut runner = TestRunner::new(Config::with_cases(cases));
     runner
-        .run(&(body(), plain_body()), |(body, plain)| {
-            let failed = |error: thermite::TestRequestError| TestCaseError::fail(error.to_string());
-            let body = Bytes::from(body.to_string());
-            let plain = Bytes::from(plain.to_string());
-            for (decoding, validating, body) in [
-                ("/decoded", "/validated", &body),
-                ("/decoded/plain", "/validated/plain", &plain),
-            ] {
-                let decoded = send(decoding, body.clone()).map_err(failed)?;
-                let validated = send(validating, body.clone()).map_err(failed)?;
-                prop_assert_ne!(validated.0, StatusCode::INTERNAL_SERVER_ERROR);
-                prop_assert_eq!(decoded, validated);
-            }
-            let decoder_only = send("/decoder-only/plain", plain.clone()).map_err(failed)?;
-            if decoder_only.0 == StatusCode::OK {
-                let validated = send("/validated/plain", plain).map_err(failed)?;
-                prop_assert_eq!(decoder_only, validated);
-                decoder_answered.set(decoder_answered.get() + 1);
-            }
-            Ok(())
-        })
+        .run(
+            &(body(), plain_body(), bounded_body()),
+            |(body, plain, bounded)| {
+                let failed =
+                    |error: thermite::TestRequestError| TestCaseError::fail(error.to_string());
+                let body = Bytes::from(body.to_string());
+                let plain = Bytes::from(plain.to_string());
+                let bounded = Bytes::from(bounded.to_string());
+                for (decoding, validating, body) in [
+                    ("/decoded", "/validated", &body),
+                    ("/decoded/plain", "/validated/plain", &plain),
+                    ("/decoded/bounded", "/validated/bounded", &bounded),
+                ] {
+                    let decoded = send(decoding, body.clone()).map_err(failed)?;
+                    let validated = send(validating, body.clone()).map_err(failed)?;
+                    prop_assert_ne!(validated.0, StatusCode::INTERNAL_SERVER_ERROR);
+                    prop_assert_eq!(decoded, validated);
+                }
+                for (decoding, validating, body, answered) in [
+                    (
+                        "/decoder-only/plain",
+                        "/validated/plain",
+                        plain,
+                        &plain_decoded,
+                    ),
+                    (
+                        "/decoder-only/bounded",
+                        "/validated/bounded",
+                        bounded,
+                        &bounded_decoded,
+                    ),
+                ] {
+                    let decoder_only = send(decoding, body.clone()).map_err(failed)?;
+                    if decoder_only.0 == StatusCode::OK {
+                        let validated = send(validating, body).map_err(failed)?;
+                        prop_assert_eq!(decoder_only, validated);
+                        answered.set(answered.get() + 1);
+                    }
+                }
+                Ok(())
+            },
+        )
         .map_err(|error| error.to_string())?;
-    // the plain bodies are mostly clean, so the decoder must have read a good share of them
-    assert!(
-        decoder_answered.get() * 4 >= cases,
-        "the decoder read {} of {cases} bodies",
-        decoder_answered.get()
-    );
+    // the plain and bounded bodies are mostly clean, so the decoder must have read a good share of them
+    for (kind, answered) in [("plain", &plain_decoded), ("bounded", &bounded_decoded)] {
+        assert!(
+            answered.get() * 4 >= cases,
+            "the decoder read {} of {cases} {kind} bodies",
+            answered.get()
+        );
+    }
 
     // raw bodies serde_json cannot write: a repeated key, refused whether or not the route decodes, and a body cut short
     for body in [

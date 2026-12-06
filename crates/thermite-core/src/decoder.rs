@@ -9,25 +9,28 @@ use crate::schema::Schema;
 /// Turns a JSON body straight into what the handler takes, skipping validation for bodies that need none.
 ///
 /// A route given a decoder tries it first; the result reaches the handler through
-/// [`Arguments::take_decoded_body`](crate::Arguments::take_decoded_body). A decoder knows
-/// types but not constraints, nor the RFC 3339 grammar validation reads dates and times with,
-/// so a route whose body schema holds a constraint, such as
-/// [`Schema::max_length`](crate::Schema::max_length), or a date or time anywhere, always
-/// validates instead. Validation also refuses an object that repeats a key, which a decoder
-/// may miss, so the decoder is kept only where every object is one whose fields it refuses to
-/// see twice: a body holding a [map](crate::Schema::map) or [any value](crate::Schema::any)
-/// anywhere is validated, and so is one with an object that doesn't forbid unknown fields
-/// through [`UnknownFields::DecoderForbids`](crate::UnknownFields::DecoderForbids), which
-/// tells the core that the decoder refuses such keys, and so their repeats, itself.
+/// [`Arguments::take_decoded_body`](crate::Arguments::take_decoded_body). The decoder is
+/// handed the route's body schema, and [`deserialize_checked`] reads a body with serde while
+/// checking every value against it as validation would, constraints included.
 ///
-/// The decoder is handed the route's body schema; [`deserialize_checked`] reads a body with
-/// serde while refusing any value whose shape the schema doesn't allow, such as an array
-/// where it holds an object, which serde would otherwise read into a struct.
+/// A decoder that checks the schema so says through [`checks_schema`](Self::checks_schema)
+/// and is tried on every JSON body. Any other is taken to know types alone: it is kept only
+/// where the body schema holds no constraint, such as
+/// [`Schema::max_length`](crate::Schema::max_length), no date or time, no
+/// [map](crate::Schema::map) or [any value](crate::Schema::any), whose repeated keys it may
+/// miss, and only objects that forbid unknown fields through
+/// [`UnknownFields::DecoderForbids`](crate::UnknownFields::DecoderForbids), which tells the
+/// core that the decoder refuses such keys, and so their repeats, itself.
 pub trait BodyDecoder: Any + Send + Sync {
     /// Decodes `body`, declared with `schema`, or returns `None` to hand it to validation, which coerces it or answers 422.
     ///
     /// `Some` must hold only a value that validation would also accept.
     fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>>;
+
+    /// Whether the decoder refuses whatever validation refuses, as one reading through [`deserialize_checked`] does; `false` by default.
+    fn checks_schema(&self) -> bool {
+        false
+    }
 }
 
 /// Reads `body` as JSON into `T` with serde, giving up on any value that `schema` doesn't allow.
@@ -38,8 +41,10 @@ pub trait BodyDecoder: Any + Send + Sync {
 /// is checked as validation checks it, whatever the type asks for: its shape (an object for
 /// an object, a list for a list, null only for an optional field), an integer within its
 /// type's range, an enumeration's name, the grammar of a date, time or UUID, and an object
-/// holding each required field once and no field its schema doesn't declare. So a body read
-/// this way is one validation would also accept, constraints aside.
+/// holding each required field once and no field its schema doesn't declare; and every
+/// constraint, such as a string's [`max_length`](Schema::max_length). So a body read this way
+/// is one validation would also accept. Since a set's length counts the items told apart, a
+/// set with a [`min_length`](Schema::min_length) above 1 is always left to validation.
 ///
 /// ```
 /// use thermite_core::{Field, Schema, deserialize_checked};
@@ -71,6 +76,10 @@ impl Decoder {
 
     pub(crate) fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
         self.0.decode(body, schema)
+    }
+
+    pub(crate) fn checks_schema(&self) -> bool {
+        self.0.checks_schema()
     }
 
     fn type_id(&self) -> TypeId {

@@ -24,6 +24,19 @@ impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for GuidedSeed<'_, S> {
     }
 }
 
+pub(super) type Lengths = (Option<usize>, Option<usize>);
+
+// whether `count` items or members are within the least and most allowed
+fn within<E: de::Error>((minimum, maximum): Lengths, count: usize) -> Result<(), E> {
+    if minimum.is_none_or(|minimum| count >= minimum)
+        && maximum.is_none_or(|maximum| count <= maximum)
+    {
+        Ok(())
+    } else {
+        refused()
+    }
+}
+
 // the elements of a list or set, each guided by the item schema
 pub(super) struct Items<'schema, A> {
     guide: Guide<'schema>,
@@ -33,6 +46,39 @@ pub(super) struct Items<'schema, A> {
 impl<'schema, A> Items<'schema, A> {
     pub(super) fn new(guide: Guide<'schema>, sequence: A) -> Self {
         Self { guide, sequence }
+    }
+}
+
+// the elements of a sequence with a length constraint, counted apart so that one without reads no slower
+pub(super) struct Counted<A> {
+    sequence: A,
+    count: usize,
+}
+
+impl<A> Counted<A> {
+    pub(super) fn new(sequence: A) -> Self {
+        Self { sequence, count: 0 }
+    }
+
+    pub(super) fn finish<E: de::Error>(&self, lengths: Lengths) -> Result<(), E> {
+        within(lengths, self.count)
+    }
+}
+
+impl<'de, A: SeqAccess<'de>> SeqAccess<'de> for Counted<A> {
+    type Error = A::Error;
+
+    fn next_element_seed<S: DeserializeSeed<'de>>(
+        &mut self,
+        seed: S,
+    ) -> Result<Option<S::Value>, A::Error> {
+        let element = self.sequence.next_element_seed(seed)?;
+        self.count += usize::from(element.is_some());
+        Ok(element)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        self.sequence.size_hint()
     }
 }
 
@@ -68,6 +114,10 @@ impl<'schema, A> Values<'_, 'schema, A> {
             map,
             keys: HashSet::new(),
         }
+    }
+
+    pub(super) fn finish<E: de::Error>(&self, lengths: Lengths) -> Result<(), E> {
+        within(lengths, self.keys.len())
     }
 }
 

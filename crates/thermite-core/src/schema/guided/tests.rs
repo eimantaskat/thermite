@@ -155,10 +155,8 @@ fn reads_a_unit_variant_only_from_its_name() {
     assert_eq!(reads::<Colour>(&colour, r#"{"Red": null}"#), None);
     assert_eq!(reads::<Colour>(&colour, "1"), None);
     assert_eq!(reads::<Colour>(&Schema::integer(), r#""Red""#), None);
-    assert_eq!(
-        reads::<Colour>(&Schema::any(), r#"{"Red": null}"#),
-        Some(Colour::Red)
-    );
+    // under any value, its content would be read unguided, so validation reads it
+    assert_eq!(reads::<Colour>(&Schema::any(), r#""Red""#), None);
     assert_eq!(
         reads_copied::<Colour>(&colour, r#""Red""#),
         Some(Colour::Red)
@@ -409,4 +407,54 @@ fn hands_every_request_of_a_type_to_serde_json() {
     assert!(reads::<serde_json::Map<String, Value>>(&any, "{}").is_some());
     assert_eq!(reads::<Value>(&any, "1 2"), None);
     assert_eq!(reads::<Value>(&any, "[1]"), Some(json!([1])));
+}
+
+#[test]
+fn checks_constraints_as_validation_does() {
+    let name = Schema::string().min_length(1).max_length(3);
+    let quantity = Schema::integer()
+        .greater_than_or_equal(0)
+        .less_than(9)
+        .multiple_of(2);
+    let price = Schema::number().greater_than(0).less_than_or_equal(10);
+    let tags = Schema::array(Schema::string()).min_length(1).max_length(2);
+    let labels = Schema::map(Schema::integer()).max_length(1);
+    let few = Schema::set(Schema::integer()).min_length(1).max_length(2);
+    let many = Schema::set(Schema::integer()).min_length(2);
+    let cases = [
+        (&name, r#""abc""#, true),
+        (&name, r#""ééé""#, true),
+        (&name, r#""abcd""#, false),
+        (&name, r#""""#, false),
+        (&quantity, "8", true),
+        (&quantity, "0", true),
+        (&quantity, "3", false),
+        (&quantity, "10", false),
+        (&quantity, "-2", false),
+        (&price, "10", true),
+        (&price, "0.5", true),
+        (&price, "0", false),
+        (&price, "10.5", false),
+        (&tags, r#"["a", "b"]"#, true),
+        (&tags, "[]", false),
+        (&tags, r#"["a", "b", "c"]"#, false),
+        (&labels, r#"{"a": 1}"#, true),
+        (&labels, r#"{"a": 1, "b": 2}"#, false),
+        (&few, "[1, 2]", true),
+        (&few, "[]", false),
+        (&few, "[1, 1, 1]", false),
+        (&many, "[1, 2]", false),
+    ];
+    for (schema, body, allowed) in cases {
+        assert_eq!(shape_allowed(schema, body), allowed, "{schema:?} {body}");
+    }
+}
+
+#[cfg(feature = "regex")]
+#[test]
+fn checks_a_pattern() {
+    let code = Schema::string().pattern("^[a-z]+$");
+
+    assert!(shape_allowed(&code, r#""abc""#));
+    assert!(!shape_allowed(&code, r#""ABC""#));
 }

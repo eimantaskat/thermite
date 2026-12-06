@@ -168,6 +168,7 @@ fn object<V>(
             pairs,
             field,
             &reading.to_value,
+            &reading.to_value,
             |value| (reading.is_sent)(value, takes_files),
             |value| (reading.is_kept)(value, takes_files),
         )

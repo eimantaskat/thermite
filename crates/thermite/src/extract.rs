@@ -8,6 +8,7 @@ use thermite_core::{Arguments, Request, RouteDescription};
 use crate::requirements::Requirements;
 use crate::response::{IntoResponse, describe_failures};
 
+pub(crate) use parameters::serde_field_names;
 pub use parameters::{Cookie, Header, Path, Query};
 
 /// Something a handler takes as an argument, read from the request, like a FastAPI parameter.

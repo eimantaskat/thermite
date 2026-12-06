@@ -79,8 +79,9 @@ pub enum UnknownFields {
     Forbid,
     /// The key fails as with `Forbid`, and the route's [`BodyDecoder`](crate::BodyDecoder) refuses it too.
     ///
-    /// A JSON body then keeps its decoder, which `Forbid` alone gives up so that validation can
-    /// refuse the key, and `Ignore` gives up so that validation can refuse a repeated one. Set it
+    /// A JSON body then keeps a decoder that doesn't [check the schema](crate::BodyDecoder::checks_schema),
+    /// which `Forbid` alone gives up so that validation can refuse the key, and `Ignore` gives up
+    /// so that validation can refuse a repeated one. Set it
     /// only when the decoder refuses every key such an object does not declare, and a field
     /// sent twice, as serde does with `#[serde(deny_unknown_fields)]`; otherwise a decoded body
     /// lets them through.
@@ -392,7 +393,7 @@ impl Schema {
     #[must_use]
     pub fn unknown_fields(mut self, unknown_fields: UnknownFields) -> Self {
         match unknown_fields {
-            // stored as unset, so the schema equals one never set and keeps the serde fast path
+            // stored as unset, so the schema equals one never set
             UnknownFields::Ignore => {
                 if let Some(constraints) = self.constraints.as_deref_mut() {
                     constraints.unknown_fields = None;
@@ -519,7 +520,7 @@ impl Schema {
         guided::Guided::new(self, deserializer)
     }
 
-    // what a decoder can't vouch for: constraints; dates and times, which serde's date types read more loosely than RFC 3339; and keys serde doesn't check for repeats, those of a map or any value, and those an object ignores
+    // what a decoder that doesn't check the schema can't vouch for: constraints; dates and times, which serde's date types read more loosely than RFC 3339; and keys serde doesn't check for repeats, those of a map or any value, and those an object ignores
     pub(crate) fn needs_validation(&self) -> bool {
         self.constraints
             .as_deref()

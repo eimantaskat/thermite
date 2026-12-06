@@ -153,6 +153,18 @@ struct Node {
     children: Vec<Node>,
 }
 
+// an enum whose schema is any value, so nothing but validation's own reading checks its content
+#[derive(Serialize, Deserialize)]
+enum Loose {
+    Pair(HashMap<String, i64>),
+}
+
+impl ToSchema for Loose {
+    fn schema() -> Schema {
+        Schema::any()
+    }
+}
+
 macro_rules! both_routes {
     ($app:expr, $path:literal, $type:ty) => {
         $app.post(
@@ -184,6 +196,7 @@ async fn a_decoded_body_answers_as_validation_does_for_hand_written_models() -> 
     let app = both_routes!(app, "/anything", Anything);
     let app = both_routes!(app, "/raw", Raw);
     let app = both_routes!(app, "/node", Node);
+    let app = both_routes!(app, "/loose", Loose);
     let client = TestClient::start(app).await?;
     let cases: Vec<(&str, Bytes)> = vec![
         ("/counts", Bytes::from_static(b"{}")),
@@ -220,6 +233,11 @@ async fn a_decoded_body_answers_as_validation_does_for_hand_written_models() -> 
             "/node",
             Bytes::from_static(br#"{"value": 1, "children": [], "value": 2}"#),
         ),
+        (
+            "/loose",
+            Bytes::from_static(br#"{"Pair": {"a": 1, "a": 2}}"#),
+        ),
+        ("/loose", Bytes::from_static(br#"{"Pair": {"a": 1}}"#)),
         ("/node", Bytes::from(nested(63))),
         ("/node", Bytes::from(nested(64))),
         ("/node", Bytes::from(nested(65))),
@@ -247,5 +265,58 @@ async fn a_decoded_body_answers_as_validation_does_for_hand_written_models() -> 
     }
     client.stop().await;
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+    Ok(())
+}
+
+#[cfg(feature = "chrono")]
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Dated {
+    day: chrono::NaiveDate,
+    hour: chrono::NaiveTime,
+    at: chrono::DateTime<chrono::FixedOffset>,
+    local: chrono::NaiveDateTime,
+}
+
+#[cfg(feature = "chrono")]
+#[tokio::test]
+async fn a_decoded_body_reads_dates_and_times_as_validation_does() -> TestResult {
+    let app = both_routes!(App::new(), "/dated", Dated);
+    let client = TestClient::start(app).await?;
+    let valid = (
+        "2026-12-04",
+        "10:20:30.5",
+        "2026-12-04T10:20:30+02:00",
+        "2026-12-04T10:20:30",
+    );
+    let mut bodies = vec![valid];
+    bodies.extend([
+        ("2026-13-04", valid.1, valid.2, valid.3),
+        ("2026-12-4", valid.1, valid.2, valid.3),
+        (valid.0, "10:20:30Z", valid.2, valid.3),
+        (valid.0, "10:20:60", valid.2, valid.3),
+        (valid.0, "24:00:00", valid.2, valid.3),
+        (valid.0, valid.1, "2026-12-04T10:20:30", valid.3),
+        (valid.0, valid.1, "2026-12-04 10:20:30Z", valid.3),
+        (valid.0, valid.1, "2026-12-04t10:20:30z", valid.3),
+        (valid.0, valid.1, valid.2, "2026-12-04T10:20:30Z"),
+        (valid.0, valid.1, valid.2, "2026-12-04T10:20"),
+    ]);
+
+    for (day, hour, at, local) in bodies {
+        let body = serde_json::json!({"day": day, "hour": hour, "at": at, "local": local});
+        let mut answers = Vec::new();
+        for route in ["decoded", "validated"] {
+            let response = client
+                .post(format!("/{route}/dated"))
+                .json(&body)
+                .send()
+                .await?;
+            answers.push((response.status(), response.body().clone()));
+        }
+        assert_ne!(answers[1].0, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert_eq!(answers[0], answers[1], "{body}");
+    }
+    client.stop().await;
     Ok(())
 }

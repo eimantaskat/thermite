@@ -471,8 +471,8 @@ struct Derived {
     value: ReadFrom,
 }
 
+// serde ignores unknown fields here, while the model forbids them
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ByHand {
     value: ReadFrom,
 }
@@ -488,7 +488,7 @@ impl Model for ByHand {
 }
 
 #[tokio::test]
-async fn a_derived_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> TestResult {
+async fn a_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> TestResult {
     let app = App::new()
         .post("/derived", |Json(body): Json<Derived>| async move {
             body.value.0
@@ -501,18 +501,18 @@ async fn a_derived_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> 
 
     let derived = client.post("/derived").json(&body).send().await?;
     let by_hand = client.post("/by-hand").json(&body).send().await?;
-    let unknown = client
-        .post("/derived")
-        .json(&json!({"value": 1, "admin": true}))
-        .send()
-        .await?;
+    let unknown = json!({"value": 1, "admin": true});
+    let derived_unknown = client.post("/derived").json(&unknown).send().await?;
+    let by_hand_unknown = client.post("/by-hand").json(&unknown).send().await?;
 
     assert_eq!(derived.text()?, "decoded");
-    assert_eq!(by_hand.text()?, "validated");
-    assert_eq!(
-        unknown.json::<Value>()?,
-        json!({"detail": [extra(&["body", "admin"], &json!(true))]})
-    );
+    assert_eq!(by_hand.text()?, "decoded");
+    for refused in [derived_unknown, by_hand_unknown] {
+        assert_eq!(
+            refused.json::<Value>()?,
+            json!({"detail": [extra(&["body", "admin"], &json!(true))]})
+        );
+    }
     client.stop().await;
     Ok(())
 }
