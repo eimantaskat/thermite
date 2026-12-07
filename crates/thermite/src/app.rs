@@ -230,7 +230,8 @@ impl App {
     /// Resolves the dependency `T` with `resolve` in place of its own, like FastAPI's `dependency_overrides`, so a test can swap it for its own.
     ///
     /// It counts wherever `T` is taken, by a handler or by another dependency, and on every
-    /// route added before or after it. `resolve` runs once per request in place of
+    /// route added before or after it. `resolve` runs once per request, or once per use for a
+    /// dependency that resolves [`EachUse`](crate::Resolves::EachUse), in place of
     /// [`resolve`](Dependency::resolve), so `T`'s `Needs` aren't extracted: the state they take
     /// needn't be added, and the credentials a security scheme among them reads aren't checked. [`close`](Dependency::close) still runs on the value it makes, and a
     /// rejection answers as `T`'s would. The docs and the parameters validated stay `T`'s.

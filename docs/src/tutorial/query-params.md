@@ -32,6 +32,7 @@ A field of type `Option<String>` may be left out:
 
 `Option<T>` is Rust's `T | None`: a value is either `Some(value)` or `None`.
 Rust has no `null`, so the type says whether a value can be missing, and the compiler makes the handler deal with `None` before using it.
+A query parameter can't be `null`, so `#[model(default = 5)]` on an `Option<i64>` field, Pydantic's `x: int | None = 5`, acts as a plain default here: a missing parameter is `Some(5)`, and the field is never `None`, as in FastAPI.
 
 This handler reads `item_id` from the path and `q` and `short` from the query, each from the struct it belongs to.
 `/items/foo` answers:

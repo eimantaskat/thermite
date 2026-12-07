@@ -122,7 +122,7 @@ impl Field {
     ) -> Result<JsonSchema, NameConflict> {
         let schema = self.schema.json_schema(components)?;
         let mut schema = match self.presence {
-            Presence::Optional => {
+            Presence::Nullable(_) => {
                 entries([("anyOf", json!([Value::Object(schema), { "type": "null" }]))])
             }
             Presence::Required | Presence::Default(_) => schema,
@@ -131,8 +131,12 @@ impl Field {
         if !schema.contains_key("$ref") {
             schema.insert("title".to_owned(), title(&self.name).into());
         }
-        if let Presence::Default(value) = &self.presence {
-            schema.insert("default".to_owned(), value.clone());
+        // unlike pydantic, `x: int | None = None` shows no `default: null`; `x: int | None = 5` shows its default
+        match &self.presence {
+            Presence::Required | Presence::Nullable(Value::Null) => {}
+            Presence::Default(value) | Presence::Nullable(value) => {
+                schema.insert("default".to_owned(), value.clone());
+            }
         }
         schema.sort_keys();
         Ok(schema)
@@ -367,6 +371,28 @@ mod tests {
                 "type": "object"
             })
         );
+    }
+
+    #[test]
+    fn describes_a_nullable_field_with_a_default_like_pydantic_whichever_order_it_was_given_in() {
+        let optional_first = Field::new("limit", Schema::integer())
+            .optional()
+            .with_default(5);
+        let default_first = Field::new("limit", Schema::integer())
+            .with_default(5)
+            .optional();
+        let (schema, _) = document(&Schema::object([optional_first.clone()]));
+
+        assert_eq!(optional_first, default_first);
+        assert_eq!(
+            schema["properties"]["limit"],
+            json!({
+                "anyOf": [{"type": "integer"}, {"type": "null"}],
+                "default": 5,
+                "title": "Limit"
+            })
+        );
+        assert_eq!(schema.get("required"), None);
     }
 
     #[test]

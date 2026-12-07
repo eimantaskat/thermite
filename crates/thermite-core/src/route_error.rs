@@ -130,6 +130,12 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// A route reading its body as required in one place and as optional in another.
+    #[error("`{path}` reads its body as both required and optional")]
+    BodyRequiredAndOptional {
+        /// The route's path, prefix included.
+        path: String,
+    },
     /// A form body whose schema is not an object.
     #[error("the form body of `{path}` must be an object, whose fields are the form's")]
     FormBodyNotObject {

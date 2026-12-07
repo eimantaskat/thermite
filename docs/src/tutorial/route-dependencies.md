@@ -85,7 +85,7 @@ the app dependency global_dependencies::VerifiedToken is added after GET /users,
 ## In what order
 
 A route runs the app's dependencies first, then each router's, the outermost first, then its own, and then the handler's arguments, the same order as in FastAPI.
-A dependency still runs once per request, so a handler that takes `Depends<VerifiedToken>` as well gets the value already made.
+A dependency still runs once per request, so a handler that takes `Depends<VerifiedToken>` as well gets the value already made, unless it [resolves for each use](dependencies.md#a-dependency-resolved-for-each-use).
 One with a [`close`](dependencies-with-yield.md) closes as it would when taken by the handler, and an [override](../advanced/testing-dependencies.md) replaces it here too.
 
 ## Testing it

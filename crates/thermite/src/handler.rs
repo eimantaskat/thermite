@@ -88,7 +88,8 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
     /// a rejection answers in place of the handler; [`describe`](Handler::describe) leaves it
     /// to the route. Each call adds one more, run in the order
     /// added, after those of the route's routers and of the app. A handler that takes the
-    /// value too gets the same one, since a dependency resolves once per request.
+    /// value too gets the same one, since a dependency resolves once per request, unless it
+    /// resolves [`EachUse`](crate::Resolves::EachUse).
     ///
     /// ```
     /// use thermite::{App, Dependency, Handler, Header, HttpError, Model, RouteError, StatusCode};

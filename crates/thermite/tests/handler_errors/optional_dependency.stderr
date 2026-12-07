@@ -1,0 +1,31 @@
+error[E0277]: `fn(Option<Depends<Session>>) -> impl Future<Output = ()> {read_items}` cannot handle a route
+  --> tests/handler_errors/optional_dependency.rs:20:38
+   |
+20 |     let _ = App::new().get("/items", read_items);
+   |                        ---           ^^^^^^^^^^ not a handler
+   |                        |
+   |                        required by a bound introduced by this call
+   |
+   = help: the trait `Handler<_>` is not implemented for fn item `fn(Option<Depends<Session>>) -> impl Future<Output = ()> {read_items}`
+   = note: a handler is an async fn whose arguments implement `FromRequest` and whose output implements `IntoResponse`
+   = note: a `Json<T>` output also needs `T: ToSchema`, which `#[derive(Model)]` provides
+note: required by a bound in `App::get`
+  --> src/method_routes.rs
+   |
+   |               Function: $crate::Handler<Extractors>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `App::get`
+...
+   |           $crate::method_routes::method_routes!(@each [$(#[$attribute])*] $output; get GET, post POST,
+   |                                                                                    --- required by a bound in this associated function
+   |
+  ::: src/app.rs
+   |
+   | /     method_routes!(
+   | |         ///
+   | |         /// # Errors
+   | |         ///
+   | |         /// Returns a [`RouteError`] as [`route`](Self::route) does.
+   | |         Result<Self, RouteError>
+   | |     );
+   | |_____- in this macro invocation
+   = note: this error originates in the macro `$crate::method_routes::method_routes` which comes from the expansion of the macro `method_routes` (in Nightly builds, run with -Z macro-backtrace for more info)

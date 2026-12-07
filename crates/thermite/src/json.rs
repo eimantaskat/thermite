@@ -10,7 +10,7 @@ use thermite_core::{
     Value, deserialize_checked,
 };
 
-use crate::extract::FromRequest;
+use crate::extract::{FromRequest, OptionalFromRequest};
 use crate::model::ToSchema;
 use crate::rejection::ModelMismatch;
 use crate::response::{IntoResponse, internal_server_error, returned_data, with_content_type};
@@ -47,20 +47,44 @@ impl<T: ToSchema + DeserializeOwned + Send + 'static> FromRequest for Json<T> {
         _: &Request,
         arguments: &Arguments,
     ) -> impl Future<Output = Result<Self, ModelMismatch>> + Send {
-        if let Some(decoded) = arguments
-            .take_decoded_body()
-            .and_then(|decoded| decoded.downcast::<T>().ok())
-        {
-            return ready(Ok(Self(*decoded)));
-        }
         // the core answers 422 before this runs when the declared body is missing
-        let body = arguments.body().unwrap_or(&Value::Null);
-        ready(
-            T::deserialize(body)
-                .map(Self)
-                .map_err(ModelMismatch::new::<T>),
-        )
+        ready(read_body(arguments).unwrap_or_else(|| deserialize(&Value::Null)))
     }
+}
+
+// like FastAPI's `item: Item | None = None` an empty body is none, but a `null` one is validated against `T`
+impl<T: ToSchema + DeserializeOwned + Send + 'static> OptionalFromRequest for Json<T> {
+    type Rejection = ModelMismatch;
+
+    fn describe_optional(description: RouteDescription) -> RouteDescription {
+        description.optional_body_with_decoder(T::schema(), Serde::<T>(PhantomData))
+    }
+
+    fn from_request_optional(
+        _: &Request,
+        arguments: &Arguments,
+    ) -> impl Future<Output = Result<Option<Self>, ModelMismatch>> + Send {
+        ready(read_body(arguments).transpose())
+    }
+}
+
+// the body the core decoded or validated, or `None` when the request has none
+fn read_body<T: DeserializeOwned + 'static>(
+    arguments: &Arguments,
+) -> Option<Result<Json<T>, ModelMismatch>> {
+    if let Some(decoded) = arguments
+        .take_decoded_body()
+        .and_then(|decoded| decoded.downcast::<T>().ok())
+    {
+        return Some(Ok(Json(*decoded)));
+    }
+    arguments.body().map(deserialize)
+}
+
+fn deserialize<T: DeserializeOwned>(body: &Value) -> Result<Json<T>, ModelMismatch> {
+    T::deserialize(body)
+        .map(Json)
+        .map_err(ModelMismatch::new::<T>)
 }
 
 // serde reads through the schema, so it takes only a body validation would accept

@@ -1,5 +1,0 @@
-error: an `Option` field is already optional, so it takes no default
- --> tests/derive_errors/default_on_an_option.rs:6:23
-  |
-6 |     #[model(default = 20)]
-  |                       ^^

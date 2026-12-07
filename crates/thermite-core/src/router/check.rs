@@ -5,7 +5,7 @@ use crate::decoder::Decoder;
 #[cfg(feature = "openapi")]
 use crate::description::ResponseDescription;
 use crate::description::{
-    Body, BodyEncoding, Declarations, DescriptionParts, Parameter, ParameterLocation,
+    Body, BodyEncoding, BodyPresence, Declarations, DescriptionParts, Parameter, ParameterLocation,
     RouteDescription,
 };
 use crate::response::allows_body;
@@ -19,6 +19,7 @@ pub(super) struct Inputs {
     pub(super) parameters: Vec<Parameter>,
     pub(super) body: Option<Schema>,
     pub(super) encoding: BodyEncoding,
+    pub(super) body_presence: BodyPresence,
     // like FastAPI, body errors follow the values of the group that declared the body
     pub(super) body_position: usize,
     // worked out once, so a route without a query parameter never reads the query
@@ -232,22 +233,25 @@ fn flatten(declarations: Declarations, path: &str, inputs: &mut Inputs) -> Resul
     }
     match (body, &inputs.body) {
         (Body::NotDeclared, _) => Ok(()),
-        (Body::Declared(schema, encoding), None) => {
+        (Body::Declared(schema, encoding, presence), None) => {
             inputs.body = Some(schema);
             inputs.encoding = encoding;
+            inputs.body_presence = presence;
             inputs.body_position = inputs.parameters.len();
             Ok(())
         }
-        // a decoded body can be taken only once, so a body read in two places is validated instead
-        (Body::Declared(schema, BodyEncoding::Json(_)), Some(earlier))
-            if schema == *earlier && matches!(inputs.encoding, BodyEncoding::Json(_)) =>
+        (Body::Declared(schema, encoding, presence), Some(earlier))
+            if schema == *earlier && encoding.reads_like(&inputs.encoding) =>
         {
-            inputs.encoding = BodyEncoding::Json(None);
-            Ok(())
-        }
-        (Body::Declared(schema, BodyEncoding::Form), Some(earlier))
-            if schema == *earlier && inputs.encoding == BodyEncoding::Form =>
-        {
+            if presence != inputs.body_presence {
+                return Err(RouteError::BodyRequiredAndOptional {
+                    path: path.to_owned(),
+                });
+            }
+            // a decoded body can be taken only once, so a body read in two places is validated instead
+            if let BodyEncoding::Json(_) = encoding {
+                inputs.encoding = BodyEncoding::Json(None);
+            }
             Ok(())
         }
         (Body::Declared(..), Some(_)) | (Body::DeclaredTwice, _) => {
@@ -810,6 +814,39 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_body_read_as_required_in_one_place_and_optional_in_another() {
+        let item = || Schema::object([Field::new("name", Schema::string())]);
+        let optional_then_required = items("/items")
+            .dependency(|dependency| dependency.optional_body(item()))
+            .body(item());
+        let required_then_optional = items("/items")
+            .dependency(|dependency| dependency.body(item()))
+            .optional_body_with_decoder(item(), Anything);
+
+        for description in [optional_then_required, required_then_optional] {
+            assert_eq!(
+                check(&description),
+                Err(RouteError::BodyRequiredAndOptional {
+                    path: "/items".to_owned()
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn reads_an_optional_body_read_in_two_places_once() {
+        let item = || Schema::object([Field::new("name", Schema::string())]);
+        let twice = items("/items")
+            .dependency(|dependency| dependency.optional_body_with_decoder(item(), Anything))
+            .optional_body(item());
+
+        let inputs = flattened(&twice).unwrap();
+
+        assert_eq!(inputs.body, Some(item()));
+        assert_eq!(inputs.body_presence, BodyPresence::Optional);
+    }
+
+    #[test]
     fn a_body_read_in_two_places_must_be_read_the_same_way() {
         let login = || Schema::object([Field::new("name", Schema::string())]);
         let twice = items("/login")
@@ -821,9 +858,12 @@ mod tests {
         let form_then_json = items("/login")
             .dependency(|dependency| dependency.form_body(login()))
             .body(login());
+        let form_then_optional_json = items("/login")
+            .dependency(|dependency| dependency.form_body(login()))
+            .optional_body(login());
 
         assert_eq!(flattened(&twice).unwrap().encoding, BodyEncoding::Form);
-        for description in [json_then_form, form_then_json] {
+        for description in [json_then_form, form_then_json, form_then_optional_json] {
             assert_eq!(
                 check(&description),
                 Err(RouteError::DuplicateBody {
@@ -966,6 +1006,37 @@ mod tests {
             check(&description),
             Err(RouteError::InvalidDefault { name, .. }) if name == "limit"
         ));
+    }
+
+    #[test]
+    fn checks_the_default_of_a_nullable_field_unless_it_is_null() {
+        let limit = || Schema::integer().greater_than(0);
+        let valid = items("/items")
+            .parameter(
+                Parameter::query("limit", limit())
+                    .optional()
+                    .with_default(5),
+            )
+            .parameter(
+                Parameter::query("page", limit())
+                    .with_default(serde_json::Value::Null)
+                    .optional(),
+            );
+        let invalid = items("/items").parameter(
+            Parameter::query("limit", limit())
+                .with_default(0)
+                .optional(),
+        );
+        let null_without_optional = items("/items")
+            .parameter(Parameter::query("limit", limit()).with_default(serde_json::Value::Null));
+
+        assert_eq!(check(&valid), Ok(()));
+        for description in [invalid, null_without_optional] {
+            assert!(matches!(
+                check(&description),
+                Err(RouteError::InvalidDefault { name, .. }) if name == "limit"
+            ));
+        }
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::stream;
 use serde::Deserialize;
 use thermite::{
-    App, BackgroundTasks, Bytes, Closes, Dependency, Depends, HttpError, Model, Outcome, Query,
-    StartupError, State, StatusCode, StreamingResponse, TestClient,
+    App, BackgroundTasks, Bytes, Closes, Dependency, Depends, Handler, HttpError, Model, Outcome,
+    Query, Resolves, StartupError, State, StatusCode, StreamingResponse, TestClient,
 };
 #[cfg(feature = "websocket")]
 use thermite::{CloseCode, WebSocket, WebSocketDisconnect};
@@ -395,6 +395,144 @@ async fn a_websocket_closes_its_dependencies_once_its_handler_returns() -> TestR
     assert_eq!(
         log.recorded()[3..],
         ["session resolved", "accepted", "session closed Failed"]
+    );
+    client.stop().await;
+    Ok(())
+}
+
+// numbered by how many were resolved before it in the request
+#[derive(Clone)]
+struct Fresh(Log, usize);
+
+impl Dependency for Fresh {
+    type Needs = Depends<Session>;
+    type Rejection = HttpError;
+    const CLOSES: Closes = Closes::AfterResponse;
+    const RESOLVES: Resolves = Resolves::EachUse;
+
+    async fn resolve(Depends(Session(log)): Depends<Session>) -> Result<Self, HttpError> {
+        let number = log
+            .recorded()
+            .iter()
+            .filter(|event| event.starts_with("fresh"))
+            .count();
+        log.record(format!("fresh {number} resolved"));
+        Ok(Self(log, number))
+    }
+
+    async fn close(self, outcome: Outcome) -> Result<(), HttpError> {
+        self.0.record(closed(&format!("fresh {}", self.1), outcome));
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Pair(usize);
+
+impl Dependency for Pair {
+    type Needs = Depends<Fresh>;
+    type Rejection = HttpError;
+
+    async fn resolve(Depends(Fresh(_, number)): Depends<Fresh>) -> Result<Self, HttpError> {
+        Ok(Self(number))
+    }
+}
+
+async fn read_fresh(
+    Depends(Fresh(_, first)): Depends<Fresh>,
+    Depends(Pair(second)): Depends<Pair>,
+    Depends(Fresh(_, third)): Depends<Fresh>,
+) -> String {
+    format!("{first} {second} {third}")
+}
+
+#[tokio::test]
+async fn resolves_and_closes_a_dependency_again_for_each_use_the_last_resolved_first() -> TestResult
+{
+    let log = Log::default();
+    let client = TestClient::start(app(&log).get("/fresh", read_fresh)?).await?;
+
+    let response = client.get("/fresh").send().await?;
+
+    assert_eq!(response.text()?, "0 1 2");
+    assert_eq!(
+        log.recorded(),
+        [
+            "session resolved",
+            "fresh 0 resolved",
+            "fresh 1 resolved",
+            "fresh 2 resolved",
+            "fresh 2 closed Succeeded",
+            "fresh 1 closed Succeeded",
+            "fresh 0 closed Succeeded",
+            "session closed Succeeded",
+        ]
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Refused;
+
+impl Dependency for Refused {
+    type Needs = ();
+    type Rejection = HttpError;
+    const RESOLVES: Resolves = Resolves::EachUse;
+
+    async fn resolve((): ()) -> Result<Self, HttpError> {
+        Err(HttpError::new(StatusCode::FORBIDDEN, "refused"))
+    }
+}
+
+async fn refuse_fresh(_: Depends<Fresh>, _: Depends<Refused>) -> &'static str {
+    "unreachable"
+}
+
+#[tokio::test]
+async fn closes_failed_what_resolved_for_each_use_before_one_that_fails() -> TestResult {
+    let log = Log::default();
+    let client = TestClient::start(app(&log).get("/refused", refuse_fresh)?).await?;
+
+    let response = client.get("/refused").send().await?;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        log.recorded(),
+        [
+            "session resolved",
+            "fresh 0 resolved",
+            "fresh 0 closed Failed",
+            "session closed Failed",
+        ]
+    );
+    client.stop().await;
+    Ok(())
+}
+
+async fn read_one_fresh(Depends(Fresh(_, number)): Depends<Fresh>) -> String {
+    number.to_string()
+}
+
+#[tokio::test]
+async fn a_route_dependency_resolved_for_each_use_resolves_again_for_the_handler() -> TestResult {
+    let log = Log::default();
+    let client =
+        TestClient::start(app(&log).get("/fresh", read_one_fresh.dependency::<Fresh>())?).await?;
+
+    let response = client.get("/fresh").send().await?;
+
+    assert_eq!(response.text()?, "1");
+    assert_eq!(
+        log.recorded(),
+        [
+            "session resolved",
+            "fresh 0 resolved",
+            "fresh 1 resolved",
+            "fresh 1 closed Succeeded",
+            "fresh 0 closed Succeeded",
+            "session closed Succeeded",
+        ]
     );
     client.stop().await;
     Ok(())

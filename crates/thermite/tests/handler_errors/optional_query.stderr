@@ -1,0 +1,25 @@
+error[E0277]: `thermite::Query<Search>` cannot be taken as an `Option`
+  --> tests/handler_errors/optional_query.rs:16:18
+   |
+16 |     type Needs = Option<Query<Search>>;
+   |                  ^^^^^^^^^^^^^^^^^^^^^ not an optional extractor
+   |
+   = help: the trait `OptionalFromRequest` is not implemented for `thermite::Query<Search>`
+   = note: only `Json`, `Extension` and security schemes can be taken as `Option`
+   = note: a parameter is made optional by its field, as `Option<T>` or with `#[model(default = ...)]`
+help: the following other types implement trait `OptionalFromRequest`
+  --> src/extension.rs
+   |
+   | impl<T: Clone + Send + Sync + 'static> OptionalFromRequest for Extension<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Extension<T>`
+   |
+  ::: src/json.rs
+   |
+   | impl<T: ToSchema + DeserializeOwned + Send + 'static> OptionalFromRequest for Json<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Json<T>`
+   = note: required for `std::option::Option<thermite::Query<Search>>` to implement `FromRequest`
+note: required by a bound in `thermite::Dependency::Needs`
+  --> src/dependency.rs
+   |
+   |     type Needs: FromRequest;
+   |                 ^^^^^^^^^^^ required by this bound in `Dependency::Needs`

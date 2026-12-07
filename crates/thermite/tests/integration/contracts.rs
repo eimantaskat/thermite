@@ -13,9 +13,9 @@ use thermite::http::header::CONTENT_TYPE;
 use thermite::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use thermite::{
     App, Cookie, CorsMiddleware, Form, FromRequest, Handler, Header, Html, HttpBasicCredentials,
-    HttpError, HttpsRedirectMiddleware, IntoResponse, Json, Middleware, Model, Next, Path,
-    PlainText, Query, Request, Response, ResponseDescription, Schema, SecurityScheme, StatusCode,
-    TestClient, TestRequest, TrustedHostMiddleware,
+    HttpError, HttpsRedirectMiddleware, IntoResponse, Json, Middleware, Model, Next,
+    OptionalFromRequest, Path, PlainText, Query, Request, Response, ResponseDescription, Schema,
+    SecurityScheme, StatusCode, TestClient, TestRequest, TrustedHostMiddleware,
 };
 
 use crate::support::{TestResult, with_docs};
@@ -357,7 +357,7 @@ mod schemes {
 }
 
 // a scheme answers 401 with a challenge without credentials, the docs list it, and `Option` of it lets the request in
-async fn authenticates<Scheme: SecurityScheme + FromRequest + 'static>(
+async fn authenticates<Scheme: SecurityScheme + FromRequest + OptionalFromRequest + 'static>(
     target: &str,
     header: Option<(&'static str, &'static str)>,
 ) -> Result<(), Box<dyn Error>> {

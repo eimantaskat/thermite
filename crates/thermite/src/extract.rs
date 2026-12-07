@@ -1,3 +1,4 @@
+mod optional;
 mod parameters;
 mod tuple;
 
@@ -8,6 +9,7 @@ use thermite_core::{Arguments, Request, RouteDescription};
 use crate::requirements::Requirements;
 use crate::response::{IntoResponse, describe_failures};
 
+pub use optional::OptionalFromRequest;
 pub(crate) use parameters::serde_field_names;
 pub use parameters::{Cookie, Header, Path, Query};
 

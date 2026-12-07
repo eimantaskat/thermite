@@ -86,10 +86,12 @@ What changes on the way:
 | `extra="ignore"`, the default | `#[model(unknown_fields = "ignore")]` on the struct, which a model needs if it has no `deny_unknown_fields` |
 | `tags: list[str] = []` | `#[model(default)] tags: Vec<String>` |
 | `q: str \| None = None` | `q: Option<String>` |
+| `limit: int \| None = 5` | `#[model(default = 5)] limit: Option<i64>` |
 | `item_id: int` in the path | `Path<T>`, [Path parameters](../tutorial/path-params.md) |
 | `q: str` in the query | `Query<T>`, [Query parameters](../tutorial/query-params.md) |
 | `Field(gt=0)`, `Query(max_length=50)`, `Path(le=1000)` | `#[model(gt = 0)]`, `#[model(max_length = 50)]`, `#[model(le = 1000)]` on the field, [Validations](../tutorial/validations.md) |
 | `item: Item` | `Json<Item>`, [Request body](../tutorial/body.md) |
+| `item: Item \| None = None` | `Option<Json<Item>>`, [Request body](../tutorial/body.md#an-optional-body) |
 | `Header()`, `Cookie()` | `Header<T>`, `Cookie<T>`, [Header and cookie parameters](../tutorial/header-cookie-params.md) |
 | `Form()` | `Form<T>`, [Form data](../tutorial/request-forms.md) |
 | `UploadFile` | `UploadFile` as a field of a `Form<T>` model (needs `multipart`), [Request files](../tutorial/request-files.md) |
@@ -123,6 +125,7 @@ What changes on the way:
 | FastAPI | Thermite |
 | --- | --- |
 | `Depends(get_db)` | `Depends<T>` for a `T` that implements `Dependency`, [Dependencies](../tutorial/dependencies.md) |
+| `Depends(get_id, use_cache=False)` | `const RESOLVES: Resolves = Resolves::EachUse` on the dependency, [Dependencies](../tutorial/dependencies.md#a-dependency-resolved-for-each-use) |
 | A sub-dependency | `type Needs = (...)` in the `Dependency` |
 | `@app.get(..., dependencies=[Depends(verify_key)])` | `#[get(..., dependencies(VerifiedKey))]`, or `handler.dependency::<VerifiedKey>()`, [Dependencies on routes, routers and the app](../tutorial/route-dependencies.md) |
 | `APIRouter(dependencies=[...])`, `FastAPI(dependencies=[...])` | `Router::dependency::<T>()`, `App::dependency::<T>()` before the routes |

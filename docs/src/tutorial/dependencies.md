@@ -41,7 +41,7 @@ These are types chosen by each implementation, so the trait can talk about them 
 ```
 
 `resolve` is an `async fn`, so a dependency can await a database or another service.
-The value must be `Clone`: Thermite builds it once per request and hands a copy to everything that asks for it, as the next section explains.
+The value must be `Clone`: Thermite builds it once per request and hands a copy to everything that asks for it, as the next section explains, unless it [resolves for each use](#a-dependency-resolved-for-each-use).
 
 The docs list what the dependency reads as the route's own parameters:
 
@@ -78,7 +78,21 @@ A dependency can need other dependencies:
 Without `q`, the `last_query` cookie is used: a request with `Cookie: last_query=copper` answers `{"q_or_cookie":"copper"}`.
 
 As in FastAPI, a dependency runs only once per request, however many of the handler's arguments and other dependencies ask for it.
-Unlike FastAPI there is no `use_cache=False` to opt out yet.
+
+### A dependency resolved for each use
+
+FastAPI's `Depends(dep, use_cache=False)` runs the dependency again where it is taken.
+In Thermite the dependency says so itself, with `const RESOLVES`:
+
+```rust
+{{#include ../../../docs_src/src/bin/dependencies.rs:each_use}}
+```
+
+Each `Depends<NewId>` resolves its own value, so `/ids` answers `1 and 2` the first time.
+`Resolves::OncePerRequest` is the default.
+A dependency resolved for each use never shares its value with another `Depends`, and one with a `close` closes each value it made, the last resolved first.
+
+Unlike FastAPI's `use_cache`, the setting belongs to the dependency rather than to each place that takes it, so every `Depends` of one dependency resolves the same way.
 
 ## Dependencies that guard a route
 

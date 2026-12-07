@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::check::{Inputs, QueryUse, UnknownQuery};
 use super::path::PathParameters;
 use crate::arguments::Arguments;
-use crate::description::{BodyEncoding, Parameter, ParameterLocation};
+use crate::description::{BodyEncoding, BodyPresence, Parameter, ParameterLocation};
 use crate::handler::Request;
 use crate::parse::{
     Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, decode_latin1,
@@ -105,6 +105,9 @@ pub(super) fn read_body(
     };
     // an empty body is no body, whatever its content type says
     if body.is_empty() {
+        if inputs.body_presence == BodyPresence::Optional {
+            return Ok(ReadBody::default());
+        }
         return Ok(ReadBody {
             validated: Some(Err(vec![ValidationError::new(
                 ErrorKind::Missing,
@@ -835,6 +838,50 @@ mod tests {
                 "{content_type:?}"
             );
         }
+    }
+
+    fn with_optional_body() -> RouteDescription {
+        RouteDescription::new(Method::POST, "/items")
+            .optional_body_with_decoder(Schema::integer(), Integer)
+            .parameter(Parameter::query("limit", Schema::integer()).optional())
+    }
+
+    #[test]
+    fn an_empty_body_is_no_body_where_the_body_is_optional_whatever_its_media_type() {
+        for content_type in [None, Some("text/plain"), Some("application/json")] {
+            let arguments =
+                extract(&with_optional_body(), &request("/items", content_type, "")).unwrap();
+
+            assert_eq!(arguments.body(), None, "{content_type:?}");
+            assert_eq!(decoded(&arguments), None, "{content_type:?}");
+        }
+    }
+
+    #[test]
+    fn an_optional_body_that_is_sent_is_read_like_a_required_one() {
+        let description = with_optional_body();
+
+        let sent = extract(&description, &json_request("/items", "42")).unwrap();
+        let null = extract(&description, &json_request("/items", "null"));
+        let broken = extract(&description, &json_request("/items", "4 2"));
+
+        assert_eq!(decoded(&sent), Some(42));
+        assert_eq!(
+            null.err(),
+            Some(vec![ValidationError::at(
+                ErrorKind::IntType,
+                json!(["body"]),
+                json!(null)
+            )])
+        );
+        assert_eq!(
+            broken.err(),
+            Some(json_invalid_at(2, "trailing characters"))
+        );
+        assert_eq!(
+            malformed(&description, &request("/items", Some("text/plain"), "42")),
+            Some(InputError::UnsupportedMediaType(Expected::Json))
+        );
     }
 
     #[test]

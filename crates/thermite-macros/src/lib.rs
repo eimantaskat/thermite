@@ -20,7 +20,10 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 ///
 /// Each field's type gives its schema, through `ToSchema`. An `Option` field is optional and
 /// may be missing or null; `#[model(default = ...)]` gives a field a default, and
-/// `#[model(default)]` the type's plain default, such as `0` or an empty string. Serde's
+/// `#[model(default)]` the type's plain default, such as `0` or an empty string. On an `Option`
+/// field, `#[model(default = 5)]` is pydantic's `x: int | None = 5`: a missing field takes the
+/// default while null stays `None`; a plain `default` or `default = None` doesn't compile, as an
+/// `Option` already defaults to `None`. Serde's
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
 /// with type parameters that implement `ToSchema`.
 ///

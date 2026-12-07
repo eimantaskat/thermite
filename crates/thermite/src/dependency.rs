@@ -24,7 +24,8 @@ pub(crate) use route_dependencies::{RouteDependencies, RouteDependency};
 /// A value worked out from the request before the handler runs, like a FastAPI dependency.
 ///
 /// A handler or another dependency takes it as [`Depends<T>`]. It runs once per request
-/// however many take it, and what it reads from the request shows in the docs as the route's.
+/// however many take it, unless [`RESOLVES`](Dependency::RESOLVES) says otherwise, and what it
+/// reads from the request shows in the docs as the route's.
 ///
 /// Like a FastAPI dependency with `yield`, it can clean up after the handler in
 /// [`close`](Dependency::close), such as to commit or roll back a transaction. A test can
@@ -74,6 +75,39 @@ pub trait Dependency: Clone + Send + 'static {
     /// handler and its value is dropped once the handler's copies are. A dependency that
     /// writes a `close` sets this too, or its `close` never runs.
     const CLOSES: Closes = Closes::Never;
+
+    /// Whether it runs once per request or again for each extractor that takes it, like FastAPI's `use_cache`.
+    ///
+    /// [`Resolves::OncePerRequest`] by default, so everything that takes it shares one value.
+    /// With [`Resolves::EachUse`] each [`Depends`] resolves its own, never shared with another
+    /// and, when the dependency closes, closed on its own, the last resolved first; an
+    /// override runs again for each too.
+    ///
+    /// ```
+    /// use std::time::{SystemTime, UNIX_EPOCH};
+    ///
+    /// use thermite::{Dependency, Depends, Error, Resolves, get};
+    ///
+    /// #[derive(Clone)]
+    /// struct Now(u128);
+    ///
+    /// impl Dependency for Now {
+    ///     type Needs = ();
+    ///     type Rejection = Error;
+    ///     const RESOLVES: Resolves = Resolves::EachUse;
+    ///
+    ///     async fn resolve((): ()) -> Result<Self, Error> {
+    ///         let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    ///         Ok(Self(since.as_nanos()))
+    ///     }
+    /// }
+    ///
+    /// #[get("/timing")]
+    /// async fn timing(Depends(Now(first)): Depends<Now>, Depends(Now(second)): Depends<Now>) -> String {
+    ///     format!("{first} then {second}")
+    /// }
+    /// ```
+    const RESOLVES: Resolves = Resolves::OncePerRequest;
 
     /// Works out the value from what it needs, or fails with the response to answer.
     fn resolve(needs: Self::Needs) -> impl Future<Output = Result<Self, Self::Rejection>> + Send;
@@ -170,6 +204,20 @@ pub enum Closes {
     BeforeResponse,
 }
 
+/// Whether a [`Dependency`] runs once per request or again for each use, like the `use_cache` of FastAPI's `Depends`.
+///
+/// Unlike `use_cache`, it belongs to the dependency rather than to each place that takes it, so
+/// every [`Depends`] of one dependency resolves the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Resolves {
+    /// Once per request, its value shared by everything that takes it; FastAPI's `use_cache=True`.
+    #[default]
+    OncePerRequest,
+    /// Again for each [`Depends`] that takes it; FastAPI's `use_cache=False`.
+    EachUse,
+}
+
 /// The extractor of a [`Dependency`], like FastAPI's `Depends`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Depends<T>(pub T);
@@ -190,6 +238,16 @@ impl<T: Dependency> FromRequest for Depends<T> {
 
     async fn from_request(request: &Request, arguments: &Arguments) -> Result<Self, Response> {
         let cache = request.extensions().get::<DependencyCache>();
+        if T::RESOLVES == Resolves::EachUse {
+            let value = resolve::<T>(request, arguments).await?;
+            if let Some(cache) = cache
+                && T::CLOSES != Closes::Never
+            {
+                let slot = Arc::new(tokio::sync::Mutex::new(Some(value.clone())));
+                cache.resolved().closes.push(Close::new::<T>(slot));
+            }
+            return Ok(Self(value));
+        }
         let slot = cache.and_then(DependencyCache::slot::<T>);
         // an extractor needing the same dependency meanwhile waits here, then takes the value
         let mut cached = match &slot {
@@ -199,16 +257,7 @@ impl<T: Dependency> FromRequest for Depends<T> {
         if let Some(value) = cached.as_deref().and_then(Option::as_ref) {
             return Ok(Self(value.clone()));
         }
-        let value = if let Some(overriding) = DependencyOverrides::resolve::<T>(request) {
-            overriding.await?
-        } else {
-            let needs = T::Needs::from_request(request, arguments)
-                .await
-                .map_err(IntoResponse::into_response)?;
-            T::resolve(needs)
-                .await
-                .map_err(IntoResponse::into_response)?
-        };
+        let value = resolve::<T>(request, arguments).await?;
         if let (Some(cached), Some(slot), Some(cache)) = (cached.as_mut(), &slot, cache) {
             **cached = Some(value.clone());
             if T::CLOSES != Closes::Never {
@@ -220,6 +269,18 @@ impl<T: Dependency> FromRequest for Depends<T> {
         }
         Ok(Self(value))
     }
+}
+
+// through its override when the app has one
+#[allow(clippy::result_large_err)] // the Result `Depends::from_request` returns, passed on at once
+async fn resolve<T: Dependency>(request: &Request, arguments: &Arguments) -> Result<T, Response> {
+    if let Some(overriding) = DependencyOverrides::resolve::<T>(request) {
+        return overriding.await;
+    }
+    let needs = T::Needs::from_request(request, arguments)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    T::resolve(needs).await.map_err(IntoResponse::into_response)
 }
 
 fn describe_dependency<T: Dependency>(dependency: RouteDescription) -> RouteDescription {
@@ -366,6 +427,28 @@ mod tests {
             .unwrap();
 
         assert_eq!(UNCACHED_RUNS.load(Ordering::SeqCst), 2);
+    }
+
+    #[derive(Clone)]
+    struct Fresh;
+
+    impl Dependency for Fresh {
+        type Needs = ();
+        type Rejection = Infallible;
+        const CLOSES: Closes = Closes::BeforeResponse;
+        const RESOLVES: Resolves = Resolves::EachUse;
+
+        fn resolve((): ()) -> impl Future<Output = Result<Self, Infallible>> + Send {
+            ready(Ok(Self))
+        }
+    }
+
+    #[tokio::test]
+    async fn resolves_a_dependency_for_each_use_without_a_cache_to_close_it_from() {
+        let resolved =
+            Depends::<Fresh>::from_request(&Request::default(), &Arguments::default()).await;
+
+        assert!(resolved.is_ok());
     }
 
     static FAILED_CLOSES: AtomicUsize = AtomicUsize::new(0);

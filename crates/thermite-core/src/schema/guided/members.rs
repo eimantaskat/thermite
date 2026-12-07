@@ -170,8 +170,14 @@ impl<'schema, A> Members<'schema, A> {
     }
 
     pub(super) fn finish<E: de::Error>(&self) -> Result<(), E> {
+        // serde would read a missing `Option` as None, not as the default it was given
         let missing = self.fields.iter().enumerate().any(|(index, field)| {
-            field.presence == Presence::Required && !self.seen.contains(index)
+            !self.seen.contains(index)
+                && match &field.presence {
+                    Presence::Required => true,
+                    Presence::Nullable(default) => !default.is_null(),
+                    Presence::Default(_) => false,
+                }
         });
         if missing { refused() } else { Ok(()) }
     }
@@ -201,7 +207,7 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for Members<'_, A> {
         let Some(field) = self.next.take() else {
             return refused();
         };
-        let nullable = field.presence == Presence::Optional;
+        let nullable = matches!(field.presence, Presence::Nullable(_));
         let guide = Guide::new(&field.schema, nullable, self.models);
         self.map.next_value_seed(GuidedSeed { guide, seed })
     }

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use thermite::{
-    App, Closes, Dependency, Depends, HttpError, Model, Outcome, Query, ServerError, StartupError,
-    State, StatusCode, TestClient,
+    App, Closes, Dependency, Depends, HttpError, Model, Outcome, Query, Resolves, ServerError,
+    StartupError, State, StatusCode, TestClient,
 };
 #[cfg(feature = "websocket")]
 use thermite::{CloseCode, WebSocket};
@@ -124,6 +124,48 @@ async fn runs_an_override_once_per_request() -> TestResult {
 
     assert_eq!(first.text()?, "hello tester 1, tester 1");
     assert_eq!(second.text()?, "hello tester 2, tester 2");
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Ticket(String);
+
+impl Dependency for Ticket {
+    type Needs = State<Database>;
+    type Rejection = HttpError;
+    const RESOLVES: Resolves = Resolves::EachUse;
+
+    async fn resolve(_: State<Database>) -> Result<Self, HttpError> {
+        Ok(Self("from the database".to_owned()))
+    }
+}
+
+async fn read_tickets(
+    Depends(Ticket(first)): Depends<Ticket>,
+    Depends(Ticket(second)): Depends<Ticket>,
+) -> String {
+    format!("{first}, {second}")
+}
+
+#[tokio::test]
+async fn runs_the_override_of_a_dependency_resolved_for_each_use_once_per_use() -> TestResult {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&runs);
+    let client = TestClient::start(
+        App::new()
+            .get("/tickets", read_tickets)?
+            .dependency_override(move || {
+                let run = counted.fetch_add(1, Ordering::SeqCst) + 1;
+                async move { Ok(Ticket(format!("ticket {run}"))) }
+            }),
+    )
+    .await?;
+
+    let response = client.get("/tickets").send().await?;
+
+    assert_eq!(response.text()?, "ticket 1, ticket 2");
     assert_eq!(runs.load(Ordering::SeqCst), 2);
     client.stop().await;
     Ok(())

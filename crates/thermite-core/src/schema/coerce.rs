@@ -267,8 +267,8 @@ impl Field {
                 location,
                 container.cloned().unwrap_or_default(),
             )),
-            (None | Some(Value::Null), Presence::Optional) => Ok(Value::Null),
-            (None, Presence::Default(default)) => Ok(default.clone()),
+            (Some(Value::Null), Presence::Nullable(_)) => Ok(Value::Null),
+            (None, Presence::Default(default) | Presence::Nullable(default)) => Ok(default.clone()),
             (Some(value), _) => self.schema.validate_within(value, location, context),
         }
     }
@@ -1446,6 +1446,47 @@ mod tests {
     }
 
     #[test]
+    fn fills_in_the_default_of_a_nullable_field_only_when_it_is_missing() {
+        let item = Schema::object([Field::new("limit", Schema::integer())
+            .optional()
+            .with_default(5)]);
+
+        assert_eq!(check(&item, json!({})), Ok(json!({"limit": 5})));
+        assert_eq!(
+            check(&item, json!({"limit": null})),
+            Ok(json!({"limit": null}))
+        );
+        assert_eq!(check(&item, json!({"limit": 7})), Ok(json!({"limit": 7})));
+        assert_eq!(
+            check(&item, json!({"limit": "7"})),
+            failed(ErrorKind::IntType, json!(["body", "limit"]), json!("7"))
+        );
+    }
+
+    #[test]
+    fn reads_a_nullable_field_with_a_default_from_text_as_a_plain_default() {
+        let limit = Field::new("limit", Schema::integer())
+            .with_default(5)
+            .optional();
+        let validate = |value: Option<Value>| {
+            limit.validate(
+                value,
+                Source::Text,
+                &Location::root("query"),
+                None,
+                &ErrorReport::unlimited(),
+            )
+        };
+
+        assert_eq!(validate(None), Ok(json!(5)));
+        assert_eq!(validate(Some(json!("7"))), Ok(json!(7)));
+        assert_eq!(
+            validate(Some(json!("null"))),
+            failed(ErrorKind::IntParsing, json!(["query"]), json!("null"))
+        );
+    }
+
+    #[test]
     fn locates_errors_in_nested_values() {
         let order = Schema::object([Field::new(
             "items",
@@ -1865,6 +1906,27 @@ mod tests {
             let in_place = check(&schema, declared).map(|value| value.to_string());
             let rebuilt = check(&schema, reversed).map(|value| value.to_string());
             prop_assert_eq!(in_place, rebuilt);
+        }
+
+        #[test]
+        fn a_nullable_field_with_a_default_takes_it_only_when_missing(
+            default in any::<i64>(),
+            sent in proptest::option::of(member()),
+        ) {
+            let field = Field::new("limit", Schema::integer()).optional().with_default(default);
+            let validated = field.validate(
+                sent.clone(),
+                Source::Json,
+                &Location::root("body"),
+                None,
+                &ErrorReport::unlimited(),
+            );
+
+            match sent {
+                None => prop_assert_eq!(validated, Ok(json!(default))),
+                Some(Value::Null) => prop_assert_eq!(validated, Ok(Value::Null)),
+                Some(value) => prop_assert_eq!(validated, check(&Schema::integer(), value)),
+            }
         }
 
         #[test]

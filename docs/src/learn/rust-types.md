@@ -103,6 +103,7 @@ In Thermite they are structs that derive three traits:
 
 A model only reading requests needs `Deserialize` and `Model`, and one only answering needs `Serialize` and `Model`.
 `Option<String>` makes a field optional, and `#[model(default = "John Doe")]` gives a missing field a value, Pydantic's `name: str = "John Doe"`.
+Both together, `#[model(default = "John Doe")]` on an `Option<String>`, are Pydantic's `name: str | None = "John Doe"`: a missing field takes the default, and `null` is `None`.
 `#[model(default)]` without a value gives an empty list, Pydantic's `friends: list[int] = []`.
 
 A request to `POST /users` with

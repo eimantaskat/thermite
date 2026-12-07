@@ -201,6 +201,46 @@ fn allows_null_only_for_an_optional_field_or_any_value() {
     );
 }
 
+// serde would read the missing `Option` as None, so validation fills in the default instead
+#[test]
+fn leaves_a_missing_nullable_field_with_a_default_to_validation() {
+    let labelled = |default: Value| {
+        Schema::model(
+            "Point",
+            [
+                Field::new("x", Schema::integer()),
+                Field::new("label", Schema::string())
+                    .optional()
+                    .with_default(default),
+            ],
+        )
+    };
+    let read = |schema: &Schema, body: &str| reads::<Point>(schema, body);
+
+    assert_eq!(read(&labelled(json!("origin")), r#"{"x": 1}"#), None);
+    assert_eq!(
+        read(&labelled(json!("origin")), r#"{"x": 1, "label": null}"#),
+        Some(Point { x: 1, label: None })
+    );
+    assert_eq!(
+        read(&labelled(Value::Null), r#"{"x": 1}"#),
+        Some(Point { x: 1, label: None })
+    );
+}
+
+// a missing field with a plain default is left to the type, which may have a default of its own
+#[test]
+fn leaves_a_missing_field_with_a_plain_default_to_the_type() {
+    let schema = Schema::object([
+        Field::new("x", Schema::integer()),
+        Field::new("label", Schema::string()).with_default("origin"),
+    ]);
+
+    let read = reads::<HashMap<String, Value>>(&schema, r#"{"x": 1}"#);
+
+    assert_eq!(read, Some(HashMap::from([("x".to_owned(), json!(1))])));
+}
+
 #[test]
 fn allows_each_scalar_only_the_shapes_of_its_kind() {
     let cases = [

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::info::optional_entries;
 use super::{ApiServer, OpenApi, OpenApiError, Tag};
-use crate::description::{Parameter, ResponseDescription};
+use crate::description::{BodyPresence, Parameter, ResponseDescription};
 use crate::http_error::HttpError;
 use crate::router::{Operation, Router};
 use crate::schema::{Components, JsonSchema, NameConflict, Schema, entries, title};
@@ -191,14 +191,15 @@ fn describe<'router>(
     if !parameters.is_empty() {
         described.insert("parameters".to_owned(), Value::Array(parameters));
     }
-    if let Some((body, encoding)) = operation.body {
-        described.insert(
-            "requestBody".to_owned(),
-            json!({
-                "content": { encoding.media_type(body): { "schema": body.json_schema(components)? } },
-                "required": true
-            }),
-        );
+    if let Some((body, encoding, presence)) = operation.body {
+        let mut request_body = json!({
+            "content": { encoding.media_type(body): { "schema": body.json_schema(components)? } }
+        });
+        // like FastAPI, an optional body leaves `required` out rather than writing false
+        if presence == BodyPresence::Required {
+            request_body["required"] = true.into();
+        }
+        described.insert("requestBody".to_owned(), request_body);
     }
     described.insert(
         "responses".to_owned(),
@@ -752,6 +753,18 @@ mod tests {
                 "200": {"description": "An image", "content": {"image/png": {}}},
                 "410": {"description": "Gone"}
             })
+        );
+    }
+
+    #[test]
+    fn leaves_required_out_of_an_optional_body_like_fastapi() {
+        let item = Schema::model("Item", [Field::new("name", Schema::string())]);
+
+        let document = document(items().optional_body(item)).unwrap();
+
+        assert_eq!(
+            document["paths"]["/items"]["post"]["requestBody"],
+            json!({ "content": { "application/json": { "schema": reference("Item") } } })
         );
     }
 

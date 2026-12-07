@@ -20,6 +20,7 @@ class Item(BaseModel):
 ```
 
 `name` and `price` are required; `description` and `tax` may be left out, and are then `None`.
+`#[model(default = 5)]` on an `Option<i64>` field is Pydantic's `x: int | None = 5`: a missing field takes the default, while `null` is `None`, and the docs show the field as an `anyOf` of its type and `null`, with its `default`.
 
 `#[serde(deny_unknown_fields)]` refuses a field the model doesn't have, like Pydantic's `extra="forbid"`.
 Every model says what it does with such fields: this attribute refuses them, and `#[model(unknown_fields = "ignore")]` drops them, Pydantic's default.
@@ -101,6 +102,17 @@ A body that isn't valid JSON is reported with the position where it breaks:
 ```
 
 The `ctx.error` message comes from the Rust JSON parser, so it is worded differently from Python's.
+
+## An optional body
+
+Taking `Option<Json<Item>>` instead of `Json<Item>` makes the body optional, FastAPI's `item: Item | None = None`: an empty body gives `None`, whatever its `Content-Type`.
+A body that is sent is read as a required one is, so one that isn't JSON answers 415 or 422 as above.
+A `null` body answers 422, as any other value that isn't an `Item` would, where FastAPI reads it as `None` ([differences](../learn/differences.md#types-and-validation)): leaving the body out is how a client sends none.
+The docs leave `required` out of the request body, as FastAPI does.
+A route that reads the same body as required in one place, such as a dependency, and as optional in another can't be added.
+
+Only an extractor that can be absent can be taken as an `Option`: the body, [a security scheme](security.md), and [a value from a middleware](../advanced/using-request-directly.md#a-value-from-a-middleware).
+A parameter is made optional by its field, as [Query parameters](query-params.md#optional-parameters) shows, so `Option<Query<T>>` doesn't compile.
 
 ## In the docs
 

@@ -23,7 +23,9 @@ use crate::arguments::Arguments;
 use crate::connection::Protocol;
 use crate::description::RouteDescription;
 #[cfg(feature = "openapi")]
-use crate::description::{BodyEncoding, OperationDocs, Parameter, ResponseDescription};
+use crate::description::{
+    BodyEncoding, BodyPresence, OperationDocs, Parameter, ResponseDescription,
+};
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::handshake::{is_handshake, is_handshake_head};
 #[cfg(not(feature = "websocket"))]
@@ -136,7 +138,7 @@ pub(crate) struct Operation<'router> {
     pub(crate) tags: &'router [String],
     pub(crate) docs: &'router OperationDocs,
     pub(crate) parameters: &'router [Parameter],
-    pub(crate) body: Option<(&'router Schema, &'router BodyEncoding)>,
+    pub(crate) body: Option<(&'router Schema, &'router BodyEncoding, BodyPresence)>,
     pub(crate) responses: &'router [ResponseDescription],
     pub(crate) security: &'router [SecuritySchemeDescription],
     pub(crate) scopes: &'router [String],
@@ -303,7 +305,7 @@ impl Router {
                     .inputs
                     .body
                     .as_ref()
-                    .map(|schema| (schema, &route.inputs.encoding)),
+                    .map(|schema| (schema, &route.inputs.encoding, route.inputs.body_presence)),
                 responses: &route.documented.responses,
                 security: &route.documented.security,
                 scopes: &route.documented.scopes,

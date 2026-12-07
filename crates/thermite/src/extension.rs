@@ -1,16 +1,18 @@
 use std::any::type_name;
+use std::convert::Infallible;
 use std::future::{Future, ready};
 
-use thermite_core::{Arguments, Request, Response};
+use thermite_core::{Arguments, Request, Response, RouteDescription};
 
-use crate::extract::FromRequest;
+use crate::extract::{FromRequest, OptionalFromRequest};
 use crate::response::internal_server_error;
 
 /// The extractor of a value a middleware put in the request's extensions, like reading FastAPI's `request.state`.
 ///
 /// The handler gets a clone of it. A request without one answers 500 `Internal Server Error`, as
-/// FastAPI does when `request.state` lacks the attribute, and logs which type was missing. The
-/// example tests it with a `TestClient`, from the `test-client` feature.
+/// FastAPI does when `request.state` lacks the attribute, and logs which type was missing; taken
+/// as `Option<Extension<T>>`, it is `None` instead. The example tests it with a `TestClient`,
+/// from the `test-client` feature.
 ///
 /// ```
 /// use thermite::{App, Extension, Next, Request, TestClient, get, routes};
@@ -52,5 +54,20 @@ impl<T: Clone + Send + Sync + 'static> FromRequest for Extension<T> {
             tracing::error!(extension = type_name::<T>(), "extension is missing");
             internal_server_error()
         }))
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> OptionalFromRequest for Extension<T> {
+    type Rejection = Infallible;
+
+    fn describe_optional(description: RouteDescription) -> RouteDescription {
+        description
+    }
+
+    fn from_request_optional(
+        request: &Request,
+        _: &Arguments,
+    ) -> impl Future<Output = Result<Option<Self>, Infallible>> + Send {
+        ready(Ok(request.extensions().get::<T>().cloned().map(Self)))
     }
 }

@@ -1,0 +1,5 @@
+error: an `Option` field already defaults to `None`; `default = value` gives it another default, which a missing field takes while `null` stays `None`
+ --> tests/derive_errors/qualified_none_on_an_option.rs:6:23
+  |
+6 |     #[model(default = Option::<i64>::None)]
+  |                       ^^^^^^

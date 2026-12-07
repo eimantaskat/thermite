@@ -3,7 +3,8 @@ use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{
-    Data, DeriveInput, Error, Field, Fields, GenericArgument, PathArguments, Type, parse_quote,
+    Data, DeriveInput, Error, Expr, Field, Fields, GenericArgument, PathArguments, Type,
+    parse_quote,
 };
 
 use crate::enumeration;
@@ -13,6 +14,10 @@ use crate::{attributes_named, model_attributes};
 
 const NAMED_FIELDS_ONLY: &str =
     "`Model` can only be derived for structs with named fields and enums with unit variants";
+
+const OPTION_DEFAULTS_TO_NONE: &str = "an `Option` field already defaults to `None`; \
+     `default = value` gives it another default, which a missing field takes while `null` \
+     stays `None`";
 
 pub(crate) const CHOOSE_UNKNOWN_FIELDS: &str = "a model refuses or accepts fields it does not \
      have: add `#[serde(deny_unknown_fields)]` to refuse them, or \
@@ -108,15 +113,15 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
             quote_spanned!(field_type.span()=>
                 .with_default(<#field_type as ::thermite::DefaultValue>::default_value()))
         }
-        (Some(_), Some(default)) => {
-            let span = match default {
-                DefaultSetting::Value(default) => default.span(),
-                DefaultSetting::OfType => field.span(),
-            };
-            return Err(Error::new(
-                span,
-                "an `Option` field is already optional, so it takes no default",
-            ));
+        (Some(_), Some(DefaultSetting::Value(default))) if is_none(default) => {
+            return Err(Error::new(default.span(), OPTION_DEFAULTS_TO_NONE));
+        }
+        // like pydantic's `x: int | None = 5`, the default is the value inside the `Option`
+        (Some(_), Some(DefaultSetting::Value(default))) => {
+            quote!(.optional().with_default(#default))
+        }
+        (Some(_), Some(DefaultSetting::OfType)) => {
+            return Err(Error::new(field.span(), OPTION_DEFAULTS_TO_NONE));
         }
     };
     // like pydantic's, the constraints of an `Option` field apply to the value inside it
@@ -127,6 +132,17 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
     let schema =
         quote_spanned!(schema_type.span()=> <#schema_type as ::thermite::ToSchema>::schema());
     Ok(quote!(::thermite::Field::new(#name, #schema #(#constraints)*) #presence))
+}
+
+// by its last segment, so `Option::<i64>::None` and `None::<i64>` count too
+fn is_none(expression: &Expr) -> bool {
+    let Expr::Path(path) = expression else {
+        return false;
+    };
+    path.path
+        .segments
+        .last()
+        .is_some_and(|segment| segment.ident == "None")
 }
 
 // spotted by name, as serde does, so an alias of Option counts as a required field
@@ -377,11 +393,31 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_default_on_an_option_field() {
-        let valued = parse_quote! {
+    fn declares_a_default_on_an_option_field_as_nullable_with_that_default() {
+        let input = parse_quote! {
             #[model(unknown_fields = "ignore")]
             struct Item {
-                #[model(default = 1)]
+                #[model(ge = 1, default = 5)]
+                count: Option<i64>,
+            }
+        };
+
+        let expanded = expanded(&input);
+
+        assert!(
+            expanded.contains(
+                "< i64 as :: thermite :: ToSchema > :: schema () . greater_than_or_equal (1i64)) . optional () . with_default (5)"
+            ),
+            "{expanded}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_default_of_none_on_an_option_field() {
+        let none = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct Item {
+                #[model(default = None)]
                 count: Option<i64>,
             }
         };
@@ -393,11 +429,23 @@ mod tests {
             }
         };
 
-        for input in [valued, plain] {
-            assert_eq!(
-                error(&input),
-                "an `Option` field is already optional, so it takes no default"
-            );
+        let qualified = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct Item {
+                #[model(default = Option::<i64>::None)]
+                count: Option<i64>,
+            }
+        };
+        let turbofish = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct Item {
+                #[model(default = None::<i64>)]
+                count: Option<i64>,
+            }
+        };
+
+        for input in [none, plain, qualified, turbofish] {
+            assert_eq!(error(&input), OPTION_DEFAULTS_TO_NONE);
         }
     }
 

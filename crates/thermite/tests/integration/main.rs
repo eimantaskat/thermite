@@ -25,6 +25,7 @@ mod multipart_feature;
 #[cfg(feature = "openapi")]
 mod openapi;
 mod openapi_feature;
+mod optional_extractors;
 mod regex_feature;
 mod repeated_values;
 mod request_info;

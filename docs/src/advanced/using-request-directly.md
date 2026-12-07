@@ -47,6 +47,7 @@ Here a middleware puts them in the request's extensions, a map holding one value
 
 The handler gets a clone of the value, which `#[derive(Clone, Copy)]` makes cheap for a type as small as one number.
 If no middleware put one there, it is a mistake in the app rather than in the request, so the route answers a 500 and the app logs which type was missing, as FastAPI answers 500 when `request.state` lacks the attribute.
+A handler that can do without it takes `Option<Extension<RequestId>>`, which is `None` instead.
 `request.extension::<RequestId>()` reads the same value from a `RequestInfo`, as an `Option`.
 
 ```rust

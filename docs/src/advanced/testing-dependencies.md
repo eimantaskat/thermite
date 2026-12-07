@@ -28,7 +28,7 @@ Thermite does this with `App::dependency_override`.
 ```
 
 `dependency_override` takes a closure that makes the dependency's value: `|| async { ... }` is a closure taking nothing that returns a future, the way a Python `lambda` would return a coroutine.
-It runs once per request, in place of the dependency's `resolve`, so each request gets a fresh value.
+It runs once per request, in place of the dependency's `resolve`, so each request gets a fresh value; for a dependency that [resolves for each use](../tutorial/dependencies.md#a-dependency-resolved-for-each-use), it runs again for each use.
 The type it overrides comes from what the closure returns, `CurrentUser` here.
 `Err::<CurrentUser, _>` names it when the closure only ever fails, as in the second test.
 

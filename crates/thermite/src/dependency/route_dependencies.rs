@@ -13,7 +13,7 @@ use crate::requirements::Requirements;
 
 type Resolving<'a> = Pin<Box<dyn Future<Output = Result<(), Response>> + Send + 'a>>;
 
-// a dependency on a route, router or app, run for its checks alone; its value stays in the cache for the handler
+// a dependency on a route, router or app, run for its checks alone; its value stays in the cache for the handler, unless it resolves for each use
 #[derive(Clone, Copy)]
 pub(crate) struct RouteDependency {
     name: &'static str,

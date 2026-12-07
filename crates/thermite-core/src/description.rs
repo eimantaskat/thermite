@@ -105,8 +105,16 @@ enum Placed {
 pub(crate) enum Body {
     #[default]
     NotDeclared,
-    Declared(Schema, BodyEncoding),
+    Declared(Schema, BodyEncoding, BodyPresence),
     DeclaredTwice,
+}
+
+// whether a request may leave the body out, which an empty body does
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum BodyPresence {
+    #[default]
+    Required,
+    Optional,
 }
 
 // how the body is read; a decoder only ever reads JSON
@@ -123,9 +131,17 @@ impl Default for BodyEncoding {
     }
 }
 
-#[cfg(feature = "openapi")]
 impl BodyEncoding {
+    // whether two declarations read the body the same way, whatever decoder each brings
+    pub(crate) fn reads_like(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Json(_), Self::Json(_)) | (Self::Form, Self::Form)
+        )
+    }
+
     // FastAPI documents a form model holding files as urlencoded, which no client could send
+    #[cfg(feature = "openapi")]
     pub(crate) fn media_type(&self, schema: &Schema) -> &'static str {
         let has_files = || {
             schema
@@ -308,24 +324,48 @@ impl RouteDescription {
     /// Declares a JSON body validated against `schema`.
     #[must_use]
     pub fn body(self, schema: Schema) -> Self {
-        self.declare_body(schema, BodyEncoding::Json(None))
+        self.declare_body(schema, BodyEncoding::Json(None), BodyPresence::Required)
     }
 
     /// Declares a JSON body that `decoder` tries first, validated against `schema` only when it gives up.
     #[must_use]
     pub fn body_with_decoder(self, schema: Schema, decoder: impl BodyDecoder) -> Self {
-        self.declare_body(schema, BodyEncoding::Json(Some(Decoder::new(decoder))))
+        let encoding = BodyEncoding::Json(Some(Decoder::new(decoder)));
+        self.declare_body(schema, encoding, BodyPresence::Required)
+    }
+
+    /// Declares a JSON body the request may leave out, validated against `schema` when it is sent.
+    ///
+    /// An empty body is no body, so the arguments then hold none; a body that is sent is read
+    /// as [`body`](Self::body) reads it, so `null` is validated against `schema` like any other
+    /// value. A route reading its body as both required and optional fails to be added with
+    /// [`RouteError::BodyRequiredAndOptional`](crate::RouteError::BodyRequiredAndOptional).
+    #[must_use]
+    pub fn optional_body(self, schema: Schema) -> Self {
+        self.declare_body(schema, BodyEncoding::Json(None), BodyPresence::Optional)
+    }
+
+    /// Declares a JSON body the request may leave out, which `decoder` tries first when it is sent, as [`optional_body`](Self::optional_body) and [`body_with_decoder`](Self::body_with_decoder) describe.
+    #[must_use]
+    pub fn optional_body_with_decoder(self, schema: Schema, decoder: impl BodyDecoder) -> Self {
+        let encoding = BodyEncoding::Json(Some(Decoder::new(decoder)));
+        self.declare_body(schema, encoding, BodyPresence::Optional)
     }
 
     /// Declares a form body, urlencoded or, with the `multipart` feature, multipart, whose fields are those of the object `schema`.
     #[must_use]
     pub fn form_body(self, schema: Schema) -> Self {
-        self.declare_body(schema, BodyEncoding::Form)
+        self.declare_body(schema, BodyEncoding::Form, BodyPresence::Required)
     }
 
-    fn declare_body(mut self, schema: Schema, encoding: BodyEncoding) -> Self {
+    fn declare_body(
+        mut self,
+        schema: Schema,
+        encoding: BodyEncoding,
+        presence: BodyPresence,
+    ) -> Self {
         self.declarations.body = match self.declarations.body {
-            Body::NotDeclared => Body::Declared(schema, encoding),
+            Body::NotDeclared => Body::Declared(schema, encoding, presence),
             Body::Declared(..) | Body::DeclaredTwice => Body::DeclaredTwice,
         };
         self
@@ -631,7 +671,7 @@ impl Parameter {
         Self::new(ParameterLocation::Cookie, Field::new(name, schema))
     }
 
-    /// Makes the parameter optional, like `q: str | None = None`.
+    /// Makes the parameter optional, like `q: str | None = None`; together with a default, as [`Field::optional`] describes.
     #[must_use]
     pub fn optional(mut self) -> Self {
         self.field = self.field.optional();
@@ -639,6 +679,9 @@ impl Parameter {
     }
 
     /// Gives the parameter a default, used when the request leaves it out.
+    ///
+    /// The default must be valid for the parameter's schema, or null for one that is also
+    /// [`optional`](Self::optional), as [`Field::with_default`] describes.
     #[must_use]
     pub fn with_default(mut self, value: impl Into<Value>) -> Self {
         self.field = self.field.with_default(value);

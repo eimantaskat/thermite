@@ -89,7 +89,7 @@ Either way, the dependencies closing after it get `Outcome::Failed`.
 Dependencies close in the reverse order they were resolved, so one closes before what it needs, as Python's nested `with` blocks or FastAPI's yields unwind.
 Those with `Closes::BeforeResponse` close first.
 A dependency that closes after the response can't need one that closes before it, since it would go on using it after it closed; as in FastAPI, the app then refuses to start, with a `StartupError::DependencyScope` naming both.
-Each dependency closes once per request, however many arguments and other dependencies took it, as it resolves once.
+Each dependency closes once per request, however many arguments and other dependencies took it, as it resolves once; one that [resolves for each use](dependencies.md#a-dependency-resolved-for-each-use) closes each value it made, the last resolved first.
 
 A WebSocket's dependencies close once its handler returns, with `Failed` when it returns a `WebSocketDisconnect`, as FastAPI raises the disconnect into them.
 

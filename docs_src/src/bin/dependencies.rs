@@ -4,11 +4,12 @@
 // ANCHOR: imports
 use std::convert::Infallible;
 use std::error::Error;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use thermite::{
-    App, Cookie, Dependency, Depends, Header, HttpError, Json, Model, Query, RouteError, Server,
-    StatusCode, get, routes,
+    App, Cookie, Dependency, Depends, Header, HttpError, Json, Model, Query, Resolves, RouteError,
+    Server, StatusCode, get, routes,
 };
 // ANCHOR_END: imports
 
@@ -109,6 +110,31 @@ async fn search(Depends(TermOrCookie(term)): Depends<TermOrCookie>) -> Json<Sear
 }
 // ANCHOR_END: sub_dependencies
 
+// ANCHOR: each_use
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+struct NewId(u64);
+
+impl Dependency for NewId {
+    type Needs = ();
+    type Rejection = Infallible;
+    const RESOLVES: Resolves = Resolves::EachUse;
+
+    async fn resolve((): ()) -> Result<Self, Infallible> {
+        Ok(Self(NEXT_ID.fetch_add(1, Ordering::Relaxed)))
+    }
+}
+
+#[get("/ids")]
+async fn new_ids(
+    Depends(NewId(first)): Depends<NewId>,
+    Depends(NewId(second)): Depends<NewId>,
+) -> String {
+    format!("{first} and {second}")
+}
+// ANCHOR_END: each_use
+
 // ANCHOR: guard
 #[derive(Deserialize, Model)]
 #[model(unknown_fields = "ignore")]
@@ -143,7 +169,13 @@ async fn read_reports(_: Depends<VerifiedKey>) -> &'static str {
 
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![read_items, read_users, search, read_reports])
+    App::new().routes(routes![
+        read_items,
+        read_users,
+        search,
+        new_ids,
+        read_reports
+    ])
 }
 // ANCHOR_END: app
 
@@ -243,6 +275,18 @@ mod shown_tests {
         assert_eq!(both.text()?, r#"{"q_or_cookie":"iron"}"#);
         assert_eq!(cookie.text()?, r#"{"q_or_cookie":"copper"}"#);
         assert_eq!(neither.text()?, r#"{"q_or_cookie":null}"#);
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_dependency_resolved_for_each_use_gives_each_its_own_value()
+    -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+
+        let response = client.get("/ids").send().await?;
+
+        assert_eq!(response.text()?, "1 and 2");
         client.stop().await;
         Ok(())
     }

@@ -3,7 +3,7 @@ use thermite::Model;
 #[derive(Model)]
 #[model(unknown_fields = "ignore")]
 struct Filter {
-    #[model(default = 20)]
+    #[model(default)]
     limit: Option<i64>,
 }
 

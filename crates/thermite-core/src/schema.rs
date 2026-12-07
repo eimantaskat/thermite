@@ -649,9 +649,9 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Presence {
     Required,
-    // like `x: int | None = None`: may be missing or null
-    Optional,
     Default(Value),
+    // may also be null, and the default may be: `x: int | None = None` defaults to null, `x: int | None = 5` to 5
+    Nullable(Value),
 }
 
 impl Field {
@@ -666,19 +666,30 @@ impl Field {
     }
 
     /// Makes the field optional: it may be missing or null, like `x: int | None = None`.
+    ///
+    /// Together with [`with_default`](Self::with_default), in either order, a missing field
+    /// takes the default while null stays null, like `x: int | None = 5`.
     #[must_use]
     pub fn optional(mut self) -> Self {
-        self.presence = Presence::Optional;
+        self.presence = match self.presence {
+            Presence::Required => Presence::Nullable(Value::Null),
+            Presence::Default(value) | Presence::Nullable(value) => Presence::Nullable(value),
+        };
         self
     }
 
     /// Gives the field a default, used when it is missing.
     ///
-    /// The default must be a valid value of the field's schema, or adding the route fails
-    /// with [`RouteError::InvalidDefault`](crate::RouteError::InvalidDefault).
+    /// The default must be a valid value of the field's schema, or null for a field that is
+    /// also [`optional`](Self::optional), or adding the route fails with
+    /// [`RouteError::InvalidDefault`](crate::RouteError::InvalidDefault).
     #[must_use]
     pub fn with_default(mut self, value: impl Into<Value>) -> Self {
-        self.presence = Presence::Default(value.into());
+        let value = value.into();
+        self.presence = match self.presence {
+            Presence::Required | Presence::Default(_) => Presence::Default(value),
+            Presence::Nullable(_) => Presence::Nullable(value),
+        };
         self
     }
 
@@ -717,7 +728,11 @@ impl Field {
 
     // a default skips validation on its way to serde, so it must already be what validation returns
     fn invalid_default_within(&self, models: &Models<'_>) -> Option<&str> {
-        if let Presence::Default(default) = &self.presence
+        let default = match &self.presence {
+            Presence::Required | Presence::Nullable(Value::Null) => None,
+            Presence::Default(default) | Presence::Nullable(default) => Some(default),
+        };
+        if let Some(default) = default
             && !self
                 .schema
                 .validate_within(

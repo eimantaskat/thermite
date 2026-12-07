@@ -76,6 +76,36 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 ::std::future::ready(<Self as ::thermite::SecurityScheme>::require(request))
             }
         }
+
+        // like `auto_error=False`, missing credentials are none, while invalid ones are still refused
+        #[automatically_derived]
+        impl ::thermite::OptionalFromRequest for #name {
+            type Rejection = ::thermite::HttpError;
+
+            fn describe_optional(
+                description: ::thermite::RouteDescription,
+            ) -> ::thermite::RouteDescription {
+                description.security(<Self as ::thermite::SecurityScheme>::scheme())
+            }
+
+            fn from_request_optional(
+                request: &::thermite::Request,
+                _: &::thermite::Arguments,
+            ) -> impl ::std::future::Future<
+                Output = ::std::result::Result<
+                    ::std::option::Option<Self>,
+                    ::thermite::HttpError,
+                >,
+            > + ::std::marker::Send {
+                ::std::future::ready(
+                    <Self as ::thermite::SecurityScheme>::authenticate(request).map_err(
+                        |_: ::thermite::InvalidCredentials| {
+                            <Self as ::thermite::SecurityScheme>::scheme().not_authenticated()
+                        },
+                    ),
+                )
+            }
+        }
     })
 }
 
@@ -227,6 +257,10 @@ mod tests {
             assert!(expanded.contains(reader), "{expanded}");
             assert!(
                 expanded.contains("type Rejection = :: thermite :: NotAuthenticated"),
+                "{expanded}"
+            );
+            assert!(
+                expanded.contains("impl :: thermite :: OptionalFromRequest for"),
                 "{expanded}"
             );
         }
