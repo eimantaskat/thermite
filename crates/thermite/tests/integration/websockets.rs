@@ -13,8 +13,8 @@ use thermite::http::header::{CONTENT_TYPE, SEC_WEBSOCKET_PROTOCOL, WWW_AUTHENTIC
 use thermite::{
     App, Bytes, CloseCode, Dependency, Depends, HttpError, Json, Message, Model, Next, Path, Query,
     Request, RequestInfo, Route, RouteError, Router, SecurityScheme, ServerError, State,
-    StatusCode, TestClient, TestResponse, TestWebSocketError, WebSocket, WebSocketDisconnect,
-    routes, websocket,
+    StatusCode, TestClient, TestResponse, TestWebSocketError, WebSocket, WebSocketAccept,
+    WebSocketDisconnect, routes, websocket,
 };
 
 use tokio::sync::oneshot;
@@ -380,11 +380,11 @@ async fn accepts_one_of_the_requested_subprotocols() -> TestResult {
             .last()
             .cloned()
             .unwrap_or_default();
-        let mut connection = socket
-            .accept_subprotocol(
-                HeaderValue::from_str(&picked).unwrap_or(HeaderValue::from_static("none")),
-            )
-            .await?;
+        let accept = HeaderValue::from_str(&picked)
+            .ok()
+            .and_then(|value| WebSocketAccept::new().with_subprotocol(value).ok())
+            .unwrap_or_default();
+        let mut connection = socket.accept_with(accept).await?;
         connection.send_text(picked).await
     };
     let client = TestClient::start(App::new().websocket("/picks", picks)?).await?;

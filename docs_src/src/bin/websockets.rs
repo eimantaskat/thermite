@@ -5,12 +5,16 @@
 use std::error::Error;
 use std::sync::{Mutex, PoisonError};
 
+use futures_util::StreamExt;
 use serde::Deserialize;
+use thermite::http::header::SET_COOKIE;
 use thermite::{
-    App, Cookie, Dependency, Depends, HttpError, Json, Model, Path, Query, RouteError, Server,
-    State, StatusCode, WebSocket, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins, get,
-    routes, websocket,
+    App, CloseCode, Cookie, Dependency, Depends, HttpError, Json, Model, Path, Query, RouteError,
+    Server, SetCookie, State, StatusCode, WebSocket, WebSocketAccept, WebSocketDisconnect,
+    WebSocketException, WebSocketLimits, WebSocketOrigins, get, routes, websocket,
 };
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
 // ANCHOR_END: imports
 
 // ANCHOR: echo
@@ -151,6 +155,83 @@ async fn chat(
 }
 // ANCHOR_END: disconnect
 
+// ANCHOR: broadcast
+struct ChatRoom(broadcast::Sender<String>);
+
+impl Default for ChatRoom {
+    fn default() -> Self {
+        // the lines a client may fall behind by before it is closed
+        Self(broadcast::channel(16).0)
+    }
+}
+
+#[websocket("/room/{client_id}")]
+async fn room(
+    socket: WebSocket,
+    Path(Client { client_id }): Path<Client>,
+    State(room): State<ChatRoom>,
+) -> Result<(), WebSocketDisconnect> {
+    let mut heard = room.0.subscribe();
+    let (mut sender, mut receiver) = socket.accept().await?.into_split();
+    let forwarding = tokio::spawn(async move {
+        loop {
+            let line = tokio::select! {
+                line = heard.recv() => line,
+                _ = sender.closed() => return,
+            };
+            match line {
+                Ok(line) => {
+                    if sender.send_text(line).await.is_err() {
+                        return;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {
+                    sender
+                        .close(CloseCode::TRY_AGAIN_LATER, "too far behind")
+                        .await;
+                    return;
+                }
+                Err(RecvError::Closed) => return,
+            }
+        }
+    });
+    while let Ok(text) = receiver.receive_text().await {
+        let _ = room.0.send(format!("Client #{client_id} says: {text}"));
+    }
+    let _ = room.0.send(format!("Client #{client_id} left the chat"));
+    let _ = forwarding.await;
+    Ok(())
+}
+// ANCHOR_END: broadcast
+
+// ANCHOR: notes
+fn welcome_back() -> Option<WebSocketAccept> {
+    let cookie = SetCookie::new("visited", "yes").to_header_value().ok()?;
+    WebSocketAccept::new().with_header(SET_COOKIE, cookie).ok()
+}
+
+#[websocket("/notes")]
+async fn notes(socket: WebSocket) -> Result<(), WebSocketException> {
+    let Some(accept) = welcome_back() else {
+        socket.deny(StatusCode::INTERNAL_SERVER_ERROR);
+        return Ok(());
+    };
+    let (mut sender, mut receiver) = socket.accept_with(accept).await?.into_split();
+    let mut notes = receiver.iter_text();
+    let mut count = 0;
+    while let Some(note) = notes.next().await {
+        if note.trim().is_empty() {
+            return Err(
+                WebSocketException::new(CloseCode::POLICY_VIOLATION).with_reason("empty note")
+            );
+        }
+        count += 1;
+        sender.send_text(format!("Note {count} saved")).await?;
+    }
+    Ok(())
+}
+// ANCHOR_END: notes
+
 // ANCHOR: limits
 #[websocket("/ticks", websocket_limits = WebSocketLimits::default().with_idle_timeout(None))]
 async fn ticks(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
@@ -175,12 +256,15 @@ async fn prices(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
 fn app() -> Result<App, RouteError> {
     App::new()
         .state(ChatLog::default())
+        .state(ChatRoom::default())
         .websocket_limits(WebSocketLimits::default().with_message_size_limit(64 * 1024))?
         .routes(routes![
             websocket_endpoint,
             item_websocket,
             chat,
             chat_log,
+            room,
+            notes,
             ticks,
             prices
         ])
@@ -388,6 +472,117 @@ mod shown_tests {
                 "Client #7 left the chat with the code 1001"
             ]
         );
+        client.stop().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod broadcast_tests {
+    use thermite::{CloseCode, TestClient};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn sends_each_line_to_every_client_in_the_room() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let mut alice = client.websocket("/room/1").connect().await?;
+        let mut bob = client.websocket("/room/2").connect().await?;
+
+        alice.send_text("hello").await?;
+        let alice_heard = alice.receive_text().await?;
+        let bob_heard = bob.receive_text().await?;
+        bob.close(CloseCode::GOING_AWAY, "").await;
+        let alice_heard_bob_leave = alice.receive_text().await?;
+
+        assert_eq!(alice_heard, "Client #1 says: hello");
+        assert_eq!(bob_heard, "Client #1 says: hello");
+        assert_eq!(alice_heard_bob_leave, "Client #2 left the chat");
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_client_that_sends_bytes_is_closed_and_leaves_the_room() -> Result<(), Box<dyn Error>>
+    {
+        let client = TestClient::start(app()?).await?;
+        let mut alice = client.websocket("/room/1").connect().await?;
+        let mut bob = client.websocket("/room/2").connect().await?;
+
+        bob.send_bytes(vec![1]).await?;
+        let closed = bob.receive_text().await.err().ok_or("still open")?;
+        let alice_heard = alice.receive_text().await?;
+
+        assert_eq!(closed.code(), CloseCode::UNSUPPORTED_DATA);
+        assert_eq!(alice_heard, "Client #2 left the chat");
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn closes_a_client_that_falls_behind_with_1013() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let mut alice = client.websocket("/room/1").connect().await?;
+        let mut bob = client.websocket("/room/2").connect().await?;
+        let line = "a".repeat(8 * 1024);
+
+        // bob reads nothing meanwhile, so the lines pile up for him past the room's 16
+        for _ in 0..64 {
+            alice.send_text(line.clone()).await?;
+            alice.receive_text().await?;
+        }
+        let closed = loop {
+            if let Err(closed) = bob.receive_text().await {
+                break closed;
+            }
+        };
+
+        assert_eq!(closed.code(), CloseCode::TRY_AGAIN_LATER);
+        assert_eq!(closed.reason(), "too far behind");
+        client.stop().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod notes_tests {
+    use thermite::{CloseCode, TestClient};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn saves_notes_until_an_empty_one() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let mut socket = client.websocket("/notes").connect().await?;
+
+        socket.send_text("buy milk").await?;
+        let saved = socket.receive_text().await?;
+        socket.send_text("  ").await?;
+        let closed = socket.receive_text().await.err().ok_or("still open")?;
+
+        assert_eq!(
+            socket.headers()[SET_COOKIE],
+            "visited=yes; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+        assert_eq!(saved, "Note 1 saved");
+        assert_eq!(
+            (closed.code(), closed.reason()),
+            (CloseCode::POLICY_VIOLATION, "empty note")
+        );
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ends_when_the_client_leaves() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let mut socket = client.websocket("/notes").connect().await?;
+
+        socket.send_text("buy milk").await?;
+        socket.receive_text().await?;
+        let closed = socket.close(CloseCode::NORMAL, "").await;
+
+        assert_eq!(closed.code(), CloseCode::NORMAL);
         client.stop().await;
         Ok(())
     }

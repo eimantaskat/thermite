@@ -14,7 +14,7 @@ use super::{CloseCode, Message, WebSocketDisconnect};
 
 pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 // a close frame holds 125 bytes, two of them the code
-const REASON_LIMIT: usize = 123;
+pub(super) const REASON_LIMIT: usize = 123;
 
 pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
 

@@ -1,7 +1,9 @@
 use std::future::Future;
 use std::marker::PhantomData;
 
-use thermite_core::{Arguments, Request, RouteDescription, WebSocketDisconnect};
+use thermite_core::{
+    Arguments, Request, RouteDescription, WebSocketDisconnect, WebSocketException,
+};
 
 use super::WebSocket;
 use crate::arity::for_each_arity;
@@ -13,34 +15,66 @@ use crate::extract::FromRequest;
 use crate::handler::{RequestSetup, WithDependency, WithScopes, handler_name};
 use crate::requirements::Requirements;
 
-/// What a WebSocket handler may return: `()`, or `Result<(), WebSocketDisconnect>`.
+/// What a WebSocket handler may return: `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`.
 ///
-/// A disconnect that ends the handler through `?` is how a WebSocket usually ends, as in Starlette.
+/// A disconnect that ends the handler through `?` is how a WebSocket usually ends, as in
+/// Starlette. A [`WebSocketException`] closes the connection with its code and reason, or
+/// answers the handshake with an empty 403 when returned before accepting.
 pub trait WebSocketOutput {
     /// How the handler ended, which the dependencies get when they close.
     fn outcome(&self) -> Outcome;
+
+    /// The output as a result, whose `Err` closes the connection with its code and reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns the exception the handler ended with; a disconnect becomes one with its code,
+    /// which closes nothing more, since the connection has closed.
+    fn into_result(self) -> Result<(), WebSocketException>;
 }
 
 impl WebSocketOutput for () {
     fn outcome(&self) -> Outcome {
         Outcome::Succeeded
     }
+
+    fn into_result(self) -> Result<(), WebSocketException> {
+        Ok(())
+    }
 }
 
 // FastAPI throws the disconnect into the dependencies too
 impl WebSocketOutput for Result<(), WebSocketDisconnect> {
     fn outcome(&self) -> Outcome {
-        match self {
-            Ok(()) => Outcome::Succeeded,
-            Err(_) => Outcome::Failed,
-        }
+        failed_on_err(self)
+    }
+
+    fn into_result(self) -> Result<(), WebSocketException> {
+        self.map_err(WebSocketException::from)
+    }
+}
+
+impl WebSocketOutput for Result<(), WebSocketException> {
+    fn outcome(&self) -> Outcome {
+        failed_on_err(self)
+    }
+
+    fn into_result(self) -> Result<(), WebSocketException> {
+        self
+    }
+}
+
+fn failed_on_err<Error>(output: &Result<(), Error>) -> Outcome {
+    match output {
+        Ok(()) => Outcome::Succeeded,
+        Err(_) => Outcome::Failed,
     }
 }
 
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot handle a WebSocket route",
     label = "not a WebSocket handler",
-    note = "a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, and returning `()` or `Result<(), WebSocketDisconnect>`"
+    note = "a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, and returning `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`"
 )]
 /// An async function that can handle a WebSocket route: it takes a [`WebSocket`](crate::WebSocket) first, then extractors.
 ///
@@ -53,13 +87,13 @@ pub trait WebSocketHandler<Extractors>: Send + Sync + 'static {
     /// Records what the handler's extractors need.
     fn require(requirements: &mut Requirements);
 
-    /// Extracts the arguments and runs the handler on the socket.
+    /// Extracts the arguments and runs the handler on the socket, giving the exception it ended with, if any.
     fn call(
         &self,
         request: Request,
         arguments: Arguments,
         socket: thermite_core::WebSocket,
-    ) -> impl Future<Output = ()> + Send;
+    ) -> impl Future<Output = Result<(), WebSocketException>> + Send;
 
     /// Runs the dependency `T` on the handshake before the handler's arguments, its value unused, as [`Handler::dependency`](crate::Handler::dependency) does over HTTP.
     #[must_use]
@@ -111,13 +145,18 @@ macro_rules! impl_websocket_handler {
                 request: Request,
                 arguments: Arguments,
                 socket: thermite_core::WebSocket,
-            ) -> impl Future<Output = ()> + Send {
+            ) -> impl Future<Output = Result<(), WebSocketException>> + Send {
                 async move {
                     let session = async {
                         match <($($extractor,)*) as FromRequest>::from_request(&request, &arguments).await {
                             Ok(($($extractor,)*)) => {
-                                let outcome = self(WebSocket(socket), $($extractor),*).await.outcome();
+                                // the output itself need not be Send, so it is gone before the next await
+                                let (outcome, ended) = {
+                                    let output = self(WebSocket(socket), $($extractor),*).await;
+                                    (output.outcome(), output.into_result())
+                                };
                                 close_all(&request, outcome).await;
+                                ended
                             }
                             // like an HTTPException raised by a dependency before accepting
                             // as over HTTP, a dependency failing to close answers in place of the rejection
@@ -125,10 +164,11 @@ macro_rules! impl_websocket_handler {
                                 let (denial, _, _) =
                                     close_before_response(&request, rejection, Outcome::Failed).await;
                                 socket.deny(denial);
+                                Ok(())
                             }
                         }
                     };
-                    closing_on_panic(&request, session).await;
+                    closing_on_panic(&request, session).await
                 }
             }
         }
@@ -158,7 +198,7 @@ where
         request: Request,
         arguments: Arguments,
         socket: thermite_core::WebSocket,
-    ) -> impl Future<Output = ()> + Send {
+    ) -> impl Future<Output = Result<(), WebSocketException>> + Send {
         self.handler().call(request, arguments, socket)
     }
 }
@@ -181,7 +221,7 @@ where
         request: Request,
         arguments: Arguments,
         socket: thermite_core::WebSocket,
-    ) -> impl Future<Output = ()> + Send {
+    ) -> impl Future<Output = Result<(), WebSocketException>> + Send {
         self.handler().call(request, arguments, socket)
     }
 }
@@ -220,7 +260,7 @@ where
         mut request: Request,
         arguments: Arguments,
         socket: thermite_core::WebSocket,
-    ) -> impl Future<Output = ()> + Send {
+    ) -> impl Future<Output = Result<(), WebSocketException>> + Send {
         self.setup.set_up(&mut request);
         async move {
             match self.dependencies.resolve(&request, &arguments).await {
@@ -229,6 +269,7 @@ where
                     let (denial, _, _) =
                         close_before_response(&request, rejection, Outcome::Failed).await;
                     socket.deny(denial);
+                    Ok(())
                 }
             }
         }

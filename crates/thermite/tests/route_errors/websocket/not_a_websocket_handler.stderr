@@ -7,7 +7,7 @@ error[E0277]: `fn(WebSocket) -> impl Future<Output = i64> {chat}` cannot handle 
   |          ^^^^ not a WebSocket handler
   |
   = help: the trait `WebSocketHandler<_>` is not implemented for fn item `fn(WebSocket) -> impl Future<Output = i64> {chat}`
-  = note: a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, and returning `()` or `Result<(), WebSocketDisconnect>`
+  = note: a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, and returning `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`
 note: required by a bound in `Route::websocket`
  --> src/route.rs
   |

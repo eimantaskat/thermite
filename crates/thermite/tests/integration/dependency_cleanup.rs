@@ -10,7 +10,7 @@ use thermite::{
     Query, Resolves, StartupError, State, StatusCode, StreamingResponse, TestClient,
 };
 #[cfg(feature = "websocket")]
-use thermite::{CloseCode, WebSocket, WebSocketDisconnect};
+use thermite::{CloseCode, WebSocket, WebSocketDisconnect, WebSocketException};
 
 use crate::support::TestResult;
 
@@ -366,6 +366,34 @@ async fn listen(
     let mut connection = socket.accept().await?;
     session.0.record("accepted");
     connection.receive_text().await?;
+    Ok(())
+}
+
+#[cfg(feature = "websocket")]
+async fn refuse(
+    socket: WebSocket,
+    Depends(session): Depends<Session>,
+) -> Result<(), WebSocketException> {
+    let _connection = socket.accept().await?;
+    session.0.record("refusing");
+    Err(WebSocketException::new(CloseCode::POLICY_VIOLATION))
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn a_websocket_exception_closes_the_dependencies_as_failed() -> TestResult {
+    let log = Log::default();
+    let client = TestClient::start(app(&log).websocket("/refuse", refuse)?).await?;
+
+    let mut socket = client.websocket("/refuse").connect().await?;
+    let closed = socket.receive_text().await.err().ok_or("still open")?;
+
+    assert_eq!(closed.code(), CloseCode::POLICY_VIOLATION);
+    assert_eq!(
+        log.recorded(),
+        ["session resolved", "refusing", "session closed Failed"]
+    );
+    client.stop().await;
     Ok(())
 }
 

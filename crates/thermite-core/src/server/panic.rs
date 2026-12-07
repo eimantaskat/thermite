@@ -13,7 +13,7 @@ use crate::body::{Body, BoxError};
 use crate::handler::{Request, RequestHandler, Response};
 use crate::response::internal_server_error;
 #[cfg(feature = "websocket")]
-use crate::websocket::CloseCode;
+use crate::websocket::{CloseCode, Running, WebSocketException};
 
 // like Starlette's ServerErrorMiddleware; the future is dropped, and state shared with other requests is left as by any panicking task
 pub(super) async fn call_catching_panics(
@@ -39,17 +39,16 @@ pub(super) async fn run_catching_panics(tasks: Vec<Task>) {
 
 // like uvicorn, a WebSocket whose handler panicked closes with 1011
 #[cfg(feature = "websocket")]
-pub(super) async fn run_session_catching_panics(handler: Task) -> CloseCode {
-    match catching_panics(|| handler).await {
-        Ok(()) => CloseCode::NORMAL,
-        Err(payload) => {
-            tracing::error!(
-                panic = message(payload.as_ref()),
-                "a WebSocket handler panicked"
-            );
-            CloseCode::INTERNAL_ERROR
-        }
-    }
+pub(super) async fn run_session_catching_panics(
+    handler: Running,
+) -> Result<(), WebSocketException> {
+    catching_panics(|| handler).await.unwrap_or_else(|payload| {
+        tracing::error!(
+            panic = message(payload.as_ref()),
+            "a WebSocket handler panicked"
+        );
+        Err(WebSocketException::new(CloseCode::INTERNAL_ERROR))
+    })
 }
 
 // a panic while streaming ends the body as an error does, which closes the connection

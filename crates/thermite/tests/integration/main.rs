@@ -53,6 +53,8 @@ mod test_client_settings;
 mod unknown_fields;
 #[cfg(feature = "multipart")]
 mod uploads;
+#[cfg(feature = "websocket")]
+mod websocket_connection;
 mod websocket_feature;
 #[cfg(feature = "websocket")]
 mod websocket_limits;

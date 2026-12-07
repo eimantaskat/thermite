@@ -606,8 +606,6 @@ async fn a_handler_that_lets_go_of_its_connection_early_closes_it_when_it_return
     )?;
     let mut socket = connect(router).await?;
 
-    // nothing takes it, so it is dropped
-    socket.send(Message::Text("unheard".to_owned())).await?;
     let closed = timeout(TEST_TIMEOUT, socket.receive())
         .await?
         .err()

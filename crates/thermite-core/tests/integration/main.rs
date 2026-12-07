@@ -13,6 +13,10 @@ mod validation;
 #[cfg(feature = "websocket")]
 mod websocket;
 #[cfg(feature = "websocket")]
+mod websocket_accept;
+#[cfg(feature = "websocket")]
 mod websocket_limits;
 #[cfg(feature = "websocket")]
 mod websocket_origins;
+#[cfg(feature = "websocket")]
+mod websocket_split;

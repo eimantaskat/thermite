@@ -153,6 +153,10 @@ What changes on the way:
 | `lifespan=` | A `Resource` added with `App::resource::<T>()`, [Lifespan events](../advanced/events.md) |
 | `app.mount("/static", StaticFiles(directory="static"))` | `App::mount("/static", StaticFiles::new("static"))?` (needs `static-files`), [Static files](../tutorial/static-files.md) |
 | `@app.websocket("/ws")` | `#[websocket("/ws")]` (needs `websocket`), [WebSockets](../advanced/websockets.md) |
+| `await websocket.accept(subprotocol=..., headers=...)` | `socket.accept_with(WebSocketAccept::new().with_subprotocol(...)?.with_header(...)?).await?`, [WebSockets](../advanced/websockets.md#closing-with-a-code) |
+| `raise WebSocketException(code=..., reason=...)` | `return Err(WebSocketException::new(code).with_reason(...))`, [WebSockets](../advanced/websockets.md#closing-with-a-code) |
+| `async for text in websocket.iter_text():` | `while let Some(text) = texts.next().await`, with `let mut texts = connection.iter_text();`, [WebSockets](../advanced/websockets.md#closing-with-a-code) |
+| A `ConnectionManager` sending to every client | `into_split()` and a `tokio::sync::broadcast` channel, [WebSockets](../advanced/websockets.md#sending-to-every-client) |
 | `TestClient(app)` | `TestClient::start(app).await?` (needs `test-client`), [Testing](../tutorial/testing.md) |
 | `with TestClient(app) as client:` | `TestClient::start(app).await?.run(async \|client\| { ... }).await`, [Testing](../tutorial/testing.md#run) |
 | `TestClient(app, base_url="https://example.com")` | `TestClient::with_base_url("https://example.com")`, [Testing](../tutorial/testing.md#the-base-url-and-redirects-left-as-they-are) |

@@ -1,12 +1,14 @@
 use std::future::{Future, pending};
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{self, OwnedPermit};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, timeout_at};
 
+use super::exception::WebSocketException;
 use super::limits::WebSocketLimits;
 use super::socket::{Event, Socket};
 use super::{CloseCode, Message, WebSocketDisconnect};
@@ -23,6 +25,10 @@ pub(crate) struct Handle {
     pub(crate) commands: mpsc::Sender<Command>,
     pub(crate) messages: mpsc::Receiver<Message>,
     pub(crate) closed: Arc<OnceLock<WebSocketDisconnect>>,
+    // turns true once the connection has closed
+    pub(crate) closing: watch::Receiver<bool>,
+    // set by a receiver dropped with a message it had not taken
+    pub(crate) dropped_unread: Arc<AtomicBool>,
 }
 
 // the server's end of an accepted WebSocket, which reads, pings and times the client whatever the handler is doing
@@ -35,6 +41,10 @@ pub(crate) struct Driver {
     messages: Option<mpsc::Sender<Message>>,
     // room for the next message, taken only once the handler has the last one, so at most one is read ahead
     room: Option<OwnedPermit<Message>>,
+    // the handler dropped its receiving end, so the client is read with nowhere to put a message
+    unreceived: bool,
+    closing: watch::Sender<bool>,
+    dropped_unread: Arc<AtomicBool>,
 }
 
 impl Driver {
@@ -46,6 +56,8 @@ impl Driver {
         let (commands, received) = mpsc::channel(1);
         let (messages, receiving) = mpsc::channel(1);
         let closed = socket.closed_handle();
+        let (closing, watching) = watch::channel(false);
+        let dropped_unread = Arc::new(AtomicBool::new(false));
         let driver = Self {
             socket,
             shutdown,
@@ -53,46 +65,68 @@ impl Driver {
             commands: received,
             messages: Some(messages),
             room: None,
+            unreceived: false,
+            closing,
+            dropped_unread: Arc::clone(&dropped_unread),
         };
         let handle = Handle {
             commands,
             messages: receiving,
             closed,
+            closing: watching,
+            dropped_unread,
         };
         (driver, handle)
     }
 
-    // runs until the handler has finished and let go of its connection, then closes with the code it finished with
-    pub(crate) async fn run(mut self, handler: impl Future<Output = CloseCode>) {
+    // runs until the handler has finished and either let go of its connection or the connection has closed, then closes
+    // with 1000; a handler that ends with an exception or a panic closes at once, whatever halves are still held
+    pub(crate) async fn run(
+        mut self,
+        handler: impl Future<Output = Result<(), WebSocketException>>,
+    ) {
         let mut handler = pin!(handler);
         let mut finished = None;
         let mut released = false;
-        let code = loop {
-            if released && let Some(code) = finished {
-                break code;
+        let ended = loop {
+            let closed = self.socket.is_closed();
+            if let Some(ended) = finished.take_if(|_| released || closed) {
+                break ended;
             }
             let open = !self.socket.is_closed();
-            let reading = open && self.room.is_some();
+            let reading = open && (self.room.is_some() || self.unreceived);
             let due = if reading {
                 self.clock.next()
             } else {
                 self.clock.unread_due()
             };
             tokio::select! {
-                code = &mut handler, if finished.is_none() => finished = Some(code),
+                ended = &mut handler, if finished.is_none() => {
+                    // a receiver the handler dropped as it returned left nothing behind that anyone was to take
+                    self.dropped_unread.store(false, Ordering::Relaxed);
+                    if let Err(exception) = &ended {
+                        self.socket.close(exception.code(), exception.reason()).await;
+                    }
+                    finished = Some(ended);
+                }
                 command = self.commands.recv(), if !released => match command {
                     Some(command) => self.answer(command).await,
                     None => released = true,
                 },
-                room = reserve(self.messages.as_ref()), if open && self.room.is_none() => match room {
-                    Some(room) => {
+                room = reserve(self.messages.as_ref()), if open && self.room.is_none() => {
+                    if let Some(room) = room {
                         self.room = Some(room);
                         // the handler has every message read so far, so the client is timed again
                         self.clock.restart(Instant::now());
+                    } else {
+                        self.messages = None;
+                        self.unreceived = true;
+                        if self.dropped_unread.load(Ordering::Relaxed) {
+                            self.stopped_receiving().await;
+                        }
                     }
-                    None => self.messages = None,
-                },
-                event = self.socket.next(), if reading => self.read(event),
+                }
+                event = self.socket.next(), if reading => self.read(event).await,
                 due = sleep_until(due), if open => self.on_due(due).await,
                 () = self.shutdown.requested(), if open => {
                     // like uvicorn, which closes every WebSocket when it shuts down, whatever its handler is doing
@@ -102,9 +136,15 @@ impl Driver {
             if self.socket.is_closed() {
                 self.room = None;
                 self.messages = None;
+                self.closing.send_replace(true);
             }
         };
-        self.socket.close(code, "").await;
+        let (code, reason) = match &ended {
+            Ok(()) => (CloseCode::NORMAL, ""),
+            Err(exception) => (exception.code(), exception.reason()),
+        };
+        self.socket.close(code, reason).await;
+        self.closing.send_replace(true);
     }
 
     async fn answer(&mut self, command: Command) {
@@ -119,17 +159,28 @@ impl Driver {
         }
     }
 
-    fn read(&mut self, event: Event) {
+    async fn read(&mut self, event: Event) {
         match event {
-            Event::Message(message) => {
-                if let Some(room) = self.room.take() {
+            Event::Message(message) => match self.room.take() {
+                Some(room)
+                    if self
+                        .messages
+                        .as_ref()
+                        .is_some_and(|messages| !messages.is_closed()) =>
+                {
                     room.send(message);
                     self.clock.waiting(Instant::now());
                 }
-            }
+                _ => self.stopped_receiving().await,
+            },
             Event::Pong => self.clock.answered(),
             Event::Other | Event::Closed => {}
         }
+    }
+
+    async fn stopped_receiving(&mut self) {
+        tracing::debug!("closing a WebSocket whose handler stopped receiving");
+        self.socket.close(CloseCode::INTERNAL_ERROR, "").await;
     }
 
     async fn on_due(&mut self, due: Due) {

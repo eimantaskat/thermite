@@ -1,25 +1,26 @@
 use std::future::Future;
 use std::sync::{Arc, PoisonError};
 
-use http::{HeaderValue, StatusCode};
+use http::StatusCode;
 use tokio::sync::oneshot;
 
-use super::CloseCode;
+use super::accept::WebSocketAccept;
+use super::connection::Running;
 use super::driver::{Driver, Handle};
+use super::exception::WebSocketException;
 use super::limits::WebSocketLimits;
 use super::socket::{Io, Socket};
-use crate::background::Task;
 use crate::handler::Response;
 use crate::shutdown::Shutdown;
 
 pub(crate) enum Decision {
-    Accept { subprotocol: Option<HeaderValue> },
+    Accept(WebSocketAccept),
     Deny(Response),
 }
 
 // the rest of a handler that accepted, carried by its 101 to whoever upgrades the connection
 pub(crate) struct Session {
-    pub(super) handler: Task,
+    pub(super) handler: Running,
     pub(super) hand_over: oneshot::Sender<Handle>,
     pub(super) limits: WebSocketLimits,
 }
@@ -49,12 +50,12 @@ pub(crate) fn take_session(response: &mut Response) -> Option<Session> {
 }
 
 impl Session {
-    // hands the upgraded connection to the handler, which runs as run_handler says, answering the code to close with
-    pub(crate) async fn run<Running: Future<Output = CloseCode>>(
+    // hands the upgraded connection to the handler, which runs as run_handler says, answering the exception to close with if any
+    pub(crate) async fn run<Ended: Future<Output = Result<(), WebSocketException>>>(
         self,
         io: Box<dyn Io>,
         shutdown: Shutdown,
-        run_handler: impl FnOnce(Task) -> Running,
+        run_handler: impl FnOnce(Running) -> Ended,
     ) {
         let socket = Socket::server(io, self.limits.message_size_limit()).await;
         let (driver, handle) = Driver::new(socket, shutdown, &self.limits);

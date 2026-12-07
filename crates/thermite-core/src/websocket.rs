@@ -1,6 +1,8 @@
 mod accept;
 mod connection;
 mod driver;
+mod exception;
+mod halves;
 mod limits;
 mod origins;
 mod session;
@@ -11,8 +13,12 @@ use std::fmt;
 use bytes::Bytes;
 
 pub(crate) use accept::{AcceptKey, check_handshake};
+pub use accept::{InvalidAcceptHeader, WebSocketAccept};
+pub(crate) use connection::Running;
 pub(crate) use connection::{BoxedWebSocketHandler, open};
 pub use connection::{WebSocket, WebSocketConnection, WebSocketHandler};
+pub use exception::WebSocketException;
+pub use halves::{WebSocketReceiver, WebSocketSender};
 pub(crate) use limits::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 pub use limits::{WebSocketLimits, WebSocketSetting};
 pub use origins::{InvalidOrigin, WebSocketOrigins};

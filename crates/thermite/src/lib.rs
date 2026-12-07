@@ -153,7 +153,8 @@ pub use thermite_core::{
 };
 #[cfg(feature = "websocket")]
 pub use thermite_core::{
-    CloseCode, InvalidOrigin, Message, WebSocketDisconnect, WebSocketLimits, WebSocketOrigins,
+    CloseCode, InvalidAcceptHeader, InvalidOrigin, Message, WebSocketAccept, WebSocketDisconnect,
+    WebSocketException, WebSocketLimits, WebSocketOrigins, WebSocketReceiver, WebSocketSender,
     WebSocketSetting,
 };
 #[cfg(feature = "websocket")]

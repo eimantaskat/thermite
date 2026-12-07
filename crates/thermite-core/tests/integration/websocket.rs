@@ -10,8 +10,9 @@ use http::{HeaderValue, Method, StatusCode, Version};
 use thermite_core::{
     ApiKeyLocation, Arguments, BackgroundTasks, CloseCode, InProcessServer, InProcessWebSocket,
     InputLimits, Message, Parameter, Request, RequestHandler, Response, RouteDescription,
-    RouteError, Router, Schema, SecuritySchemeDescription, WebSocket, WebSocketConnection,
-    WebSocketDisconnect, WebSocketHandler, WebSocketHandshake, attach_background_tasks,
+    RouteError, Router, Schema, SecuritySchemeDescription, WebSocket, WebSocketAccept,
+    WebSocketConnection, WebSocketDisconnect, WebSocketHandler, WebSocketHandshake,
+    attach_background_tasks,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -270,7 +271,11 @@ async fn the_handler_reads_the_requested_subprotocols_and_picks_one() -> TestRes
             seen.record(socket.requested_subprotocols().join(" "));
             async move {
                 let _ = socket
-                    .accept_subprotocol(HeaderValue::from_static("chat"))
+                    .accept_with(
+                        WebSocketAccept::new()
+                            .with_subprotocol(HeaderValue::from_static("chat"))
+                            .unwrap_or_default(),
+                    )
                     .await;
             }
         }

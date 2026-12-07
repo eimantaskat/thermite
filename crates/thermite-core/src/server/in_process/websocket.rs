@@ -42,10 +42,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
             Shutdown::default(),
             move |handler| async move {
                 match panics {
-                    Panics::Reach => {
-                        handler.await;
-                        CloseCode::NORMAL
-                    }
+                    Panics::Reach => handler.await,
                     Panics::Answer500 => run_session_catching_panics(handler).await,
                 }
             },

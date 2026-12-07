@@ -181,8 +181,9 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 /// Makes an async fn the handler of a WebSocket route at the path given, like FastAPI's `@app.websocket`.
 ///
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
-/// returns `()` or `Result<(), WebSocketDisconnect>`. After the path, the attribute takes only
-/// `dependencies(...)`, `scopes(...)` and `input_limits = ...`, as the method attributes do,
+/// returns `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`. After
+/// the path, the attribute takes only `dependencies(...)`, `scopes(...)` and
+/// `input_limits = ...`, as the method attributes do,
 /// and `websocket_limits = ...` and `websocket_origins = ...`, since a WebSocket answers no
 /// status of its own, reads no body and, as in FastAPI, is not in the docs.
 /// `websocket_limits = WebSocketLimits::default()...` sets its message size, pings and idle
