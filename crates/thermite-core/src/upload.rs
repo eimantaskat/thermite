@@ -400,24 +400,35 @@ mod tests {
             }
         }
 
-        #[tokio::test]
-        async fn a_seek_while_reading_from_disk_reads_from_the_new_position() {
-            let directory = TestDirectory::new();
-            let file = on_disk(&directory, &[b"0123456789"]).await.remove(0);
-            let mut reader = file.reader();
-            let mut one = [0; 1];
-            let mut buffer = ReadBuf::new(&mut one);
-            let started = std::future::poll_fn(|cx| {
-                Poll::Ready(Pin::new(&mut reader).poll_read(cx, &mut buffer))
-            })
-            .await;
-            assert!(started.is_pending());
+        #[test]
+        fn a_seek_while_reading_from_disk_reads_from_the_new_position() {
+            // one blocking thread, held busy, so the read is still queued when the seek comes
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .max_blocking_threads(1)
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let directory = TestDirectory::new();
+                let file = on_disk(&directory, &[b"0123456789"]).await.remove(0);
+                let (release, held) = std::sync::mpsc::channel::<()>();
+                let blocker = tokio::task::spawn_blocking(move || held.recv());
+                let mut reader = file.reader();
+                let mut one = [0; 1];
+                let mut buffer = ReadBuf::new(&mut one);
+                let started = std::future::poll_fn(|cx| {
+                    Poll::Ready(Pin::new(&mut reader).poll_read(cx, &mut buffer))
+                })
+                .await;
+                assert!(started.is_pending());
+                release.send(()).unwrap();
+                blocker.await.unwrap().unwrap();
 
-            reader.seek(SeekFrom::Start(8)).await.unwrap();
+                reader.seek(SeekFrom::Start(8)).await.unwrap();
 
-            let mut rest = Vec::new();
-            reader.read_to_end(&mut rest).await.unwrap();
-            assert_eq!(rest, b"89");
+                let mut rest = Vec::new();
+                reader.read_to_end(&mut rest).await.unwrap();
+                assert_eq!(rest, b"89");
+            });
         }
     }
 }
