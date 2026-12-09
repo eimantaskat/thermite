@@ -72,9 +72,12 @@ impl StaticFiles {
     ///
     /// Off, such a path answers 404 whatever it holds, so a `.env` or a `.git` directory left in
     /// the served directory stays private, and so does a symbolic link or Windows junction to one
-    /// inside the directory, or a Windows short name for one. A hard link can't be told apart
-    /// from its file, and a link followed out of the directory is checked only by the name asked
-    /// for. `.well-known` at the top of the directory is served either way.
+    /// inside the directory, or a Windows short name for one. A link
+    /// [followed](Self::follow_symlink) out of the directory answers 404 when a name on the real
+    /// path of its target starts with a dot, counting only the names below the deepest directory
+    /// that path shares with the served directory's own; the links it passes through on the way
+    /// are not checked. A hard link can't be told apart from its file.
+    /// `.well-known` at the top of the directory is served either way.
     #[must_use]
     pub fn serve_hidden_files(mut self, serve_hidden_files: bool) -> Self {
         self.hidden_files = HiddenFiles::from_serve(serve_hidden_files);

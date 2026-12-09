@@ -17,6 +17,8 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Time a keep-alive connection waits for its next request | 5 s | [`Server::with_keep_alive_timeout`](server-settings.md#connections) | The connection is closed |
 | Responses whose [background tasks](../tutorial/background-tasks.md) run at once on a connection | 16 | [`Server::with_background_task_limit`](server-settings.md#background-tasks) | The next request on the connection waits, before its body is read, until one of them has ended |
 | Time a response's background tasks run, in all | 5 min | [`Server::with_background_task_timeout`](server-settings.md#background-tasks) | The task running is dropped and those after it skipped, with a warning |
+| Time a connection the server closes goes on reading what the client still sends | 2 s | [`Server::with_linger_timeout`](server-settings.md#closing-a-connection) | The connection is closed, which resets it if the client is still sending |
+| Bytes a connection the server closes reads and discards meanwhile | 1 MiB | [`Server::with_linger_limit`](server-settings.md#closing-a-connection) | The connection is closed, which resets it if the client is still sending |
 | Time a graceful shutdown waits | 30 s | [`Server::with_shutdown_timeout`](server-settings.md) | What hasn't finished is dropped |
 
 ## Requests
@@ -117,7 +119,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Whether the forwarded headers of a peer on a Unix socket are believed | No, not even with `TrustedProxies::any()`, which makes serving on a socket fail | `TrustedProxies::with_unix_socket` |
 | Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
 | Whether [static files](../tutorial/static-files.md#hidden-files) whose name starts with a dot are served | No, a 404; `.well-known` at the top of the directory is | `StaticFiles::serve_hidden_files` |
-| `X-Content-Type-Options` on a static file or a `FileResponse` | `nosniff` | Fixed |
+| `X-Content-Type-Options` on a static file or a `FileResponse`, and on their 400 and 416 range refusals | `nosniff` | Fixed |
 | Headers [`SecurityHeadersMiddleware`](middleware.md#the-middleware-thermite-provides) adds, when a response doesn't have them | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` | `SecurityHeadersMiddleware::content_type_options`, `frame_options`, `referrer_policy` |
 | `Strict-Transport-Security` [`HttpsRedirectMiddleware`](middleware.md#the-middleware-thermite-provides) sends on what it lets through over `https` or `wss` | None | `HttpsRedirectMiddleware::hsts`; `preload` needs a max-age of a year or more and `includeSubDomains` |
 | Pages a browser may open a [WebSocket](websockets.md#which-pages-may-connect) from | The same origin; a handshake without `Origin` passes | `App::websocket_origins`, `Router::websocket_origins`, `Route::websocket_origins` |

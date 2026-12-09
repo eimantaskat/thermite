@@ -3,6 +3,7 @@ mod background_limits;
 mod handshake;
 mod in_process;
 mod large_body;
+mod lingering_close;
 #[cfg(feature = "openapi")]
 mod openapi;
 mod router;

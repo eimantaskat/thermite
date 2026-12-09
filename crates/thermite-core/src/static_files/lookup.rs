@@ -1,6 +1,6 @@
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 // Windows also reads a backslash as a separator, so it splits a segment there as Python's normpath does
 const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
@@ -41,6 +41,18 @@ fn is_hidden(relative: &Path) -> bool {
     relative.components().enumerate().any(|(i, component)| {
         let name = component.as_os_str().as_encoded_bytes();
         name.starts_with(b".") && !(i == 0 && name == b".well-known")
+    })
+}
+
+// any name of a target outside the directory below where it parts from the directory's own path, where `.well-known` is no exception
+fn has_hidden_name_apart_from(target: &Path, root: &Path) -> bool {
+    let shared = target
+        .components()
+        .zip(root.components())
+        .take_while(|(target, root)| target == root)
+        .count();
+    target.components().skip(shared).any(|component| {
+        matches!(component, Component::Normal(name) if name.as_encoded_bytes().starts_with(b"."))
     })
 }
 
@@ -101,6 +113,12 @@ pub(super) fn lookup(
         match full.strip_prefix(&root) {
             Ok(inside) if hidden_files.refuse(inside) => return Ok(None),
             Ok(_) => {}
+            Err(_)
+                if hidden_files == HiddenFiles::Refused
+                    && has_hidden_name_apart_from(&full, &root) =>
+            {
+                return Ok(None);
+            }
             Err(_) if symlinks == Symlinks::Followed => {}
             Err(_) => return Ok(None),
         }
@@ -219,6 +237,27 @@ mod tests {
             "a.b/c..d",
         ] {
             assert!(!is_hidden(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_target_outside_is_hidden_by_a_name_below_where_it_parts_from_the_directory() {
+        let root = Path::new("/home/u/.local/app/static");
+        for path in [
+            "/srv/.env",
+            "/srv/.git/config",
+            "/srv/.well-known/x",
+            "/home/u/.ssh/id",
+            "/home/u/.local/app/.env",
+        ] {
+            assert!(has_hidden_name_apart_from(Path::new(path), root), "{path}");
+        }
+        for path in [
+            "/srv/app/notes.txt",
+            "/srv/a.b/c",
+            "/home/u/.local/app/shared/x",
+        ] {
+            assert!(!has_hidden_name_apart_from(Path::new(path), root), "{path}");
         }
     }
 

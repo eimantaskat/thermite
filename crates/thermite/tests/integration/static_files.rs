@@ -520,6 +520,9 @@ async fn refuses_a_range_it_cannot_read_or_satisfy() -> TestResult {
     assert_eq!(past_the_end.status(), StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(header(&past_the_end, CONTENT_RANGE), "bytes */10");
     assert!(past_the_end.body().is_empty());
+    for response in [&malformed, &past_the_end] {
+        assert_eq!(header(response, X_CONTENT_TYPE_OPTIONS), "nosniff");
+    }
     client.stop().await;
     Ok(())
 }
@@ -959,6 +962,59 @@ mod unix {
         strict.stop().await;
         following.stop().await;
         serving.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn answers_404_for_a_followed_link_whose_target_outside_has_a_hidden_name() -> TestResult
+    {
+        let site = Site::new()?;
+        site.write("outside/.env", "SECRET=1")?;
+        site.write("outside/.git/config", "[core]")?;
+        site.write("outside/notes.txt", "notes")?;
+        let outside = site.root.join("outside");
+        symlink(outside.join(".env"), site.public().join("settings.txt"))?;
+        symlink(outside.join(".git"), site.public().join("repository"))?;
+        symlink(outside.join("notes.txt"), site.public().join("notes.txt"))?;
+        let following = client(site.files().follow_symlink(true)).await?;
+        let serving = client(site.files().follow_symlink(true).serve_hidden_files(true)).await?;
+
+        for path in ["/static/settings.txt", "/static/repository/config"] {
+            let refused = following.get(path).send().await?;
+            let served = serving.get(path).send().await?;
+
+            assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(served.status(), StatusCode::OK, "{path}");
+        }
+        let notes = following.get("/static/notes.txt").send().await?;
+        assert_eq!(notes.text()?, "notes");
+        following.stop().await;
+        serving.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_directory_inside_a_hidden_one_follows_links_beside_it_but_not_to_hidden_names()
+    -> TestResult {
+        let site = Site::new()?;
+        site.write("home/.local/app/static/hello.txt", "Hello")?;
+        site.write("home/.local/app/shared/notes.txt", "notes")?;
+        site.write("home/.ssh/id", "key")?;
+        let home = site.root.join("home");
+        let directory = home.join(".local/app/static");
+        symlink(
+            home.join(".local/app/shared/notes.txt"),
+            directory.join("notes.txt"),
+        )?;
+        symlink(home.join(".ssh/id"), directory.join("id"))?;
+        let following = client(StaticFiles::new(&directory).follow_symlink(true)).await?;
+
+        let notes = following.get("/static/notes.txt").send().await?;
+        let key = following.get("/static/id").send().await?;
+
+        assert_eq!(notes.text()?, "notes");
+        assert_eq!(key.status(), StatusCode::NOT_FOUND);
+        following.stop().await;
         Ok(())
     }
 

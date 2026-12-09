@@ -97,9 +97,11 @@ impl FoundFile {
                 [range] => self.single(range.clone(), head),
                 _ => self.multiple(ranges, head),
             },
-            RangeRequest::Malformed(message) => plain_text(StatusCode::BAD_REQUEST, message),
+            RangeRequest::Malformed(message) => {
+                not_sniffed(plain_text(StatusCode::BAD_REQUEST, message))
+            }
             RangeRequest::NotSatisfiable => {
-                let mut response = plain_text(StatusCode::RANGE_NOT_SATISFIABLE, "");
+                let mut response = not_sniffed(plain_text(StatusCode::RANGE_NOT_SATISFIABLE, ""));
                 let size = format!("bytes */{}", self.size);
                 insert_text(response.headers_mut(), CONTENT_RANGE, &size);
                 response
@@ -138,8 +140,7 @@ impl FoundFile {
     fn headers(&self, length: u64) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, self.media_type.clone());
-        // a browser keeps the type sent rather than guessing one from the bytes
-        headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        insert_nosniff(&mut headers);
         headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
         headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
         insert_text(&mut headers, LAST_MODIFIED, &self.last_modified);
@@ -216,6 +217,16 @@ fn response(status: StatusCode, headers: HeaderMap, body: Body) -> Response {
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response
+}
+
+fn not_sniffed(mut response: Response) -> Response {
+    insert_nosniff(response.headers_mut());
+    response
+}
+
+// a browser keeps the type sent rather than guessing one from the bytes
+fn insert_nosniff(headers: &mut HeaderMap) {
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 }
 
 // what goes in is ASCII written here, so it is always a valid header value
