@@ -1,14 +1,15 @@
-use std::net::SocketAddr;
 use std::time::Instant;
 
 use http::{Method, StatusCode, Uri, Version};
 use tracing::Level;
 
+use crate::connection::Peer;
+
 const TARGET: &str = "thermite::access";
 
 // what uvicorn's access log shows, plus how long the response took
 pub(super) struct AccessLog {
-    client: SocketAddr,
+    client: Peer,
     method: Method,
     uri: Uri,
     version: Version,
@@ -17,7 +18,7 @@ pub(super) struct AccessLog {
 
 impl AccessLog {
     // None when no subscriber wants the event, so the copies and the clock are skipped too
-    pub(super) fn start<Body>(client: SocketAddr, request: &http::Request<Body>) -> Option<Self> {
+    pub(super) fn start<Body>(client: Peer, request: &http::Request<Body>) -> Option<Self> {
         let wanted = tracing::enabled!(
             target: TARGET,
             Level::INFO,

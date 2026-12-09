@@ -101,9 +101,28 @@ In a container, `docker stop` sends `SIGTERM` rather than Ctrl+C's `SIGINT`; `to
 
 - `Server::bind(address)` takes `"127.0.0.1:8000"`, `"0.0.0.0:8000"` to listen on every network interface, or a `SocketAddr`; port `0` picks a free port, which `server.local_address()` then gives.
 - `Server::from_std(listener)` serves on a `std::net::TcpListener` made elsewhere.
+- `Server::bind_unix(path)` listens on a Unix socket, like uvicorn's `--uds`, for a gateway on the same machine, as the next section shows, `Server::bind_unix_with_permissions(path, mode)` gives the socket other permissions, and `Server::from_std_unix(listener)` serves on a `std::os::unix::net::UnixListener` made elsewhere. Both exist only on Unix systems such as Linux and macOS, not on Windows.
 
 The server runs on the tokio runtime that `#[tokio::main]` starts, with one thread for each CPU core.
 Every thread serves requests, so there is no counterpart of uvicorn's `--workers`: one process uses every core, as [Threads and workers](../deployment/server-workers.md) explains.
+
+## A Unix socket
+
+A gateway on the same machine, such as nginx, can reach the app through a Unix socket, a file in place of a port:
+
+```rust
+{{#include ../../../docs_src/src/bin/unix_socket.rs:bind}}
+```
+
+- Nothing may be at the path yet. A file there, even a socket an earlier server left behind after a crash, makes `bind_unix` fail with `ServerError::Bind`, where uvicorn removes a socket it finds, which could be another server's that is still running. Remove a stale socket before starting, as a service manager can do before each start. A relative path is made absolute against the working directory as the socket is made.
+- The server removes the file once it stops accepting on a graceful shutdown, and when it is dropped any other way, such as returning before serving with a setting out of range, or its task being aborted. It leaves the file alone if something else has taken its place since, and only a process that is killed leaves it behind. A listener from `from_std_unix` keeps its file, which belongs to what made it.
+- Connecting needs write permission on the socket file itself. `bind_unix` gives it `0o600`, so only the app's own user can connect, where uvicorn makes every socket `0o666`, writable by every user on the machine. A gateway running as another user needs `bind_unix_with_permissions(path, 0o660)` and a group it shares with the app: the socket's group is the app's, or the directory's when the directory has the setgid bit. A mode with bits outside `0o777` is refused with `ServerError::SocketPermissions` before anything is made. The permissions are set just after the socket is made, so keep it in a directory only the app's user and that group can enter, such as `/run/app` with mode `0750`, which also covers that moment.
+- A request through the socket has no client address: `request.client()` is `None`, as Starlette's `request.client` is, and the access log shows `client=unix`. The gateway's `X-Forwarded-For` and `X-Forwarded-Proto` are believed only after `TrustedProxies::with_unix_socket()`; `TrustedProxies::any()` covers every address but not the socket, where uvicorn's `*` covers it too. Trust it only when nothing but the gateway can connect.
+- A trust that no peer can match is refused when the server starts: trusted proxies without `with_unix_socket()` on a Unix socket make `serve` fail with `ServerError::UnixSocketNotTrusted`, and `with_unix_socket()` on a TCP address with `ServerError::UnixSocketTrustedOnTcp`. Addresses beside `with_unix_socket()` stay useful, since they tell which entries of `X-Forwarded-For` other trusted proxies wrote.
+- With no `Host` header and no address of its own, the URLs the app builds name `localhost`, so the gateway has to pass `Host` on.
+- `local_path()` gives the socket's path, and `local_address()` fails with `ServerError::LocalAddress`, since there is no address.
+
+[HTTPS](../deployment/https.md#a-gateway-on-the-same-machine) shows the nginx side.
 
 ## The access log
 
@@ -112,8 +131,9 @@ It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under t
 
 ## What is missing
 
-HTTP/2, TLS and Unix sockets are not supported; HTTPS is done by a gateway in front, as [Behind a proxy](behind-a-proxy.md) explains.
-Nor is uvicorn's `--reload`; [`bacon`](https://crates.io/crates/bacon) rebuilds and restarts on changes.
+- TLS is not supported: HTTPS is done by a gateway in front, which holds the certificate, as [Behind a proxy](behind-a-proxy.md) explains.
+- HTTP/2 is not supported: the gateway speaks it with clients and HTTP/1.1 with the app.
+- Nor is uvicorn's `--reload`; [`bacon`](https://crates.io/crates/bacon) rebuilds and restarts on changes.
 
 ## Testing it
 

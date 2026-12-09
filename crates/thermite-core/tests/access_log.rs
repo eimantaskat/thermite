@@ -131,3 +131,46 @@ async fn logs_one_event_per_request_with_what_uvicorn_shows() -> Result<(), Box<
     }
     Ok(())
 }
+
+// a directory of the test's own, removed with whatever is left in it
+#[cfg(unix)]
+struct Directory(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_unix_socket_peer_as_unix() -> Result<(), Box<dyn Error>> {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let directory = Directory(std::env::temp_dir().join(format!(
+        "thermite-access-{}-{}",
+        std::process::id(),
+        started.as_nanos()
+    )));
+    std::fs::create_dir(&directory.0)?;
+    let path = directory.0.join("app.sock");
+    let server = Server::bind_unix(&path).await?;
+    let task = tokio::spawn(server.serve(|_request: Request| async { Response::default() }));
+
+    let mut stream = tokio::net::UnixStream::connect(&path).await?;
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await?;
+    stream.read_to_end(&mut Vec::new()).await?;
+    task.abort();
+
+    let recorded = events.recorded();
+    let clients: Vec<_> = recorded
+        .iter()
+        .map(|fields| fields["client"].as_str())
+        .collect();
+    assert_eq!(clients, ["unix"]);
+    Ok(())
+}

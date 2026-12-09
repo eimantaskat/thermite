@@ -75,6 +75,7 @@ What changes on the way:
 | `uvicorn --workers 4` | Nothing to set: one process runs a thread per core, [Concurrency and async](concurrency.md) |
 | `uvicorn --root-path /api/v1`, `TestClient(app, root_path=...)` | `Server::with_root_path("/api/v1")`, `TestClient::with_root_path(...)`, [Behind a proxy](../advanced/behind-a-proxy.md) |
 | `uvicorn --forwarded-allow-ips` | `Server::with_trusted_proxies(TrustedProxies::new([...])?)`, off by default |
+| `uvicorn --uds /run/app/app.sock` | `Server::bind_unix("/run/app/app.sock").await?`, on Unix systems; a file already at the path is refused, and the socket is `0o600` unless `bind_unix_with_permissions` gives another mode, [A Unix socket](../advanced/server-settings.md#a-unix-socket) |
 | `servers=[{"url": ..., "description": ...}]`, `root_path_in_servers=False` | `.server(ApiServer::new(url).description(...))`, `.without_root_path_in_servers()` |
 
 ## Requests

@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use http::HeaderMap;
 use http::header::HeaderName;
 
-use super::{Connection, Scheme};
+use super::{Connection, Peer, Scheme};
 
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
@@ -14,7 +14,8 @@ const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto
 /// [scheme](crate::scheme) from those headers, as uvicorn's `--proxy-headers` reads them; a
 /// request from anywhere else keeps its own, so a client can't pretend to be someone else.
 /// [`Server::with_trusted_proxies`](crate::Server::with_trusted_proxies) sets them; by default
-/// the server trusts none.
+/// the server trusts none. A peer on a Unix socket has no address, so only
+/// `with_unix_socket`, on Unix systems, trusts it.
 ///
 /// ```
 /// use thermite_core::TrustedProxies;
@@ -27,6 +28,17 @@ const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto
 pub struct TrustedProxies {
     any: bool,
     networks: Vec<Network>,
+    #[cfg(unix)]
+    unix_socket: UnixSocketPeers,
+}
+
+// whether the peer of a Unix socket is believed, which no address or `*` says
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum UnixSocketPeers {
+    #[default]
+    Untrusted,
+    Trusted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +106,7 @@ impl InvalidProxy {
 }
 
 impl TrustedProxies {
-    /// Trusts these addresses and networks, such as `127.0.0.1`, `::1` or `10.0.0.0/8`; `*` among them trusts any peer, as in uvicorn.
+    /// Trusts these addresses and networks, such as `127.0.0.1`, `::1` or `10.0.0.0/8`; `*` among them trusts any peer with an address, as in uvicorn.
     ///
     /// # Errors
     ///
@@ -117,13 +129,42 @@ impl TrustedProxies {
         Ok(proxies)
     }
 
-    /// Trusts any peer, uvicorn's `--forwarded-allow-ips '*'`, for a server only a proxy can reach.
+    /// Trusts any peer with an address, uvicorn's `--forwarded-allow-ips '*'`, for a server only a proxy can reach.
+    ///
+    /// Unlike uvicorn's `*`, it doesn't trust the peer of a Unix socket, which
+    /// `with_unix_socket` does.
     #[must_use]
     pub fn any() -> Self {
         Self {
             any: true,
-            networks: Vec::new(),
+            ..Self::default()
         }
+    }
+
+    /// Also trusts whatever connects through the server's Unix socket, for a proxy on the same machine such as nginx.
+    ///
+    /// The socket's file permissions decide who can connect, so trust it only when they let
+    /// no one but the proxy in. Only a server from
+    /// [`Server::bind_unix`](crate::Server::bind_unix) or
+    /// [`Server::from_std_unix`](crate::Server::from_std_unix) has such peers, and serving on
+    /// a TCP address with it fails with
+    /// [`ServerError::UnixSocketTrustedOnTcp`](crate::ServerError::UnixSocketTrustedOnTcp).
+    /// On a Unix socket the server needs it whenever it trusts any proxy, or serving fails with
+    /// [`ServerError::UnixSocketNotTrusted`](crate::ServerError::UnixSocketNotTrusted); the
+    /// addresses beside it still tell which entries of `X-Forwarded-For` trusted proxies wrote.
+    ///
+    /// ```
+    /// use thermite_core::TrustedProxies;
+    ///
+    /// let proxies = TrustedProxies::default().with_unix_socket();
+    /// assert!(!proxies.trusts("127.0.0.1".parse()?));
+    /// # Ok::<(), std::net::AddrParseError>(())
+    /// ```
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_unix_socket(mut self) -> Self {
+        self.unix_socket = UnixSocketPeers::Trusted;
+        self
     }
 
     /// Whether a request from `address` is believed.
@@ -138,9 +179,28 @@ impl TrustedProxies {
                 .any(|network| network.contains(address))
     }
 
+    // whether any peer with an address is trusted, which a server on a Unix socket never has
+    #[cfg(unix)]
+    pub(crate) fn names_addresses(&self) -> bool {
+        self.any || !self.networks.is_empty()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn trusts_unix_socket(&self) -> bool {
+        self.unix_socket == UnixSocketPeers::Trusted
+    }
+
+    fn trusts_peer(&self, peer: Peer) -> bool {
+        match peer {
+            Peer::Address(address) => self.trusts(address.ip()),
+            #[cfg(unix)]
+            Peer::UnixSocket => self.trusts_unix_socket(),
+        }
+    }
+
     // what uvicorn's ProxyHeadersMiddleware does to the scope, for a peer it trusts
     pub(crate) fn apply(&self, connection: &mut Connection, headers: &HeaderMap) {
-        if !self.trusts(connection.client.ip()) {
+        if !self.trusts_peer(connection.client) {
             return;
         }
         // uvicorn keeps the last of several, taking it only when it is one of the four it knows
@@ -159,7 +219,7 @@ impl TrustedProxies {
             .map(str::trim)
             .collect();
         if let Some(client) = self.forwarded_client(&forwarded) {
-            connection.client = client;
+            connection.client = Peer::Address(client);
         }
     }
 
@@ -211,6 +271,10 @@ mod tests {
 
     fn address(text: &str) -> SocketAddr {
         text.parse().unwrap()
+    }
+
+    fn peer(text: &str) -> Peer {
+        Peer::Address(address(text))
     }
 
     type Headers<'case> = &'case [(&'case HeaderName, &'case str)];
@@ -290,7 +354,7 @@ mod tests {
             ],
         );
 
-        assert_eq!(connection.client, address("1.2.3.4:0"));
+        assert_eq!(connection.client, peer("1.2.3.4:0"));
         assert_eq!(connection.scheme, Scheme::Https);
     }
 
@@ -302,7 +366,7 @@ mod tests {
             &[(&X_FORWARDED_FOR, "1.2.3.4"), (&X_FORWARDED_PROTO, "https")],
         );
 
-        assert_eq!(connection.client, address("10.0.0.1:5"));
+        assert_eq!(connection.client, peer("10.0.0.1:5"));
         assert_eq!(connection.scheme, Scheme::Http);
     }
 
@@ -354,7 +418,7 @@ mod tests {
 
         for (headers, client, scheme) in cases {
             let connection = forwarded(&loopback(), "127.0.0.1:1234", headers);
-            assert_eq!(connection.client, address(client), "{headers:?}");
+            assert_eq!(connection.client, peer(client), "{headers:?}");
             assert_eq!(connection.scheme, scheme, "{headers:?}");
         }
     }
@@ -364,9 +428,9 @@ mod tests {
         let proxies = TrustedProxies::new(["10.0.0.0/8", "127.0.0.1"]).unwrap();
         let header = |value| forwarded(&proxies, "10.0.0.1:5", &[(&X_FORWARDED_FOR, value)]).client;
 
-        assert_eq!(header("1.2.3.4, 10.2.2.2"), address("1.2.3.4:0"));
-        assert_eq!(header("10.1.1.1, 10.2.2.2"), address("10.1.1.1:0"));
-        assert_eq!(header("1.2.3.4, unknown, 10.2.2.2"), address("10.0.0.1:5"));
+        assert_eq!(header("1.2.3.4, 10.2.2.2"), peer("1.2.3.4:0"));
+        assert_eq!(header("10.1.1.1, 10.2.2.2"), peer("10.1.1.1:0"));
+        assert_eq!(header("1.2.3.4, unknown, 10.2.2.2"), peer("10.0.0.1:5"));
         assert_eq!(
             forwarded(
                 &TrustedProxies::any(),
@@ -374,7 +438,49 @@ mod tests {
                 &[(&X_FORWARDED_FOR, "1.2.3.4, 10.2.2.2")]
             )
             .client,
-            address("1.2.3.4:0")
+            peer("1.2.3.4:0")
+        );
+    }
+
+    #[cfg(unix)]
+    fn through_unix_socket(proxies: &TrustedProxies) -> Connection {
+        let mut connection = Connection::unix_socket();
+        let mut map = HeaderMap::new();
+        map.insert(
+            X_FORWARDED_FOR,
+            HeaderValue::from_static("1.2.3.4, 10.2.2.2"),
+        );
+        map.insert(X_FORWARDED_PROTO, HeaderValue::from_static("https"));
+        proxies.apply(&mut connection, &map);
+        connection
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn believes_a_unix_socket_peer_only_when_told_to() {
+        for untrusting in [
+            TrustedProxies::default(),
+            TrustedProxies::any(),
+            TrustedProxies::new(["*", "0.0.0.0/0", "::/0"]).unwrap(),
+        ] {
+            let connection = through_unix_socket(&untrusting);
+            assert_eq!(connection.client, Peer::UnixSocket, "{untrusting:?}");
+            assert_eq!(connection.scheme, Scheme::Http, "{untrusting:?}");
+        }
+
+        let trusting = TrustedProxies::new(["10.0.0.0/8"])
+            .unwrap()
+            .with_unix_socket();
+        let connection = through_unix_socket(&trusting);
+        assert_eq!(connection.client, peer("1.2.3.4:0"));
+        assert_eq!(connection.scheme, Scheme::Https);
+        assert_eq!(
+            through_unix_socket(&TrustedProxies::default().with_unix_socket()).client,
+            peer("10.2.2.2:0")
+        );
+        assert_eq!(
+            through_unix_socket(&TrustedProxies::any().with_unix_socket()).client,
+            peer("1.2.3.4:0")
         );
     }
 

@@ -74,6 +74,7 @@ With `X-Forwarded-For: 203.0.113.7` and `X-Forwarded-Proto: https` from the gate
 ```
 
 Uvicorn trusts `127.0.0.1` and `::1` by default; Thermite trusts no one until told, so an app reachable without the gateway can't be fooled by the headers.
+A gateway reaching the app through a [Unix socket](server-settings.md#a-unix-socket) has no address to list, so `TrustedProxies::with_unix_socket()` trusts it, on Unix systems; `TrustedProxies::any()` doesn't, and serving on a socket with only addresses trusted fails when the server starts.
 
 ## HTTPS
 

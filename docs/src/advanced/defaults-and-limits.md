@@ -112,6 +112,9 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | How long a browser may cache a [CORS](../tutorial/cors.md) preflight | 600 s | `CorsMiddlewareBuilder::max_age` |
 | Smallest response [`GZipMiddleware`](middleware.md) compresses | 500 bytes | `GZipMiddleware::minimum_size` |
 | Smallest response compressed on a blocking thread | 128 KiB | `GZipMiddleware::thread_minimum_size` |
+| Whether a [Unix socket](server-settings.md#a-unix-socket)'s path may already hold a file, a stale socket included | No; `Server::bind_unix` fails with `ServerError::Bind` | Fixed |
+| Permissions of a Unix socket's file | `0o600`, only the app's own user connects | `Server::bind_unix_with_permissions`; a mode past `0o777` is refused |
+| Whether the forwarded headers of a peer on a Unix socket are believed | No, not even with `TrustedProxies::any()`, which makes serving on a socket fail | `TrustedProxies::with_unix_socket` |
 | Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
 | Whether [static files](../tutorial/static-files.md#hidden-files) whose name starts with a dot are served | No, a 404; `.well-known` at the top of the directory is | `StaticFiles::serve_hidden_files` |
 | `X-Content-Type-Options` on a static file or a `FileResponse` | `nosniff` | Fixed |

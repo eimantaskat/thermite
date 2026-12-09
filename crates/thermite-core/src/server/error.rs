@@ -24,6 +24,28 @@ pub enum ServerError {
     /// The handler's [`startup`](crate::RequestHandler::startup) failed, so nothing was served.
     #[error("the app failed to start")]
     Startup(#[source] Box<dyn Error + Send + Sync>),
+    /// The permissions given for a Unix socket have bits outside `0o777`, so no socket was made.
+    #[cfg(unix)]
+    #[error("the socket permissions {mode:#o} have bits outside 0o777")]
+    SocketPermissions {
+        /// The mode as given.
+        mode: u32,
+    },
+    /// The trusted proxies name addresses, but the server listens on a Unix socket, whose peers have none, so nothing was served.
+    ///
+    /// `TrustedProxies::with_unix_socket` trusts the socket's peers; the addresses then still
+    /// tell which entries of `X-Forwarded-For` were written by trusted proxies.
+    #[cfg(unix)]
+    #[error(
+        "the trusted proxies name addresses, but a Unix socket's peers have none; TrustedProxies::with_unix_socket trusts them"
+    )]
+    UnixSocketNotTrusted,
+    /// The trusted proxies trust a Unix socket's peers, but the server listens on a TCP address, so nothing was served.
+    #[cfg(unix)]
+    #[error(
+        "the trusted proxies trust a Unix socket's peers, but the server listens on a TCP address"
+    )]
+    UnixSocketTrustedOnTcp,
     /// A timeout is zero where that would refuse every request, or longer than the server can wait, so nothing was served.
     #[error(
         "the {setting} of {timeout:?} is outside the range it takes, {shortest:?} to {longest:?}"
