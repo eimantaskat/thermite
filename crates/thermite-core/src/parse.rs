@@ -16,7 +16,7 @@ pub(crate) use header::{check_single_headers, decode_latin1};
 pub(crate) use json::parse_json;
 pub use limits::InputLimits;
 #[cfg(feature = "multipart")]
-pub(crate) use multipart::{PartValue, parse_multipart};
+pub(crate) use multipart::{MultipartError, PartValue, parse_multipart};
 #[cfg(test)]
 pub(crate) use percent::encode_every_byte;
 pub(crate) use percent::{EncodingError, percent_decode, percent_encode};

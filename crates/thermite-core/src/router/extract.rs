@@ -4,11 +4,12 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem;
+use std::panic::resume_unwind;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::HeaderName;
 use http::header::{CONTENT_TYPE, COOKIE};
+use http::{HeaderMap, HeaderName};
 use serde_json::error::Category;
 use serde_json::{Value, json};
 
@@ -21,11 +22,22 @@ use crate::parse::{
     Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, decode_latin1,
     parse_cookies, parse_json, parse_query,
 };
+#[cfg(feature = "multipart")]
+use crate::parse::{MultipartError, parse_multipart};
+#[cfg(feature = "multipart")]
+use crate::request_body::{BodyChunks, BodyRefusal, UnreadBody};
+#[cfg(feature = "multipart")]
+use crate::schema::Schema;
 use crate::schema::{Field, Source, echo_unknown};
 #[cfg(feature = "multipart")]
-use crate::upload::{UploadedFile, UploadedFiles};
+use crate::upload::{SpoolStore, UploadedFile, UploadedFiles, Uploads};
 use crate::validation::{ErrorKind, ErrorReport, Location, ValidationError, collect_all};
 use form::form_input;
+#[cfg(feature = "multipart")]
+use form::multipart_input;
+
+// a body this large takes long enough to read that the other requests on its worker would wait for it
+const LARGE_BODY: usize = 64 * 1024;
 
 // what the body gave, read on its own so that a large one can be read away from the other requests
 #[derive(Default)]
@@ -55,6 +67,19 @@ pub(super) enum BodyRejection {
     Invalid(Vec<ValidationError>),
     // answered with 400, 413 or 415, as `InputError::status` says
     Malformed(InputError),
+    // the body beneath a multipart form, or the disk its files went to, failed as it was read
+    #[cfg(feature = "multipart")]
+    Refused(BodyRefusal),
+}
+
+#[cfg(feature = "multipart")]
+impl From<MultipartError> for BodyRejection {
+    fn from(error: MultipartError) -> Self {
+        match error {
+            MultipartError::Input(error) => Self::Malformed(error),
+            MultipartError::Body(refusal) => Self::Refused(refusal),
+        }
+    }
 }
 
 // the query string's pairs, read only when a parameter is looked for in it
@@ -79,7 +104,91 @@ pub(super) fn read_query<'request>(
     }
 }
 
-pub(super) fn read_body(
+// None when the runtime shut down before the body was read
+pub(super) async fn read_body(
+    inputs: &Arc<Inputs>,
+    request: &Request,
+    limits: &InputLimits,
+    #[cfg(feature = "multipart")] uploads: Option<&Uploads>,
+) -> Option<Result<ReadBody, BodyRejection>> {
+    let content = content(request.headers());
+    #[cfg(feature = "multipart")]
+    if let (Some(schema), BodyEncoding::Form, Content::Multipart { boundary }) =
+        (&inputs.body, &inputs.encoding, &content)
+    {
+        let unread = UnreadBody::take_from(request);
+        if unread.is_some() || request.body().len() < LARGE_BODY {
+            let chunks = unread
+                .unwrap_or_else(|| BodyChunks::from_bytes(request.body().clone(), usize::MAX));
+            let read = read_multipart(schema, chunks, boundary.as_deref(), limits, uploads);
+            return Some(read.await);
+        }
+        // a large form the server read whole, as one a middleware rebuilt, is read away from the other requests as any large body is
+        let (schema, boundary, limits) = (schema.clone(), boundary.clone(), *limits);
+        let (uploads, body) = (uploads.cloned(), request.body().clone());
+        let runtime = tokio::runtime::Handle::current();
+        return away_from_requests(move || {
+            let chunks = BodyChunks::from_bytes(body, usize::MAX);
+            let read = read_multipart(
+                &schema,
+                chunks,
+                boundary.as_deref(),
+                &limits,
+                uploads.as_ref(),
+            );
+            runtime.block_on(read)
+        })
+        .await;
+    }
+    if inputs.body.is_none() || request.body().len() < LARGE_BODY {
+        return Some(read_whole_body(inputs, request.body(), &content, limits));
+    }
+    let limits = *limits;
+    let inputs = Arc::clone(inputs);
+    let body = request.body().clone();
+    away_from_requests(move || read_whole_body(&inputs, &body, &content, &limits)).await
+}
+
+// on a blocking thread; None when the runtime shut down first
+async fn away_from_requests<T: Send + 'static>(
+    reading: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    match tokio::task::spawn_blocking(reading).await {
+        Ok(read) => Some(read),
+        // a decoder that panicked fails the request as it would have on the worker
+        Err(error) => match error.try_into_panic() {
+            Ok(payload) => resume_unwind(payload),
+            Err(_cancelled) => None,
+        },
+    }
+}
+
+// read part by part as the body arrives, whether the server left it unread or read it whole
+#[cfg(feature = "multipart")]
+async fn read_multipart(
+    schema: &Schema,
+    chunks: BodyChunks,
+    boundary: Option<&str>,
+    limits: &InputLimits,
+    uploads: Option<&Uploads>,
+) -> Result<ReadBody, BodyRejection> {
+    let store = uploads.map(SpoolStore::new);
+    let parts = parse_multipart(chunks, boundary, limits, store).await?;
+    let input = multipart_input(schema, parts);
+    let location = Location::root("body");
+    Ok(ReadBody {
+        validated: Some(schema.validate(
+            input.value,
+            Source::Text,
+            &location,
+            &error_report(limits),
+        )),
+        files: input.files,
+        ..ReadBody::default()
+    })
+}
+
+fn read_whole_body(
     inputs: &Inputs,
     body: &Bytes,
     content: &Content,
@@ -408,9 +517,8 @@ fn list(values: impl Iterator<Item = Value>) -> Option<Value> {
 }
 
 // a missing content type is another, the router having refused a second one
-pub(super) fn content(request: &Request) -> Content {
-    let Some(content_type) = request
-        .headers()
+pub(super) fn content(headers: &HeaderMap) -> Content {
+    let Some(content_type) = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
     else {
@@ -486,6 +594,7 @@ mod tests {
     use std::any::Any;
 
     use bytes::Bytes;
+    use futures_util::FutureExt;
     use http::{HeaderValue, Method};
 
     use super::*;
@@ -525,13 +634,12 @@ mod tests {
         RouteDescription::new(Method::POST, "/items").body(schema)
     }
 
-    fn inputs(description: &RouteDescription) -> Inputs {
-        check_description(
+    fn inputs(description: &RouteDescription) -> Arc<Inputs> {
+        let checked = check_description(
             description.clone(),
             &PathPattern::parse(description.path()).unwrap(),
-        )
-        .unwrap()
-        .inputs
+        );
+        Arc::new(checked.unwrap().inputs)
     }
 
     fn extract(
@@ -563,15 +671,35 @@ mod tests {
         let inputs = inputs(description);
         // a test that expects a malformed body or query reads it with `read_body` or `read_query` itself
         let query = read_query(&inputs, request, &limits).unwrap();
-        let body = read_body(&inputs, request.body(), &content(request), &limits)
-            .map_err(|rejection| invalid(rejection).unwrap())?;
+        let body =
+            read_now(&inputs, request, &limits).map_err(|rejection| invalid(rejection).unwrap())?;
         extract_arguments(&inputs, path_parameters, &query, request, body, &limits)
+    }
+
+    // the bodies here are small and in memory, so reading them never waits
+    fn read_now(
+        inputs: &Arc<Inputs>,
+        request: &Request,
+        limits: &InputLimits,
+    ) -> Result<ReadBody, BodyRejection> {
+        read_body(
+            inputs,
+            request,
+            limits,
+            #[cfg(feature = "multipart")]
+            None,
+        )
+        .now_or_never()
+        .unwrap()
+        .unwrap()
     }
 
     fn invalid(rejection: BodyRejection) -> Result<Vec<ValidationError>, InputError> {
         match rejection {
             BodyRejection::Invalid(errors) => Ok(errors),
             BodyRejection::Malformed(error) => Err(error),
+            #[cfg(feature = "multipart")]
+            BodyRejection::Refused(refusal) => unreachable!("a body in memory is never {refusal}"),
         }
     }
 
@@ -773,18 +901,15 @@ mod tests {
     }
 
     fn read(description: &RouteDescription, request: &Request) -> Result<ReadBody, BodyRejection> {
-        read_body(
-            &inputs(description),
-            request.body(),
-            &content(request),
-            &InputLimits::default(),
-        )
+        read_now(&inputs(description), request, &InputLimits::default())
     }
 
     fn malformed(description: &RouteDescription, request: &Request) -> Option<InputError> {
         match read(description, request) {
             Err(BodyRejection::Malformed(error)) => Some(error),
             Ok(_) | Err(BodyRejection::Invalid(_)) => None,
+            #[cfg(feature = "multipart")]
+            Err(BodyRejection::Refused(_)) => None,
         }
     }
 
@@ -1175,6 +1300,30 @@ mod tests {
     }
 
     #[cfg(feature = "multipart")]
+    #[tokio::test]
+    async fn reads_a_large_form_already_in_memory_away_from_the_other_requests() {
+        let directory = crate::upload::temp_file::tests::TestDirectory::new();
+        let mut uploads = Uploads::default();
+        uploads.set_directory(directory.path().to_owned());
+        let large = vec![b'f'; LARGE_BODY];
+        let request = multipart(&[
+            (r#"name="title""#, b"t"),
+            (r#"name="file"; filename="a.bin""#, &large),
+        ]);
+        let limits = InputLimits::default().with_file_memory_limit(0);
+
+        let read = read_body(&inputs(&with_upload()), &request, &limits, Some(&uploads))
+            .await
+            .unwrap()
+            .ok()
+            .unwrap();
+
+        assert_eq!(read.files.len(), 1);
+        assert_eq!(read.files[0].in_memory(), None);
+        assert_eq!(read.files[0].bytes().await.unwrap(), large);
+    }
+
+    #[cfg(feature = "multipart")]
     #[test]
     fn reads_multipart_text_fields_as_it_reads_urlencoded_ones() {
         let description = with_form([
@@ -1217,7 +1366,7 @@ mod tests {
         let body = arguments.body().unwrap();
         assert_eq!(body["title"], json!("t"));
         let file = |marker: &Value| arguments.files().find(marker).unwrap().clone();
-        assert_eq!(file(&body["file"]).content().as_ref(), b"hello");
+        assert_eq!(file(&body["file"]).in_memory().unwrap().as_ref(), b"hello");
         let extra: Vec<String> = body["extra"]
             .as_array()
             .unwrap()
@@ -1303,14 +1452,9 @@ mod tests {
         let inputs = inputs(&with_upload());
         let read = |request: &Request| {
             invalid(
-                read_body(
-                    &inputs,
-                    request.body(),
-                    &content(request),
-                    &InputLimits::default(),
-                )
-                .err()
-                .unwrap(),
+                read_now(&inputs, request, &InputLimits::default())
+                    .err()
+                    .unwrap(),
             )
         };
         let no_boundary = multipart_with("multipart/form-data", &[(r#"name="title""#, b"t")]);

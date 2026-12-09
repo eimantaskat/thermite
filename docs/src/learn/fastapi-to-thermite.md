@@ -95,6 +95,8 @@ What changes on the way:
 | `Header()`, `Cookie()` | `Header<T>`, `Cookie<T>`, [Header and cookie parameters](../tutorial/header-cookie-params.md) |
 | `Form()` | `Form<T>`, [Form data](../tutorial/request-forms.md) |
 | `UploadFile` | `UploadFile` as a field of a `Form<T>` model (needs `multipart`), [Request files](../tutorial/request-files.md) |
+| `await file.read()`, `await file.read(size)`, `await file.seek(offset)` | `file.bytes().await?`, `file.reader()` with tokio's `AsyncReadExt::read` and `AsyncSeekExt::seek`, [Large files](../tutorial/request-files.md#large-files) |
+| `file.file`, a `SpooledTemporaryFile` | `file.in_memory()` while in memory, `file.reader()` wherever it is; there is no path |
 | `request: Request` | `request: RequestInfo`, or a `FromRequest` of your own, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.client`, `request.url_for(...)` | `request.client()`, `request.url_for(name, [(parameter, value)])`, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.url`, `request.url.scheme`, `request.scope["root_path"]` | `request.url()`, `request.scheme()`, `request.root_path()` |

@@ -10,9 +10,10 @@ mod websocket;
 
 #[cfg(feature = "static-files")]
 use std::borrow::Cow;
+#[cfg(feature = "multipart")]
+use std::error::Error;
 use std::future::Future;
-use std::panic::resume_unwind;
-#[cfg(feature = "static-files")]
+#[cfg(any(feature = "static-files", feature = "multipart"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,17 +22,20 @@ use http::{HeaderValue, Method, StatusCode};
 
 use crate::arguments::Arguments;
 use crate::connection::Protocol;
+#[cfg(any(feature = "openapi", feature = "multipart"))]
+use crate::description::BodyEncoding;
 use crate::description::RouteDescription;
 #[cfg(feature = "openapi")]
-use crate::description::{
-    BodyEncoding, BodyPresence, OperationDocs, Parameter, ResponseDescription,
-};
+use crate::description::{BodyPresence, OperationDocs, Parameter, ResponseDescription};
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::handshake::{is_handshake, is_handshake_head};
 #[cfg(not(feature = "websocket"))]
 use crate::handshake::{refusal, valid_key};
 use crate::http_error::HttpError;
 use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
+use crate::request_body::BodyReading;
+#[cfg(feature = "multipart")]
+use crate::response::body_refused;
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
 #[cfg(feature = "openapi")]
@@ -40,11 +44,15 @@ use crate::schema::Schema;
 use crate::security::SecuritySchemeDescription;
 #[cfg(feature = "static-files")]
 use crate::static_files::{self, StaticFiles};
+#[cfg(feature = "multipart")]
+use crate::upload::Uploads;
 use crate::validation::validation_failed;
 #[cfg(feature = "websocket")]
 use crate::websocket::{AcceptKey, BoxedWebSocketHandler, WebSocketLimits, WebSocketOrigins, open};
 use check::{Checked, Inputs, check_description};
-use extract::{BodyRejection, ReadBody, content, extract_arguments, read_body, read_query};
+use extract::{BodyRejection, extract_arguments, read_body, read_query};
+#[cfg(feature = "multipart")]
+use extract::{Content, content};
 #[cfg(feature = "static-files")]
 use mount::Mount;
 use path::{PathPattern, decode_segments};
@@ -73,10 +81,48 @@ pub struct Router {
     websocket_origins: WebSocketOrigins,
     // so a router whose routes all keep the server's body limit looks nothing up for it
     has_body_limits: bool,
+    #[cfg(feature = "multipart")]
+    forms: Forms,
 }
 
-// a body this large takes long enough to read that the other requests on its worker would wait for it
-const LARGE_BODY: usize = 64 * 1024;
+// where the multipart forms of a router's routes keep their files, and which routes read them
+#[cfg(feature = "multipart")]
+#[derive(Debug, Default)]
+struct Forms {
+    uploads: Uploads,
+    // so a router without form routes looks nothing up for a multipart body
+    read: bool,
+    // so a router whose routes take no files checks no upload directory
+    take_files: bool,
+}
+
+// how a route reads a multipart form, as it arrives, with or without a temporary file for its files
+#[cfg(feature = "multipart")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormUse {
+    None,
+    Fields,
+    Files,
+}
+
+#[cfg(feature = "multipart")]
+impl FormUse {
+    fn of(inputs: &Inputs) -> Self {
+        match (&inputs.body, &inputs.encoding) {
+            (Some(schema), BodyEncoding::Form) => {
+                let takes_files = schema
+                    .fields()
+                    .is_some_and(|fields| fields.iter().any(|field| field.schema().takes_files()));
+                if takes_files {
+                    Self::Files
+                } else {
+                    Self::Fields
+                }
+            }
+            _ => Self::None,
+        }
+    }
+}
 
 struct Route {
     name: Option<String>,
@@ -84,6 +130,8 @@ struct Route {
     inputs: Arc<Inputs>,
     body_limit: Option<usize>,
     input_limits: Resolved<InputLimits>,
+    #[cfg(feature = "multipart")]
+    form: FormUse,
     #[cfg(feature = "openapi")]
     documented: Documented,
     endpoint: Box<dyn Endpoint>,
@@ -173,6 +221,8 @@ impl Default for Router {
             #[cfg(feature = "websocket")]
             websocket_origins: WebSocketOrigins::default(),
             has_body_limits: false,
+            #[cfg(feature = "multipart")]
+            forms: Forms::default(),
         }
     }
 }
@@ -228,6 +278,8 @@ impl Router {
             #[cfg(feature = "openapi")]
             scopes,
         } = check_description(description, &pattern)?;
+        #[cfg(feature = "multipart")]
+        let form = FormUse::of(&inputs);
         self.routes.insert(
             method,
             pattern,
@@ -236,6 +288,8 @@ impl Router {
                 inputs: Arc::new(inputs),
                 body_limit,
                 input_limits,
+                #[cfg(feature = "multipart")]
+                form,
                 #[cfg(feature = "openapi")]
                 documented: Documented {
                     tags,
@@ -248,6 +302,11 @@ impl Router {
             },
         )?;
         self.has_body_limits |= body_limit.is_some();
+        #[cfg(feature = "multipart")]
+        {
+            self.forms.read |= form != FormUse::None;
+            self.forms.take_files |= form == FormUse::Files;
+        }
         Ok(())
     }
 
@@ -344,13 +403,26 @@ impl Router {
                     Ok(query) => query,
                     Err(error) => return Dispatch::Respond(malformed(error)),
                 };
-                let body = match read_request_body(&route.inputs, request, limits).await {
+                #[cfg(feature = "multipart")]
+                let uploads = (route.form == FormUse::Files).then_some(&self.forms.uploads);
+                let read = read_body(
+                    &route.inputs,
+                    request,
+                    limits,
+                    #[cfg(feature = "multipart")]
+                    uploads,
+                );
+                let body = match read.await {
                     Some(Ok(body)) => body,
                     Some(Err(BodyRejection::Invalid(errors))) => {
                         return Dispatch::Respond(validation_failed(errors, limits.error_limit()));
                     }
                     Some(Err(BodyRejection::Malformed(error))) => {
                         return Dispatch::Respond(malformed(error));
+                    }
+                    #[cfg(feature = "multipart")]
+                    Some(Err(BodyRejection::Refused(refusal))) => {
+                        return Dispatch::Respond(body_refused(refusal));
                     }
                     None => return Dispatch::Respond(internal_server_error()),
                 };
@@ -384,22 +456,57 @@ impl Router {
             .map(|(files, relative)| Dispatch::Files(files, relative))
     }
 
-    /// The body limit of the route `head` matches, when that route has [its own](RouteDescription::with_body_limit).
+    /// How the server reads the body of the request with this head: within the limit of the route it matches, when that route has [its own](RouteDescription::with_body_limit), and with the `multipart` feature, a multipart form as it arrives.
     ///
-    /// A server asks before it reads the body, so `None`, for a request matching no such route,
-    /// leaves the server's limit. A WebSocket handshake always gets `None`.
+    /// A server asks before it reads the body, so a request matching no such route gets the
+    /// default, which reads the whole body within the server's limit, as does a WebSocket
+    /// handshake. A form read as it arrives reaches the middleware with an empty body.
     #[must_use]
-    pub fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
-        if !self.has_body_limits || is_handshake_head(&head.method, &head.headers) {
-            return None;
+    pub fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
+        #[cfg(feature = "multipart")]
+        let multipart =
+            self.forms.read && matches!(content(&head.headers), Content::Multipart { .. });
+        #[cfg(not(feature = "multipart"))]
+        let multipart = false;
+        if !(self.has_body_limits || multipart) || is_handshake_head(&head.method, &head.headers) {
+            return BodyReading::default();
         }
         let Ok(segments) = decode_segments(head.uri.path()) else {
-            return None;
+            return BodyReading::default();
         };
-        match self.routes.lookup(&head.method, &segments) {
-            Lookup::Found { value: route, .. } => route.body_limit,
-            Lookup::MethodNotAllowed { .. } | Lookup::NotFound => None,
+        let Lookup::Found { value: route, .. } = self.routes.lookup(&head.method, &segments) else {
+            return BodyReading::default();
+        };
+        let reading = match route.body_limit {
+            Some(limit) => BodyReading::default().with_limit(limit),
+            None => BodyReading::default(),
+        };
+        #[cfg(feature = "multipart")]
+        if multipart && route.form != FormUse::None {
+            return reading.streamed();
         }
+        reading
+    }
+
+    /// Sets the directory the files of a multipart form are written to once the form is past its [memory limit](InputLimits::with_file_memory_limit), the system's temporary directory by default.
+    ///
+    /// Each request writes its files to one temporary file there, which no other process can
+    /// open and which is deleted once the last of its files is dropped. When a route takes
+    /// files, [startup](RequestHandler::startup) creates one to check the directory, and fails
+    /// if it can't.
+    #[cfg(feature = "multipart")]
+    pub fn set_upload_directory(&mut self, directory: impl Into<PathBuf>) {
+        self.forms.uploads.set_directory(directory.into());
+    }
+
+    /// Sets how many bytes of uploads all requests together may keep on disk at once, 1 GiB by default; an upload past it answers 503.
+    ///
+    /// The files of one request share one temporary file, which counts whole until the last of
+    /// them is dropped, even after the request is answered: a handler that keeps one file keeps
+    /// the room every file of its request took. `None` turns the limit off.
+    #[cfg(feature = "multipart")]
+    pub fn set_upload_disk_limit(&mut self, bytes: impl Into<Option<u64>>) {
+        self.forms.uploads.set_disk_limit(bytes.into());
     }
 
     /// Answers `request` with the route it matches.
@@ -432,31 +539,17 @@ impl RequestHandler for Router {
         async move { router.handle(request).await }
     }
 
-    fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
-        Router::body_limit(self, head)
+    fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
+        Router::body_reading(self, head)
     }
-}
 
-// None when the runtime shut down before the body was read
-async fn read_request_body(
-    inputs: &Arc<Inputs>,
-    request: &Request,
-    limits: &InputLimits,
-) -> Option<Result<ReadBody, BodyRejection>> {
-    let content = content(request);
-    if inputs.body.is_none() || request.body().len() < LARGE_BODY {
-        return Some(read_body(inputs, request.body(), &content, limits));
-    }
-    let limits = *limits;
-    let inputs = Arc::clone(inputs);
-    let body = request.body().clone();
-    match tokio::task::spawn_blocking(move || read_body(&inputs, &body, &content, &limits)).await {
-        Ok(read) => Some(read),
-        // a decoder that panicked fails the request as it would have on the worker
-        Err(error) => match error.try_into_panic() {
-            Ok(payload) => resume_unwind(payload),
-            Err(_cancelled) => None,
-        },
+    // only a directory that can hold the files of a form past its memory limit lets the app start
+    #[cfg(feature = "multipart")]
+    async fn startup(&self) -> Result<(), Box<dyn Error + Send + Sync>> {
+        if self.forms.take_files {
+            self.forms.uploads.check().await?;
+        }
+        Ok(())
     }
 }
 
@@ -507,7 +600,7 @@ mod tests {
             ""
         };
         let limits = if cfg!(feature = "multipart") {
-            "InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, errors: None, error_input_size: None }"
+            "InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, file_memory: Unset, part_header_size: None, errors: None, error_input_size: None }"
         } else {
             "InputLimits { query_parameters: None, form_fields: None, field_size: None, errors: None, error_input_size: None }"
         };
@@ -520,9 +613,14 @@ mod tests {
         } else {
             ("", "")
         };
+        let forms = if cfg!(feature = "multipart") {
+            ", forms: Forms { uploads: Uploads { directory: None, disk: DiskUsage { limit: Some(1073741824), used: 0 }, .. }, read: false, take_files: false }"
+        } else {
+            ""
+        };
         format!(
             "Router {{ routes: [{listed}], {websockets}{mounts}limits: {limits}, \
-             {websocket_settings}has_body_limits: false }}"
+             {websocket_settings}has_body_limits: false{forms} }}"
         )
     }
 

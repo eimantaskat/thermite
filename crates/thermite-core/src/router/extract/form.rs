@@ -5,9 +5,9 @@ use bytes::Bytes;
 use serde_json::{Map, Value};
 
 use super::{Content, named_values};
-use crate::parse::{Expected, InputError, InputLimits, PairsError, TextPart, parse_query};
 #[cfg(feature = "multipart")]
-use crate::parse::{PartValue, parse_multipart};
+use crate::parse::PartValue;
+use crate::parse::{Expected, InputError, InputLimits, PairsError, TextPart, parse_query};
 use crate::schema::{Field, Schema, UnknownFields};
 #[cfg(feature = "multipart")]
 use crate::upload::UploadedFile;
@@ -104,38 +104,40 @@ pub(super) fn form_input(
                 &text_reading,
             )))
         }
-        #[cfg(feature = "multipart")]
-        Content::Multipart { boundary } => {
-            let boundary = boundary.as_deref().ok_or(InputError::MissingBoundary)?;
-            let mut files = Vec::new();
-            let pairs: Vec<(Cow<'_, str>, FormValue)> = parse_multipart(body, boundary, limits)?
-                .into_iter()
-                .map(|(name, value)| {
-                    let value = match value {
-                        PartValue::Text(text) => FormValue::Text(text),
-                        PartValue::File(file) => {
-                            let value = FormValue::File {
-                                marker: file.marker(files.len()),
-                                has_filename: !file.filename().is_empty(),
-                            };
-                            files.push(file);
-                            value
-                        }
+        // a multipart body is read as it arrives, into the parts `multipart_input` takes
+        _ => Err(InputError::UnsupportedMediaType(Expected::Form)),
+    }
+}
+
+#[cfg(feature = "multipart")]
+pub(super) fn multipart_input(schema: &Schema, parts: Vec<(String, PartValue)>) -> FormInput {
+    let fields = schema.fields().unwrap_or_default();
+    let mut files = Vec::new();
+    let pairs: Vec<(Cow<'_, str>, FormValue)> = parts
+        .into_iter()
+        .map(|(name, value)| {
+            let value = match value {
+                PartValue::Text(text) => FormValue::Text(text),
+                PartValue::File(file) => {
+                    let value = FormValue::File {
+                        marker: file.marker(files.len()),
+                        has_filename: !file.filename().is_empty(),
                     };
-                    (Cow::Owned(name), value)
-                })
-                .collect();
-            let part_reading = Reading {
-                to_value: FormValue::to_value,
-                is_sent: FormValue::is_sent,
-                is_kept: FormValue::is_kept_in_list,
+                    files.push(file);
+                    value
+                }
             };
-            Ok(FormInput {
-                value: object(fields, unknown_fields, &pairs, &part_reading),
-                files,
-            })
-        }
-        Content::Json | Content::Other => Err(InputError::UnsupportedMediaType(Expected::Form)),
+            (Cow::Owned(name), value)
+        })
+        .collect();
+    let part_reading = Reading {
+        to_value: FormValue::to_value,
+        is_sent: FormValue::is_sent,
+        is_kept: FormValue::is_kept_in_list,
+    };
+    FormInput {
+        value: object(fields, schema.on_unknown_fields(), &pairs, &part_reading),
+        files,
     }
 }
 

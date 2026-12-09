@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::CONNECTION;
-use http::{HeaderValue, StatusCode};
+#[cfg(feature = "multipart")]
+use futures_util::StreamExt;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Body, Incoming};
 use hyper::server::conn::http1;
@@ -32,7 +32,10 @@ use tokio::task::{JoinError, JoinSet};
 use crate::background::{Task, take_background_tasks};
 use crate::connection::{Connection, RootPath, TrustedProxies};
 use crate::handler::{RequestHandler, Response};
-use crate::http_error::HttpError;
+use crate::request_body::BodyRefusal;
+#[cfg(feature = "multipart")]
+use crate::request_body::{BodyChunks, UnreadBody};
+use crate::response::{body_refused, service_unavailable};
 use crate::shutdown::Shutdown;
 #[cfg(feature = "websocket")]
 use crate::websocket::{Session, take_session};
@@ -188,7 +191,7 @@ impl Server {
     /// The largest request body in bytes for a request whose handler sets no other limit, 2 MiB by default; a longer one is answered with 413.
     ///
     /// A handler can set another limit for a request from its head through
-    /// [`RequestHandler::body_limit`], as a [`Router`](crate::Router) does for a route with
+    /// [`RequestHandler::body_reading`], as a [`Router`](crate::Router) does for a route with
     /// [its own](crate::RouteDescription::with_body_limit). A larger limit may also need a longer
     /// [body read timeout](Self::with_body_read_timeout), which holds for every request.
     #[must_use]
@@ -542,47 +545,68 @@ async fn handle_request(
     limits: RequestLimits,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let body_limit = handler.body_limit(&parts).unwrap_or(limits.body);
-    let body = match read_body(body, body_limit, limits.body_read_timeout).await {
+    let reading = handler.body_reading(&parts);
+    let limit = reading.limit().unwrap_or(limits.body);
+    #[cfg(feature = "multipart")]
+    if reading.is_streamed() {
+        return answer_streamed(handler, parts, body, limit, limits).await;
+    }
+    let body = match read_body(body, limit, limits.body_read_timeout).await {
         Ok(body) => body,
-        Err(refusal) => return refusal.into_response(),
+        Err(refusal) => return body_refused(refusal),
     };
     let answering = call_catching_panics(handler, http::Request::from_parts(parts, body));
     match limits.request_timeout {
         None => answering.await,
         Some(timeout) => tokio::time::timeout(timeout, answering)
             .await
-            .unwrap_or_else(|_| {
-                tracing::warn!(?timeout, "the app took longer than the request timeout");
-                HttpError::new(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")
-                    .into_response()
-            }),
+            .unwrap_or_else(|_| timed_out(timeout)),
     }
 }
 
-// why a request's body was not read, answered before the app sees the request
-enum BodyRefusal {
-    TooLarge,
-    TimedOut,
-    Unreadable,
+// the body left in the request for the router to read as it arrives, and the request timed only once it has ended or its read deadline passed
+#[cfg(feature = "multipart")]
+async fn answer_streamed(
+    handler: &Arc<impl RequestHandler>,
+    mut parts: http::request::Parts,
+    body: Incoming,
+    limit: usize,
+    limits: RequestLimits,
+) -> Response {
+    // a declared length is refused before any of the body is read
+    if body.size_hint().lower() > limit as u64 {
+        return body_refused(BodyRefusal::TooLarge);
+    }
+    let chunks = BodyChunks::new(body.into_data_stream().map(|chunk| {
+        chunk.map_err(|error| {
+            tracing::debug!(%error, "failed to read the request body");
+            BodyRefusal::Unreadable
+        })
+    }));
+    // fixed as the head arrives, so the body's time runs whether or not anything reads it
+    let deadline = limits
+        .body_read_timeout
+        .map(|timeout| tokio::time::Instant::now() + timeout);
+    let (chunks, body_end) = chunks.limited(limit, deadline);
+    UnreadBody::add_to(chunks, &mut parts.extensions);
+    let answering = call_catching_panics(handler, http::Request::from_parts(parts, Bytes::new()));
+    let Some(timeout) = limits.request_timeout else {
+        return answering.await;
+    };
+    let timer = async {
+        body_end.wait().await;
+        tokio::time::sleep(timeout).await;
+    };
+    tokio::select! {
+        biased;
+        response = answering => response,
+        () = timer => timed_out(timeout),
+    }
 }
 
-impl BodyRefusal {
-    fn into_response(self) -> Response {
-        match self {
-            Self::TooLarge => content_too_large(),
-            Self::TimedOut => {
-                let mut response =
-                    HttpError::new(StatusCode::REQUEST_TIMEOUT, "Request Timeout").into_response();
-                // the rest of the body may still be on its way, so the connection can't carry another request
-                response
-                    .headers_mut()
-                    .insert(CONNECTION, HeaderValue::from_static("close"));
-                response
-            }
-            Self::Unreadable => status_response(StatusCode::BAD_REQUEST),
-        }
-    }
+fn timed_out(timeout: Duration) -> Response {
+    tracing::warn!(?timeout, "the app took longer than the request timeout");
+    service_unavailable()
 }
 
 async fn read_body(
@@ -613,14 +637,4 @@ async fn read_body(
             Err(BodyRefusal::Unreadable)
         }
     }
-}
-
-fn content_too_large() -> Response {
-    HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "Content Too Large").into_response()
-}
-
-fn status_response(status: StatusCode) -> Response {
-    let mut response = Response::default();
-    *response.status_mut() = status;
-    response
 }

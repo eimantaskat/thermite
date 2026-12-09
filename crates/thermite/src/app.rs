@@ -10,12 +10,12 @@ use std::sync::Arc;
 use http::Method;
 #[cfg(feature = "static-files")]
 use thermite_core::StaticFiles;
+use thermite_core::{
+    BodyReading, InputLimits, Middleware, MiddlewareStack, Next, Pipeline, Request, RequestHandler,
+    Response, RouteError, RouteUrls,
+};
 #[cfg(feature = "openapi")]
 use thermite_core::{DocsPages, DocsPaths, OpenApi, RequestValidationError};
-use thermite_core::{
-    InputLimits, Middleware, MiddlewareStack, Next, Pipeline, Request, RequestHandler, Response,
-    RouteError, RouteUrls,
-};
 #[cfg(feature = "websocket")]
 use thermite_core::{WebSocketLimits, WebSocketOrigins};
 use tokio::sync::OnceCell;
@@ -125,6 +125,43 @@ impl App {
     #[must_use]
     pub fn input_limits(mut self, limits: InputLimits) -> Self {
         self.router.set_input_limits(limits);
+        self
+    }
+
+    /// Sets the directory the files of a multipart form are written to once the form is past its [memory limit](InputLimits::with_file_memory_limit), the system's temporary directory by default.
+    ///
+    /// Each request writes such files to one temporary file there, which no other process can
+    /// open and which is deleted once the last of its files is dropped. When a route takes
+    /// files, the app checks the directory as it starts, and fails to start if it can't write
+    /// there.
+    ///
+    /// ```
+    /// use thermite::App;
+    ///
+    /// let app = App::new().upload_directory("/var/tmp/uploads");
+    /// ```
+    #[cfg(feature = "multipart")]
+    #[must_use]
+    pub fn upload_directory(mut self, directory: impl Into<std::path::PathBuf>) -> Self {
+        self.router.set_upload_directory(directory);
+        self
+    }
+
+    /// Sets how many bytes of uploads all requests together may keep on disk at once, 1 GiB by default; an upload past it answers 503.
+    ///
+    /// The files of one request share one temporary file, which counts whole until the last of
+    /// them is dropped, even after the request is answered: a handler that keeps one file keeps
+    /// the room every file of its request took. `None` turns the limit off.
+    ///
+    /// ```
+    /// use thermite::App;
+    ///
+    /// let app = App::new().upload_disk_limit(10 * 1024 * 1024 * 1024);
+    /// ```
+    #[cfg(feature = "multipart")]
+    #[must_use]
+    pub fn upload_disk_limit(mut self, bytes: impl Into<Option<u64>>) -> Self {
+        self.router.set_upload_disk_limit(bytes);
         self
     }
 
@@ -485,8 +522,8 @@ impl RequestHandler for App {
         Next::start(self, request)
     }
 
-    fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
-        self.router.body_limit(head)
+    fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
+        self.router.body_reading(head)
     }
 
     // the docs first, since they start nothing that would need stopping when they fail
@@ -501,6 +538,7 @@ impl RequestHandler for App {
             })
             .await?;
         self.urls.get_or_init(|| async { self.router.urls() }).await;
+        self.router.startup().await?;
         Ok(self.lifespan.startup().await?)
     }
 

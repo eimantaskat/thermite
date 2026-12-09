@@ -53,10 +53,13 @@ The limit takes at least 8 KiB, the smallest buffer hyper reads with, and a smal
 
 The body limit counts the bytes as they arrive, so a client sending a larger body without a `Content-Length` is cut off as well.
 The answer is `{"detail":"Content Too Large"}`, which the docs list for every route that reads a body.
-Uploads are kept in memory, so this limit also bounds a file a client can [send](../tutorial/request-files.md), beside the app's own file size limit, 1 MiB unless `App::input_limits`, or `input_limits` on a route or router, sets it.
+This limit also bounds a file a client can [send](../tutorial/request-files.md), beside the app's own file size limit, 1 MiB unless `App::input_limits`, or `input_limits` on a route or router, sets it; a file past the memory its form may hold goes to disk, as [Large files](../tutorial/request-files.md#large-files) explains.
+A `Content-Length` past the limit is answered with a 413 before any of the body is read, and the connection is closed rather than the body read and dropped.
 
 The body read timeout runs from when the headers are in until the whole body is, and a client that is slower gets `{"detail":"Request Timeout"}` with `connection: close`, before the app sees the request.
 The request timeout starts after that, so a slow client gets a 408 and a slow app a 503, never one for the other.
+A multipart form for a route with a form body is the exception: the router reads it as it arrives, after the middleware has run, so its 408, and the 413 or 400 of a body past its limit or malformed, come from inside the router and pass back through the middleware.
+The request timeout starts once such a form has ended, or once the body read timeout has passed if nothing has read it by then, so a request is answered within the two timeouts together, 90 seconds by default; a route taking [large files](../tutorial/request-files.md#large-files) may need the body read timeout raised, as it holds for every route.
 It ends once the app's response has its status and headers, so a [streamed body](stream-data.md), server-sent events and a WebSocket are not cut once they have started.
 Past it, what the app was doing is dropped, as when a client goes away, and the client gets `{"detail":"Service Unavailable"}`.
 

@@ -40,6 +40,13 @@ pub async fn send(
         .uri(path)
         .body(Full::new(body.clone()))
         .expect("a valid request");
+    exchange(sender, request).await
+}
+
+pub async fn exchange(
+    sender: &mut SendRequest<Full<Bytes>>,
+    request: http::Request<Full<Bytes>>,
+) -> StatusCode {
     sender.ready().await.expect("an open connection");
     let response = sender
         .send_request(request)

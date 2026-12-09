@@ -192,10 +192,12 @@ impl RouteDescription {
     /// The server asks its handler for the limit before it reads the body, so the limit can be
     /// larger or smaller than the server's; a longer body is answered with 413 before the route
     /// sees it. It holds only when the handler served is the [`Router`](crate::Router), or
-    /// forwards [`RequestHandler::body_limit`](crate::RequestHandler::body_limit) to it; a
+    /// forwards [`RequestHandler::body_reading`](crate::RequestHandler::body_reading) to it; a
     /// closure calling [`Router::handle`](crate::Router::handle) leaves every request to the
     /// server's limit. The body must still arrive within the server's
-    /// [body read timeout](crate::Server::with_body_read_timeout).
+    /// [body read timeout](crate::Server::with_body_read_timeout). A multipart form for a route
+    /// with a form body is read by the router as it arrives, after the middleware has run, so
+    /// its 413, 408 or 400 comes from inside the router and passes back through the middleware.
     /// A WebSocket route, with the `websocket` feature, reads no body, so adding one with a
     /// limit fails with `RouteError::WebSocketBodyLimit`.
     #[must_use]

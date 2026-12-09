@@ -319,6 +319,12 @@ fn head(method: Method, uri: &str) -> Result<http::request::Parts, http::Error> 
         .0)
 }
 
+fn limit(router: &Router, head: &http::request::Parts) -> Option<usize> {
+    let reading = router.body_reading(head);
+    assert!(!reading.is_streamed());
+    reading.limit()
+}
+
 #[test]
 fn answers_the_body_limit_of_the_route_a_head_matches() -> TestResult {
     let mut router = Router::new();
@@ -337,20 +343,14 @@ fn answers_the_body_limit_of_the_route_a_head_matches() -> TestResult {
     handshake.headers.insert("connection", "upgrade".parse()?);
     handshake.headers.insert("upgrade", "websocket".parse()?);
 
-    assert_eq!(
-        router.body_limit(&head(Method::POST, "/uploads/a")?),
-        Some(8)
-    );
-    assert_eq!(router.body_limit(&head(Method::HEAD, "/files")?), Some(0));
-    assert_eq!(router.body_limit(&head(Method::POST, "/items")?), None);
-    assert_eq!(router.body_limit(&head(Method::PUT, "/uploads/a")?), None);
-    assert_eq!(router.body_limit(&head(Method::POST, "/missing")?), None);
+    assert_eq!(limit(&router, &head(Method::POST, "/uploads/a")?), Some(8));
+    assert_eq!(limit(&router, &head(Method::HEAD, "/files")?), Some(0));
+    assert_eq!(limit(&router, &head(Method::POST, "/items")?), None);
+    assert_eq!(limit(&router, &head(Method::PUT, "/uploads/a")?), None);
+    assert_eq!(limit(&router, &head(Method::POST, "/missing")?), None);
     // the server's limit holds until the router answers the path with 400
-    assert_eq!(
-        router.body_limit(&head(Method::POST, "/uploads/%zz")?),
-        None
-    );
-    assert_eq!(router.body_limit(&handshake), None);
+    assert_eq!(limit(&router, &head(Method::POST, "/uploads/%zz")?), None);
+    assert_eq!(limit(&router, &handshake), None);
     Ok(())
 }
 
@@ -358,7 +358,7 @@ fn answers_the_body_limit_of_the_route_a_head_matches() -> TestResult {
 fn a_router_without_route_body_limits_leaves_every_request_to_the_server() -> TestResult {
     let router = one_route(described(Method::POST, "/items"), answering("created"))?;
 
-    assert_eq!(router.body_limit(&head(Method::POST, "/items")?), None);
+    assert_eq!(limit(&router, &head(Method::POST, "/items")?), None);
     Ok(())
 }
 
