@@ -134,6 +134,8 @@ pub use test_client::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
 pub use thermite_core::GZipMiddleware;
 #[cfg(feature = "static-files")]
 pub use thermite_core::StaticFiles;
+#[cfg(feature = "multipart")]
+pub use thermite_core::UploadReader;
 pub use thermite_core::{
     ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, CorsMiddleware,
     CorsMiddlewareBuilder, Field, FileError, FileResponse, FrameOptions, Hsts,

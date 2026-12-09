@@ -7,8 +7,9 @@ use bytes::Bytes;
 
 use crate::arguments::Arguments;
 use crate::body::Body;
+use crate::request_body::BodyReading;
 
-/// A request, with its whole body read.
+/// A request, with its whole body read, or none for a multipart form a [`Router`](crate::Router) reads as it arrives.
 pub type Request = http::Request<Bytes>;
 /// A response, whose body may be streamed.
 pub type Response = http::Response<Body>;
@@ -23,14 +24,15 @@ pub trait RequestHandler: Send + Sync + 'static {
     /// [`Next`](crate::Next), can keep.
     fn call(self: &Arc<Self>, request: Request) -> impl Future<Output = Response> + Send + 'static;
 
-    /// The largest body in bytes the server reads for the request with this head, asked before reading it.
+    /// How the server reads the body of the request with this head, asked before reading it.
     ///
-    /// `None`, the default, leaves the server's own limit, as set by
+    /// The default reads it whole within the server's own limit, as set by
     /// [`Server::with_body_limit`](crate::Server::with_body_limit). A [`Router`](crate::Router)
-    /// answers with the limit of the route the request matches, so a handler wrapping a router
-    /// forwards this to it, or the routes' own limits are not used.
-    fn body_limit(&self, _head: &http::request::Parts) -> Option<usize> {
-        None
+    /// answers with the limit of the route the request matches, and has a multipart form read
+    /// as it arrives, so a handler wrapping a router forwards this to it, or the routes' own
+    /// limits are not used and every form is read whole first.
+    fn body_reading(&self, _head: &http::request::Parts) -> BodyReading {
+        BodyReading::default()
     }
 
     /// Runs before the server accepts connections; if it fails, the server serves nothing.

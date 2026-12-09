@@ -9,6 +9,8 @@ mod router;
 mod server;
 mod server_limits;
 mod support;
+#[cfg(unix)]
+mod unix_socket;
 mod validation;
 #[cfg(feature = "websocket")]
 mod websocket;

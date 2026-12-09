@@ -7,7 +7,7 @@ The pages in this part follow the [complete app](../full-app.md) in `examples/fu
 
 - [Threads and workers](server-workers.md): how one process uses every core, in place of uvicorn's `--workers`
 - [Docker](docker.md): a small image built in two stages
-- [HTTPS](https.md): a gateway in front that holds the certificate
+- [HTTPS](https.md): a gateway in front that holds the certificate, reaching the app through a port or, [on the same machine](https.md#a-gateway-on-the-same-machine), a Unix socket
 
 ## A release build
 

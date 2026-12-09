@@ -7,7 +7,9 @@ use bytes::Bytes;
 use futures_util::stream;
 use http::header::{DATE, TRANSFER_ENCODING};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
-use thermite_core::{Body, InProcessServer, Request, RequestHandler, Response, ServerError};
+use thermite_core::{
+    Body, BodyReading, InProcessServer, Request, RequestHandler, Response, ServerError,
+};
 
 use crate::support::{Events, RunningServer, TestResult, text_response};
 
@@ -79,11 +81,11 @@ impl RequestHandler for AnsweringByPath {
         ready(respond(request.uri().path()))
     }
 
-    fn body_limit(&self, head: &http::request::Parts) -> Option<usize> {
+    fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
         match head.uri.path() {
-            "/larger" => Some(8),
-            "/smaller" => Some(2),
-            _ => None,
+            "/larger" => BodyReading::default().with_limit(8),
+            "/smaller" => BodyReading::default().with_limit(2),
+            _ => BodyReading::default(),
         }
     }
 }

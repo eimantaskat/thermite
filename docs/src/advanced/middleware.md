@@ -69,7 +69,7 @@ Both run on WebSocket handshakes too.
 
 A header the response already has is kept, so a route that is meant to be framed can answer with its own `X-Frame-Options: SAMEORIGIN`. `.frame_options(Some(FrameOptions::SameOrigin))` and `.referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin))` change a value for every route, and `None`, or `.content_type_options(false)`, sends none.
 It runs on what the middleware after it and the app answer, their 400s, 404s and 422s included, so it is added last to run first.
-Answers the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or 503 when a timeout runs out, or the 500 for a handler that panicked.
+Answers the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or 503 when a timeout runs out, or the 500 for a handler that panicked. A multipart form the router reads as it arrives is refused from inside the router, so its 413, 408 or 400 does pass through.
 It sends no `Strict-Transport-Security`, which `HttpsRedirectMiddleware::hsts` does, as that middleware knows which requests came over `https`.
 
 The middleware added last runs first, so here the security headers wrap everything, and the host is checked before the redirect, which also lets `TrustedHostMiddleware` send a bare host to its `www.` form before `HttpsRedirectMiddleware` would refuse it: a request for `testserver` gets the 400, and one for `api.example.com:8000/?q=1` a redirect to `https://api.example.com:8000/?q=1`.
@@ -85,6 +85,7 @@ Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddle
 - Limit how long the rest takes: `next.run(request)` is a future like any other, so `tokio::time::timeout` can wrap it and answer a 504 when it runs out.
 
 The body has been read whole when a middleware gets the request, so `request.body()` is the bytes the client sent; the [body limit](server-settings.md), the route's own or the server's, has already been applied.
+A multipart form for a route with a form body is the exception: the router reads it as it arrives, after the middleware has run, so its files can go to disk; the middleware sees an empty body, and the body limit and body read timeout are applied inside the router, whose 413, 408 or 400 the middleware sees on the way back, as [Large files](../tutorial/request-files.md#large-files) explains.
 A response's body may be a [stream](stream-data.md), so a middleware that changes the body has to handle both, as `GZipMiddleware` does.
 
 ## What is missing

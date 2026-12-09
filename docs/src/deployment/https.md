@@ -56,6 +56,47 @@ The app keeps a timeout, which still frees the connections of an idle client tha
 Another gateway needs the same: an idle timeout towards the app shorter than the app's keep-alive timeout, such as nginx's `keepalive_timeout` in an `upstream` block.
 The complete app can also turn the timeout off with `KEEP_ALIVE_TIMEOUT_SECONDS=0`, for a gateway whose idle timeout cannot be set, as long as nothing but the gateway reaches it.
 
+## A gateway on the same machine
+
+A gateway on the same machine as the app can reach it through a Unix socket instead of a port, so nothing else on the network can, and on the machine only users the socket's permissions let in can. [A Unix socket](../advanced/server-settings.md#a-unix-socket) explains the server's side:
+
+```rust
+{{#include ../../../docs_src/src/bin/unix_socket.rs:bind}}
+```
+
+With nginx, which holds the certificate here, an `upstream` names the socket, and `keepalive` keeps a pool of connections to it:
+
+```text
+upstream app {
+    server unix:/run/app/app.sock;
+    keepalive 16;
+}
+
+server {
+    listen 443 ssl;
+    server_name example.com;
+    # ssl_certificate and ssl_certificate_key
+
+    location / {
+        proxy_pass http://app;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+`proxy_pass http://unix:/run/app/app.sock;` reaches the socket without an `upstream`, but opens a new connection for each request.
+nginx's `keepalive_timeout` in the `upstream` is 60 seconds by default, so the app's keep-alive timeout is 75: nginx closes an idle connection before the app would, as with Caddy [above](#idle-connections).
+`$remote_addr` sets `X-Forwarded-For` to the address nginx heard from, where `$proxy_add_x_forwarded_for` would append it to what the client sent; the server takes the rightmost address that isn't a trusted proxy, so the client's own entries are ignored either way.
+nginx runs as its own user, often `www-data`, and connecting takes write permission on the socket, so the socket gets `0o660` with `bind_unix_with_permissions` and a group nginx's user is in: run the app with that group, or make `/run/app` belong to it with the setgid bit (`chown app:www-data /run/app`, `chmod 2750 /run/app`), so the socket takes the directory's group. With `bind_unix`'s `0o600`, or a group nginx isn't in, nginx gets `Permission denied` and answers 502.
+These pages don't cover running the app as a service, such as with systemd, which can make the directory with `RuntimeDirectory=app` and remove a stale socket before each start.
+
+The app is built and run on Linux or macOS; on Windows, `Server::bind_unix` doesn't exist.
+
 ## What the app sees
 
 Requests arrive from Caddy's address, over HTTP/1.1, with the client's address in `X-Forwarded-For` and the scheme in `X-Forwarded-Proto`, which the server reads once Caddy is among its trusted proxies, as [Behind a proxy](../advanced/behind-a-proxy.md#the-clients-address-and-scheme) shows.
+Through a Unix socket, as with nginx above, requests arrive from no address at all, and the server reads the same headers once `TrustedProxies::with_unix_socket()` trusts the socket.

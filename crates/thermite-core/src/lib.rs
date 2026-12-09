@@ -21,6 +21,7 @@ mod middleware;
 #[cfg(feature = "openapi")]
 mod openapi;
 mod parse;
+mod request_body;
 mod response;
 mod route_error;
 mod router;
@@ -57,6 +58,7 @@ pub use openapi::{
     UrlProblem,
 };
 pub use parse::InputLimits;
+pub use request_body::BodyReading;
 pub use response::{
     InvalidCookie, NotLocal, Redirect, SameSite, SetCookie, attach_error, response_error,
 };
@@ -78,7 +80,7 @@ pub use server::{Server, ServerError, ServerSetting};
 pub use static_files::StaticFiles;
 pub use static_files::{FileError, FileResponse};
 #[cfg(feature = "multipart")]
-pub use upload::{UploadedFile, UploadedFiles};
+pub use upload::{UploadReader, UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;
 #[cfg(feature = "websocket")]
 pub use websocket::{

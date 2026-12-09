@@ -2,6 +2,7 @@ mod root_path;
 mod trusted_proxies;
 
 use std::borrow::Cow;
+use std::fmt;
 use std::net::SocketAddr;
 #[cfg(feature = "test-client")]
 use std::net::{IpAddr, Ipv4Addr};
@@ -58,19 +59,59 @@ impl Protocol {
     }
 }
 
+// the other end of the connection a request came on
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Peer {
+    Address(SocketAddr),
+    // a Unix socket's peer has no address, as Starlette's `request.client` is None there
+    #[cfg(unix)]
+    UnixSocket,
+}
+
+impl Peer {
+    #[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))] // only a Unix socket's peer has no address
+    fn address(self) -> Option<SocketAddr> {
+        match self {
+            Self::Address(address) => Some(address),
+            #[cfg(unix)]
+            Self::UnixSocket => None,
+        }
+    }
+}
+
+impl fmt::Display for Peer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Address(address) => address.fmt(formatter),
+            #[cfg(unix)]
+            Self::UnixSocket => formatter.write_str("unix"),
+        }
+    }
+}
+
 // the two ends of the connection a request came on, put in its extensions by the server
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Connection {
-    pub(crate) client: SocketAddr,
-    pub(crate) server: SocketAddr,
+    pub(crate) client: Peer,
+    // None for a Unix socket, whose path is no host to put in a URL
+    pub(crate) server: Option<SocketAddr>,
     pub(crate) scheme: Scheme,
 }
 
 impl Connection {
     pub(crate) fn new(client: SocketAddr, server: SocketAddr) -> Self {
         Self {
-            client,
-            server,
+            client: Peer::Address(client),
+            server: Some(server),
+            scheme: Scheme::Http,
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn unix_socket() -> Self {
+        Self {
+            client: Peer::UnixSocket,
+            server: None,
             scheme: Scheme::Http,
         }
     }
@@ -84,7 +125,9 @@ impl Connection {
 ///
 /// It is the peer of the connection, or `127.0.0.1:50000` for a request sent in process, as
 /// by a test client. Behind a [trusted proxy](TrustedProxies), it is the address the proxy
-/// names in `X-Forwarded-For`. `None` for a request no server received, such as one built in a test.
+/// names in `X-Forwarded-For`. `None` for a request no server received, such as one built in a
+/// test, and for one that came through a Unix socket, whose peer has no address, unless a
+/// proxy trusted there with `TrustedProxies::with_unix_socket` names the client.
 ///
 /// ```
 /// use thermite_core::client_address;
@@ -97,7 +140,7 @@ pub fn client_address<Body>(request: &http::Request<Body>) -> Option<SocketAddr>
     request
         .extensions()
         .get::<Connection>()
-        .map(|connection| connection.client)
+        .and_then(|connection| connection.client.address())
 }
 
 /// The scheme the client used, like Starlette's `request.url.scheme`: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
@@ -151,7 +194,7 @@ pub fn root_path<Body>(request: &http::Request<Body>) -> &str {
 ///
 /// Without a `Host` header, or with one that is not a host and port, the server's own address
 /// stands in for it, without the port when it is the scheme's default, 80 or 443, as Starlette
-/// does; with neither, `localhost`.
+/// does; with neither, as on a Unix socket, `localhost`.
 ///
 /// ```
 /// use thermite_core::base_url;
@@ -221,7 +264,7 @@ pub(crate) fn host<Body>(request: &http::Request<Body>) -> Option<Cow<'_, str>> 
     }
     let connection = request.extensions().get::<Connection>()?;
     // to_string brackets an IPv6 address, which the URL needs with or without the port
-    let server = connection.server.to_string();
+    let server = connection.server?.to_string();
     let default_port = format!(":{}", connection.scheme.default_port());
     Some(Cow::Owned(match server.strip_suffix(&default_port) {
         Some(without_port) => without_port.to_owned(),
@@ -251,6 +294,21 @@ mod tests {
         let request = received(None, IN_PROCESS_SERVER);
 
         assert_eq!(client_address(&request), Some(IN_PROCESS_CLIENT));
+        assert_eq!(
+            Peer::Address(IN_PROCESS_CLIENT).to_string(),
+            "127.0.0.1:50000"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_socket_names_no_client_and_no_host() {
+        let mut request = http::Request::new(());
+        Connection::unix_socket().add_to(&mut request);
+
+        assert_eq!(client_address(&request), None);
+        assert_eq!(base_url(&request), "http://localhost/");
+        assert_eq!(Peer::UnixSocket.to_string(), "unix");
     }
 
     #[test]

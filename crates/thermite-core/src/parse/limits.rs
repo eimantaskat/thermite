@@ -6,6 +6,11 @@ const DEFAULT_FILE_LIMIT: usize = 1000;
 const DEFAULT_FIELD_SIZE_LIMIT: usize = 1024 * 1024;
 #[cfg(feature = "multipart")]
 const DEFAULT_FILE_SIZE_LIMIT: usize = 1024 * 1024;
+// Starlette's spool size for an UploadFile, here for all the files of a form
+#[cfg(feature = "multipart")]
+const DEFAULT_FILE_MEMORY_LIMIT: usize = 1024 * 1024;
+#[cfg(feature = "multipart")]
+const DEFAULT_PART_HEADER_SIZE_LIMIT: usize = 16 * 1024;
 const DEFAULT_ERROR_LIMIT: usize = 100;
 const DEFAULT_ERROR_INPUT_SIZE_LIMIT: usize = 1024;
 
@@ -38,8 +43,31 @@ pub struct InputLimits {
     field_size: Option<usize>,
     #[cfg(feature = "multipart")]
     file_size: Option<usize>,
+    #[cfg(feature = "multipart")]
+    file_memory: Setting,
+    #[cfg(feature = "multipart")]
+    part_header_size: Option<usize>,
     errors: Option<usize>,
     error_input_size: Option<usize>,
+}
+
+// a limit that `None` turns off, told apart from one left unset
+#[cfg(feature = "multipart")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+enum Setting {
+    #[default]
+    Unset,
+    Set(Option<usize>),
+}
+
+#[cfg(feature = "multipart")]
+impl Setting {
+    const fn or(self, outer: Self) -> Self {
+        match self {
+            Self::Set(_) => self,
+            Self::Unset => outer,
+        }
+    }
 }
 
 impl InputLimits {
@@ -65,6 +93,10 @@ impl InputLimits {
             field_size: either(self.field_size, outer.field_size),
             #[cfg(feature = "multipart")]
             file_size: either(self.file_size, outer.file_size),
+            #[cfg(feature = "multipart")]
+            file_memory: self.file_memory.or(outer.file_memory),
+            #[cfg(feature = "multipart")]
+            part_header_size: either(self.part_header_size, outer.part_header_size),
             errors: either(self.errors, outer.errors),
             error_input_size: either(self.error_input_size, outer.error_input_size),
         }
@@ -106,6 +138,30 @@ impl InputLimits {
     #[must_use]
     pub const fn with_file_size_limit(mut self, bytes: usize) -> Self {
         self.file_size = Some(bytes);
+        self
+    }
+
+    /// The most bytes of the files of a multipart form kept in memory, all of them together, 1 MiB by default.
+    ///
+    /// A file that would go past it is written to a temporary file instead, for a route that
+    /// takes files; a file sent to a route that takes none answers 413. `None` keeps every file
+    /// in memory, bounded only by the other limits. Text fields don't count against it: like
+    /// an urlencoded form's, they are bounded by the field count and size limits.
+    #[cfg(feature = "multipart")]
+    #[must_use]
+    pub fn with_file_memory_limit(mut self, bytes: impl Into<Option<usize>>) -> Self {
+        self.file_memory = Setting::Set(bytes.into());
+        self
+    }
+
+    /// The most bytes of a multipart body read before a part's content, 16 KiB by default: the preamble before the first part, or a part's boundary line and headers.
+    ///
+    /// A body that sends more without a part's content answers 413, so the parser never holds
+    /// or searches more than this while it looks for where a part starts.
+    #[cfg(feature = "multipart")]
+    #[must_use]
+    pub const fn with_part_header_size_limit(mut self, bytes: usize) -> Self {
+        self.part_header_size = Some(bytes);
         self
     }
 
@@ -163,6 +219,23 @@ impl InputLimits {
     #[must_use]
     pub const fn file_size_limit(&self) -> usize {
         set_or(self.file_size, DEFAULT_FILE_SIZE_LIMIT)
+    }
+
+    /// The most bytes of the files of a multipart form kept in memory, or `None` for no limit.
+    #[cfg(feature = "multipart")]
+    #[must_use]
+    pub const fn file_memory_limit(&self) -> Option<usize> {
+        match self.file_memory {
+            Setting::Set(bytes) => bytes,
+            Setting::Unset => Some(DEFAULT_FILE_MEMORY_LIMIT),
+        }
+    }
+
+    /// The most bytes of a multipart body read before a part's content.
+    #[cfg(feature = "multipart")]
+    #[must_use]
+    pub const fn part_header_size_limit(&self) -> usize {
+        set_or(self.part_header_size, DEFAULT_PART_HEADER_SIZE_LIMIT)
     }
 
     /// The most errors a 422 lists.
@@ -288,6 +361,42 @@ mod tests {
             InputLimits::default().or(inner).file_size_limit(),
             1024 * 1024
         );
+    }
+
+    #[cfg(feature = "multipart")]
+    #[test]
+    fn reads_16_kib_before_a_part_unless_set_and_takes_it_from_the_outer_set() {
+        let outer = InputLimits::default().with_part_header_size_limit(100);
+
+        assert_eq!(InputLimits::default().part_header_size_limit(), 16 * 1024);
+        assert_eq!(
+            InputLimits::default().or(outer).part_header_size_limit(),
+            100
+        );
+        assert_eq!(
+            InputLimits::default()
+                .with_part_header_size_limit(5)
+                .or(outer)
+                .part_header_size_limit(),
+            5
+        );
+    }
+
+    #[cfg(feature = "multipart")]
+    #[test]
+    fn keeps_a_mebibyte_of_a_forms_files_in_memory_unless_turned_off_explicitly() {
+        let off = InputLimits::default().with_file_memory_limit(None);
+        let small = InputLimits::default().with_file_memory_limit(10);
+
+        assert_eq!(
+            InputLimits::default().file_memory_limit(),
+            Some(1024 * 1024)
+        );
+        assert_eq!(small.file_memory_limit(), Some(10));
+        assert_eq!(off.file_memory_limit(), None);
+        assert_eq!(off.or(small).file_memory_limit(), None);
+        assert_eq!(InputLimits::default().or(off).file_memory_limit(), None);
+        assert_eq!(small.or(off).file_memory_limit(), Some(10));
     }
 
     #[test]

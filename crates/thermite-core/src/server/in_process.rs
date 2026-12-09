@@ -5,14 +5,17 @@ use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
 use http::uri::{Parts, PathAndQuery, Scheme as UriScheme};
 use http::{HeaderValue, Method, Uri};
 
+use super::ServerError;
 use super::panic::call_catching_panics;
 use super::settings::DEFAULT_BODY_LIMIT;
-use super::{ServerError, content_too_large};
 use crate::background::take_background_tasks;
 use crate::body::{Body, BodyError};
 use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath, Scheme};
 use crate::handler::{Request, RequestHandler, Response};
-use crate::response::allows_body;
+use crate::request_body::BodyRefusal;
+#[cfg(feature = "multipart")]
+use crate::request_body::{BodyChunks, UnreadBody};
+use crate::response::{allows_body, body_refused};
 
 mod streamed;
 #[cfg(feature = "websocket")]
@@ -21,6 +24,10 @@ mod websocket;
 use streamed::Streamed;
 #[cfg(feature = "websocket")]
 pub use websocket::{InProcessWebSocket, WebSocketHandshake};
+
+// how much of a body read as it arrives each piece holds
+#[cfg(feature = "multipart")]
+const CHUNK_SIZE: usize = 8 * 1024;
 
 /// Answers requests as the [`Server`](crate::Server) does, without a socket, so tests can call a handler directly.
 ///
@@ -116,10 +123,22 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
             root_path.add_to(&mut request);
         }
         let (head, body) = request.into_parts();
-        let body_limit = self.handler.body_limit(&head).unwrap_or(self.body_limit);
-        if body.len() > body_limit {
-            return content_too_large();
+        let reading = self.handler.body_reading(&head);
+        if body.len() > reading.limit().unwrap_or(self.body_limit) {
+            return body_refused(BodyRefusal::TooLarge);
         }
+        // handed out in small pieces, as a body arrives from a socket
+        #[cfg(feature = "multipart")]
+        let (head, body) = if reading.is_streamed() && !body.is_empty() {
+            let mut head = head;
+            UnreadBody::add_to(
+                BodyChunks::from_bytes(body, CHUNK_SIZE),
+                &mut head.extensions,
+            );
+            (head, Bytes::new())
+        } else {
+            (head, body)
+        };
         let request = Request::from_parts(head, body);
         match self.panics {
             Panics::Reach => self.handler.call(request).await,

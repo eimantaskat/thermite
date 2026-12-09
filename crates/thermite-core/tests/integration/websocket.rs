@@ -462,9 +462,14 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
         ""
     };
     let limits = if cfg!(feature = "multipart") {
-        "query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None"
+        "query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, file_memory: Unset, part_header_size: None"
     } else {
         "query_parameters: None, form_fields: None, field_size: None"
+    };
+    let forms = if cfg!(feature = "multipart") {
+        ", forms: Forms { uploads: Uploads { directory: None, disk: DiskUsage { limit: Some(1073741824), used: 0 }, .. }, read: false, take_files: false }"
+    } else {
+        ""
     };
     assert_eq!(
         format!("{router:?}"),
@@ -474,7 +479,7 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
              message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, \
              unread_timeout: Unset }}, \
              websocket_origins: WebSocketOrigins(Only {{ same_origin: Allowed, listed: [] }}), \
-             has_body_limits: false }}"
+             has_body_limits: false{forms} }}"
         )
     );
     let server = InProcessServer::start(router).await?;

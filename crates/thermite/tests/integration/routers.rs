@@ -146,7 +146,7 @@ fn debug_output_shows_prefix_tags_and_routes() {
             .route(Method::PUT, "/{item_id}", read_item);
 
     let files = if cfg!(feature = "multipart") {
-        "files: None, field_size: None, file_size: None"
+        "files: None, field_size: None, file_size: None, file_memory: Unset, part_header_size: None"
     } else {
         "field_size: None"
     };

@@ -26,7 +26,7 @@ fn describe(file: &UploadFile) -> Value {
         "filename": file.filename(),
         "content_type": file.content_type(),
         "size": file.size(),
-        "content": String::from_utf8_lossy(file.content()),
+        "content": file.in_memory().map(|content| String::from_utf8_lossy(content)),
     })
 }
 
@@ -225,8 +225,8 @@ async fn an_upload_gives_its_part_headers_and_its_content() -> TestResult {
         let disposition = avatar.image.headers()["content-disposition"]
             .to_str()
             .map(str::to_owned);
-        let content = avatar.image.into_content();
-        Json(json!({"disposition": disposition.ok(), "content": content.len()}))
+        let content = avatar.image.bytes().await.map(|content| content.len());
+        Json(json!({"disposition": disposition.ok(), "content": content.ok()}))
     })?;
     let client = TestClient::start(app).await?;
     let form = TestMultipart::new().file("image", "me.png", "image/png", vec![1, 2, 3]);

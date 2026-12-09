@@ -2,7 +2,11 @@
 use std::error::Error;
 
 use serde::{Deserialize, Serialize};
-use thermite::{App, Form, InputLimits, Json, Model, RouteError, Server, UploadFile, post, routes};
+use thermite::{
+    App, Form, HttpError, InputLimits, Json, Model, RouteError, Server, StatusCode, UploadFile,
+    post, routes,
+};
+use tokio::io::{AsyncBufReadExt, BufReader};
 // ANCHOR_END: imports
 
 // ANCHOR: upload
@@ -66,7 +70,7 @@ async fn create_report(Form(report): Form<Report>) -> Json<Received> {
 
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![upload, create_report, upload_video])
+    App::new().routes(routes![upload, create_report, upload_video, count_lines])
 }
 
 #[tokio::main]
@@ -89,6 +93,28 @@ async fn upload_video(Form(upload): Form<Upload>) -> Json<Uploaded> {
     Json(Uploaded::of(&upload.file))
 }
 // ANCHOR_END: limits
+
+// ANCHOR: read
+#[post(
+    "/lines",
+    body_limit = LARGEST_VIDEO + 64 * 1024,
+    input_limits = InputLimits::default().with_file_size_limit(LARGEST_VIDEO)
+)]
+async fn count_lines(Form(upload): Form<Upload>) -> Result<String, HttpError> {
+    let unreadable = |_| {
+        HttpError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The file could not be read",
+        )
+    };
+    let mut lines = BufReader::new(upload.file.reader()).split(b'\n');
+    let mut count = 0;
+    while lines.next_segment().await.map_err(unreadable)?.is_some() {
+        count += 1;
+    }
+    Ok(count.to_string())
+}
+// ANCHOR_END: read
 
 // ANCHOR: test
 #[cfg(test)]
@@ -180,6 +206,19 @@ mod shown_tests {
             r#"{"detail":"File exceeded maximum size of 51200KB."}"#
         );
         assert_eq!(past_body.text()?, r#"{"detail":"Content Too Large"}"#);
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reads_a_file_kept_on_disk_a_piece_at_a_time() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?;
+        let lines = "a line\n".repeat(300_000);
+        let form = TestMultipart::new().file("file", "log.txt", "text/plain", lines);
+
+        let response = client.post("/lines").multipart(&form).send().await?;
+
+        assert_eq!(response.text()?, "300000");
         client.stop().await;
         Ok(())
     }

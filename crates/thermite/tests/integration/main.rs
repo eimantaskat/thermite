@@ -20,6 +20,8 @@ mod forms;
 #[cfg(feature = "gzip")]
 mod gzip;
 mod input_limits;
+#[cfg(feature = "multipart")]
+mod large_uploads;
 mod middleware;
 mod multipart_feature;
 #[cfg(feature = "openapi")]

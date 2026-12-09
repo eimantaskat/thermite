@@ -99,7 +99,9 @@ impl RequestInfo {
     /// The address of the client, like Starlette's `request.client`.
     ///
     /// A `TestClient` reports `127.0.0.1:50000`, and behind a [trusted proxy](crate::TrustedProxies)
-    /// it is the address the proxy names. `None` when no server received the request.
+    /// it is the address the proxy names. `None` when no server received the request, and for
+    /// a request through a Unix socket, whose peer has no address, unless a proxy trusted there
+    /// names the client.
     #[must_use]
     pub fn client(&self) -> Option<SocketAddr> {
         client_address(&self.0)

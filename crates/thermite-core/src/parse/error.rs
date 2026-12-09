@@ -28,6 +28,12 @@ pub(crate) enum InputError {
     #[cfg(feature = "multipart")]
     #[error("File exceeded maximum size of {}.", Size(*.0))]
     FileTooLarge(usize),
+    #[cfg(feature = "multipart")]
+    #[error("Files exceeded maximum size in memory of {}.", Size(*.0))]
+    FilesTooLarge(usize),
+    #[cfg(feature = "multipart")]
+    #[error("Part headers exceeded maximum size of {}.", Size(*.0))]
+    PartHeadersTooLarge(usize),
     #[error("The {0} header must be sent only once.")]
     RepeatedHeader(&'static str),
     #[error("Invalid percent escape in the {0}.")]
@@ -43,7 +49,9 @@ impl InputError {
         match self {
             Self::FieldTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             #[cfg(feature = "multipart")]
-            Self::FileTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::FileTooLarge(_) | Self::FilesTooLarge(_) | Self::PartHeadersTooLarge(_) => {
+                StatusCode::PAYLOAD_TOO_LARGE
+            }
             Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             _ => StatusCode::BAD_REQUEST,
         }
@@ -139,6 +147,16 @@ mod tests {
             InputError::FileTooLarge(1500).to_string(),
             "File exceeded maximum size of 1500 bytes."
         );
+        #[cfg(feature = "multipart")]
+        assert_eq!(
+            InputError::FilesTooLarge(1024 * 1024).to_string(),
+            "Files exceeded maximum size in memory of 1024KB."
+        );
+        #[cfg(feature = "multipart")]
+        assert_eq!(
+            InputError::PartHeadersTooLarge(16 * 1024).to_string(),
+            "Part headers exceeded maximum size of 16KB."
+        );
     }
 
     #[test]
@@ -150,6 +168,16 @@ mod tests {
         #[cfg(feature = "multipart")]
         assert_eq!(
             InputError::FileTooLarge(1).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        #[cfg(feature = "multipart")]
+        assert_eq!(
+            InputError::FilesTooLarge(1).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        #[cfg(feature = "multipart")]
+        assert_eq!(
+            InputError::PartHeadersTooLarge(1).status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
         for error in [

@@ -3,6 +3,7 @@ mod error;
 mod idle;
 #[cfg(feature = "test-client")]
 mod in_process;
+mod listener;
 mod panic;
 mod response_body;
 mod settings;
@@ -13,31 +14,40 @@ use std::convert::Infallible;
 use std::fmt::Display;
 use std::future::{Future, pending};
 use std::net::SocketAddr;
+#[cfg(unix)]
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::CONNECTION;
-use http::{HeaderValue, StatusCode};
+#[cfg(feature = "multipart")]
+use futures_util::StreamExt;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Body, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
-use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, ToSocketAddrs};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinSet};
 
 use crate::background::{Task, take_background_tasks};
 use crate::connection::{Connection, RootPath, TrustedProxies};
 use crate::handler::{RequestHandler, Response};
-use crate::http_error::HttpError;
+use crate::request_body::BodyRefusal;
+#[cfg(feature = "multipart")]
+use crate::request_body::{BodyChunks, UnreadBody};
+use crate::response::{body_refused, service_unavailable};
 use crate::shutdown::Shutdown;
 #[cfg(feature = "websocket")]
 use crate::websocket::{Session, take_session};
 use access::AccessLog;
 use idle::{ConnectionPhase, TimedStream};
+#[cfg(unix)]
+use listener::UnixSocket;
+use listener::{Accepted, Listener};
 use panic::call_catching_panics;
 #[cfg(feature = "websocket")]
 use panic::run_session_catching_panics;
@@ -53,11 +63,15 @@ pub use in_process::InProcessServer;
 pub use in_process::{InProcessWebSocket, WebSocketHandshake};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
+// only the server's own user may connect until a mode is given
+#[cfg(unix)]
+const DEFAULT_SOCKET_PERMISSIONS: u32 = 0o600;
 
 /// An HTTP/1.1 server, in the place uvicorn takes for FastAPI.
 ///
 /// It serves any [`RequestHandler`], such as an app, and logs each request at the
-/// `info` level of `tracing`.
+/// `info` level of `tracing`. It listens on a TCP address, or on Unix systems on a Unix
+/// socket, like uvicorn's `--uds`.
 ///
 /// ```no_run
 /// use std::time::Duration;
@@ -75,7 +89,7 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 /// ```
 #[derive(Debug)]
 pub struct Server {
-    listener: TcpListener,
+    listener: Listener,
     settings: Settings,
     requests: RequestSettings,
 }
@@ -101,7 +115,7 @@ impl Server {
                 address: shown_address,
                 source,
             })?;
-        Ok(Self::on(listener))
+        Ok(Self::on(Listener::Tcp(listener)))
     }
 
     /// Serves on a listener made elsewhere, such as one shared between processes.
@@ -115,10 +129,89 @@ impl Server {
             .set_nonblocking(true)
             .map_err(ServerError::Listener)?;
         let listener = TcpListener::from_std(listener).map_err(ServerError::Listener)?;
-        Ok(Self::on(listener))
+        Ok(Self::on(Listener::Tcp(listener)))
     }
 
-    fn on(listener: TcpListener) -> Self {
+    /// Listens on a Unix socket made at `path`, like uvicorn's `--uds`, for a proxy on the same machine such as nginx.
+    ///
+    /// Nothing may exist at `path` yet, not even a socket an earlier server left behind, so a
+    /// server never takes the place of another that is still running; remove a stale file
+    /// before starting. A relative path is made absolute against the working directory as it
+    /// binds. Only the server's own user may connect, as the socket gets the permissions
+    /// `0o600`; [`bind_unix_with_permissions`](Self::bind_unix_with_permissions) opens it to
+    /// a group, such as one the proxy's user is in.
+    ///
+    /// The server removes the file when it stops or is dropped, unless something else has
+    /// taken its place; only a process that is killed leaves it behind. The socket's peers
+    /// have no address: [`client_address`](crate::client_address) is `None` for their
+    /// requests, and the headers of a proxy are believed only once
+    /// [`TrustedProxies::with_unix_socket`] says so.
+    ///
+    /// ```no_run
+    /// use thermite_core::{Request, Response, Server, ServerError};
+    ///
+    /// # async fn serve() -> Result<(), ServerError> {
+    /// Server::bind_unix("/run/app/app.sock")
+    ///     .await?
+    ///     .serve(|_request: Request| async { Response::new("Hello".into()) })
+    ///     .await
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Bind`] when the socket cannot be made, such as when something
+    /// exists at `path`, its directory doesn't, or the path is too long for a socket.
+    #[cfg(unix)]
+    pub async fn bind_unix(path: impl AsRef<Path>) -> Result<Self, ServerError> {
+        Self::bind_unix_with_permissions(path, DEFAULT_SOCKET_PERMISSIONS).await
+    }
+
+    /// Listens on a Unix socket made at `path`, as [`bind_unix`](Self::bind_unix) does, with the permissions `mode` in place of `0o600`.
+    ///
+    /// Connecting takes write permission on the socket, so `0o660` lets in the users of the
+    /// socket's group, which is the server's own group, or the directory's when the directory
+    /// has the setgid bit.
+    ///
+    /// ```no_run
+    /// use thermite_core::{Request, Response, Server, ServerError};
+    ///
+    /// # async fn serve() -> Result<(), ServerError> {
+    /// Server::bind_unix_with_permissions("/run/app/app.sock", 0o660)
+    ///     .await?
+    ///     .serve(|_request: Request| async { Response::new("Hello".into()) })
+    ///     .await
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::SocketPermissions`] for a mode with bits outside `0o777`, before
+    /// anything is made, and [`ServerError::Bind`] as [`bind_unix`](Self::bind_unix) does.
+    #[cfg(unix)]
+    pub async fn bind_unix_with_permissions(
+        path: impl AsRef<Path>,
+        mode: u32,
+    ) -> Result<Self, ServerError> {
+        let socket = UnixSocket::bind(path.as_ref(), mode).await?;
+        Ok(Self::on(Listener::Unix(socket)))
+    }
+
+    /// Serves on a Unix socket listener made elsewhere, such as one handed over by systemd; its file is left to what made it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::Listener`] when the listener cannot be made non-blocking or handed to tokio.
+    #[cfg(unix)]
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)] // tokio panics outside a runtime, which being async rules out
+    pub async fn from_std_unix(
+        listener: std::os::unix::net::UnixListener,
+    ) -> Result<Self, ServerError> {
+        let socket = UnixSocket::from_std(listener)?;
+        Ok(Self::on(Listener::Unix(socket)))
+    }
+
+    fn on(listener: Listener) -> Self {
         Self {
             listener,
             settings: Settings::default(),
@@ -188,7 +281,7 @@ impl Server {
     /// The largest request body in bytes for a request whose handler sets no other limit, 2 MiB by default; a longer one is answered with 413.
     ///
     /// A handler can set another limit for a request from its head through
-    /// [`RequestHandler::body_limit`], as a [`Router`](crate::Router) does for a route with
+    /// [`RequestHandler::body_reading`], as a [`Router`](crate::Router) does for a route with
     /// [its own](crate::RouteDescription::with_body_limit). A larger limit may also need a longer
     /// [body read timeout](Self::with_body_read_timeout), which holds for every request.
     #[must_use]
@@ -273,19 +366,31 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns [`ServerError::LocalAddress`] when the system cannot report it.
+    /// Returns [`ServerError::LocalAddress`] when the system cannot report it, or for a server
+    /// on a Unix socket, which has no address.
     pub fn local_address(&self) -> Result<SocketAddr, ServerError> {
-        self.listener
-            .local_addr()
-            .map_err(ServerError::LocalAddress)
+        self.listener.local_address()
+    }
+
+    /// The path of the Unix socket the server listens on; `None` for a server on a TCP address, or on a socket without a path.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn local_path(&self) -> Option<&Path> {
+        match &self.listener {
+            Listener::Unix(socket) => socket.path(),
+            Listener::Tcp(_) => None,
+        }
     }
 
     /// Serves `handler` until the process ends.
     ///
+    /// A Unix socket's file stays behind when the process is killed, as after a crash.
+    ///
     /// # Errors
     ///
     /// Returns [`ServerError::TimeoutOutOfRange`] or [`ServerError::LimitOutOfRange`] for a
-    /// setting out of range, before the handler starts, and [`ServerError::Startup`] when the
+    /// setting out of range, or a `ServerError` naming trusted proxies that no peer of the
+    /// listener can be, before the handler starts, and [`ServerError::Startup`] when the
     /// handler fails to start.
     pub async fn serve(self, handler: impl RequestHandler) -> Result<(), ServerError> {
         self.serve_with_shutdown(handler, pending::<()>).await
@@ -295,20 +400,28 @@ impl Server {
     ///
     /// The server stops accepting connections, lets requests in progress finish within the
     /// shutdown timeout, and WebSockets (with the `websocket` feature) close with 1012. As in
-    /// uvicorn, a second shutdown request skips what is left of the wait.
+    /// uvicorn, a second shutdown request skips what is left of the wait. The file of a Unix
+    /// socket from `bind_unix`, on Unix systems, is removed as the server stops accepting.
     ///
     /// # Errors
     ///
     /// Returns [`ServerError::TimeoutOutOfRange`] or [`ServerError::LimitOutOfRange`] for a
-    /// setting out of range, before the handler starts, and [`ServerError::Startup`] when the
+    /// setting out of range, or a `ServerError` naming trusted proxies that no peer of the
+    /// listener can be, before the handler starts, and [`ServerError::Startup`] when the
     /// handler fails to start.
     pub async fn serve_with_shutdown<Requested: Future<Output = ()>>(
         self,
         handler: impl RequestHandler,
         mut shutdown_requested: impl FnMut() -> Requested,
     ) -> Result<(), ServerError> {
-        self.settings.check()?;
-        handler.startup().await.map_err(ServerError::Startup)?;
+        if let Err(error) = self.check() {
+            self.listener.close().await;
+            return Err(error);
+        }
+        if let Err(error) = handler.startup().await {
+            self.listener.close().await;
+            return Err(ServerError::Startup(error));
+        }
         let serving = Serving {
             builder: http1_builder(&self.settings),
             handler: Arc::new(handler),
@@ -328,14 +441,19 @@ impl Server {
             };
             tokio::select! {
                 (slot, accepted) = accepting => match accepted {
-                    Ok((stream, peer_address)) => {
-                        // a second write before a read waits about 40 ms for the delayed ack on Linux
-                        if let Err(error) = stream.set_nodelay(true) {
-                            tracing::debug!(%error, "failed to turn off Nagle's algorithm");
-                        }
+                    Ok(Accepted::Tcp(stream, connection)) => {
                         connections.spawn(serving.connection(
                             stream,
-                            peer_address,
+                            connection,
+                            Shutdown::new(stopped.clone()),
+                            slot,
+                        ));
+                    }
+                    #[cfg(unix)]
+                    Ok(Accepted::Unix(stream, connection)) => {
+                        connections.spawn(serving.connection(
+                            stream,
+                            connection,
                             Shutdown::new(stopped.clone()),
                             slot,
                         ));
@@ -354,9 +472,9 @@ impl Server {
             }
         }
 
-        drop(self.listener);
         // connections finish the request they are on, and WebSockets close with 1012
         stopping.send_replace(true);
+        self.listener.close().await;
         let stopping = async {
             // a connection still runs the background tasks of its responses
             let finishing = async {
@@ -386,6 +504,15 @@ impl Server {
     }
 }
 
+impl Server {
+    fn check(&self) -> Result<(), ServerError> {
+        self.settings.check()?;
+        #[cfg(unix)]
+        self.listener.check_trust(&self.requests.trusted_proxies)?;
+        Ok(())
+    }
+}
+
 // hyper's own header read timeout also runs while a connection waits for its next request, so TimedStream times both
 fn http1_builder(settings: &Settings) -> http1::Builder {
     let mut builder = http1::Builder::new();
@@ -404,20 +531,16 @@ struct Serving<Handler> {
 }
 
 impl<Handler: RequestHandler> Serving<Handler> {
-    fn connection(
+    fn connection<Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         &self,
-        stream: TcpStream,
-        peer_address: SocketAddr,
+        stream: Stream,
+        accepted: Connection,
         shutdown: Shutdown,
         slot: Slot,
     ) -> impl Future<Output = ()> + Send + 'static {
         let (sent, mut received) = mpsc::unbounded_channel::<Task>();
         #[cfg(feature = "websocket")]
         let session_shutdown = shutdown.clone();
-        // fails only for a socket already closed, which sends no request to read it
-        let server_address = stream
-            .local_addr()
-            .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
         let phase = ConnectionPhase::new();
         let stream = TimedStream::new(stream, phase.clone(), self.settings.idle);
         let handler = Arc::clone(&self.handler);
@@ -433,7 +556,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
             #[cfg(feature = "websocket")]
             let shutdown = session_shutdown.clone();
             let phase = phase.clone();
-            let mut connection = Connection::new(peer_address, server_address);
+            let mut connection = accepted;
             settings
                 .trusted_proxies
                 .apply(&mut connection, request.headers());
@@ -482,7 +605,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
                 }
             };
             if let Err(error) = finished {
-                tracing::debug!(%error, %peer_address, "connection ended with an error");
+                tracing::debug!(%error, peer = %accepted.client, "connection ended with an error");
             }
         };
         // one response's tasks run in order, beside those of the others and the WebSockets; dropping the set aborts them
@@ -542,47 +665,68 @@ async fn handle_request(
     limits: RequestLimits,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let body_limit = handler.body_limit(&parts).unwrap_or(limits.body);
-    let body = match read_body(body, body_limit, limits.body_read_timeout).await {
+    let reading = handler.body_reading(&parts);
+    let limit = reading.limit().unwrap_or(limits.body);
+    #[cfg(feature = "multipart")]
+    if reading.is_streamed() {
+        return answer_streamed(handler, parts, body, limit, limits).await;
+    }
+    let body = match read_body(body, limit, limits.body_read_timeout).await {
         Ok(body) => body,
-        Err(refusal) => return refusal.into_response(),
+        Err(refusal) => return body_refused(refusal),
     };
     let answering = call_catching_panics(handler, http::Request::from_parts(parts, body));
     match limits.request_timeout {
         None => answering.await,
         Some(timeout) => tokio::time::timeout(timeout, answering)
             .await
-            .unwrap_or_else(|_| {
-                tracing::warn!(?timeout, "the app took longer than the request timeout");
-                HttpError::new(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")
-                    .into_response()
-            }),
+            .unwrap_or_else(|_| timed_out(timeout)),
     }
 }
 
-// why a request's body was not read, answered before the app sees the request
-enum BodyRefusal {
-    TooLarge,
-    TimedOut,
-    Unreadable,
+// the body left in the request for the router to read as it arrives, and the request timed only once it has ended or its read deadline passed
+#[cfg(feature = "multipart")]
+async fn answer_streamed(
+    handler: &Arc<impl RequestHandler>,
+    mut parts: http::request::Parts,
+    body: Incoming,
+    limit: usize,
+    limits: RequestLimits,
+) -> Response {
+    // a declared length is refused before any of the body is read
+    if body.size_hint().lower() > limit as u64 {
+        return body_refused(BodyRefusal::TooLarge);
+    }
+    let chunks = BodyChunks::new(body.into_data_stream().map(|chunk| {
+        chunk.map_err(|error| {
+            tracing::debug!(%error, "failed to read the request body");
+            BodyRefusal::Unreadable
+        })
+    }));
+    // fixed as the head arrives, so the body's time runs whether or not anything reads it
+    let deadline = limits
+        .body_read_timeout
+        .map(|timeout| tokio::time::Instant::now() + timeout);
+    let (chunks, body_end) = chunks.limited(limit, deadline);
+    UnreadBody::add_to(chunks, &mut parts.extensions);
+    let answering = call_catching_panics(handler, http::Request::from_parts(parts, Bytes::new()));
+    let Some(timeout) = limits.request_timeout else {
+        return answering.await;
+    };
+    let timer = async {
+        body_end.wait().await;
+        tokio::time::sleep(timeout).await;
+    };
+    tokio::select! {
+        biased;
+        response = answering => response,
+        () = timer => timed_out(timeout),
+    }
 }
 
-impl BodyRefusal {
-    fn into_response(self) -> Response {
-        match self {
-            Self::TooLarge => content_too_large(),
-            Self::TimedOut => {
-                let mut response =
-                    HttpError::new(StatusCode::REQUEST_TIMEOUT, "Request Timeout").into_response();
-                // the rest of the body may still be on its way, so the connection can't carry another request
-                response
-                    .headers_mut()
-                    .insert(CONNECTION, HeaderValue::from_static("close"));
-                response
-            }
-            Self::Unreadable => status_response(StatusCode::BAD_REQUEST),
-        }
-    }
+fn timed_out(timeout: Duration) -> Response {
+    tracing::warn!(?timeout, "the app took longer than the request timeout");
+    service_unavailable()
 }
 
 async fn read_body(
@@ -613,14 +757,4 @@ async fn read_body(
             Err(BodyRefusal::Unreadable)
         }
     }
-}
-
-fn content_too_large() -> Response {
-    HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "Content Too Large").into_response()
-}
-
-fn status_response(status: StatusCode) -> Response {
-    let mut response = Response::default();
-    *response.status_mut() = status;
-    response
 }

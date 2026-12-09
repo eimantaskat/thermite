@@ -4,7 +4,12 @@
 mod endpoints;
 mod features;
 mod support;
+#[cfg(feature = "multipart")]
+mod uploads;
 
 use criterion::criterion_main;
 
+#[cfg(feature = "multipart")]
+criterion_main!(endpoints::benches, features::benches, uploads::benches);
+#[cfg(not(feature = "multipart"))]
 criterion_main!(endpoints::benches, features::benches);

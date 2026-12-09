@@ -94,7 +94,7 @@ An extractor is a type that implements the `FromRequest` trait, as `RequestInfo`
 `from_request` gets the `Request` and builds the value, or fails with its `Rejection`, which the client gets as the answer.
 Reading a header can't fail here, so the rejection is `Infallible`, a type with no values, which tells the compiler the `Err` never happens.
 
-`Request` is `http::Request<Bytes>`, the `http` crate's request with its body already read, so an extractor sees `request.body()` too.
+`Request` is `http::Request<Bytes>`, the `http` crate's request with its body already read, so an extractor sees `request.body()` too, except for a multipart form, which the router reads as it arrives and hands over as the form's values and files, leaving `request.body()` empty.
 The second argument, `&Arguments`, holds the path, query, header and cookie values the route declared, already validated; an extractor that reads only the request ignores it with `_`.
 
 `cargo run -p docs_src --bin using_request_directly` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).

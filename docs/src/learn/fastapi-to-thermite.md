@@ -75,6 +75,7 @@ What changes on the way:
 | `uvicorn --workers 4` | Nothing to set: one process runs a thread per core, [Concurrency and async](concurrency.md) |
 | `uvicorn --root-path /api/v1`, `TestClient(app, root_path=...)` | `Server::with_root_path("/api/v1")`, `TestClient::with_root_path(...)`, [Behind a proxy](../advanced/behind-a-proxy.md) |
 | `uvicorn --forwarded-allow-ips` | `Server::with_trusted_proxies(TrustedProxies::new([...])?)`, off by default |
+| `uvicorn --uds /run/app/app.sock` | `Server::bind_unix("/run/app/app.sock").await?`, on Unix systems; a file already at the path is refused, and the socket is `0o600` unless `bind_unix_with_permissions` gives another mode, [A Unix socket](../advanced/server-settings.md#a-unix-socket) |
 | `servers=[{"url": ..., "description": ...}]`, `root_path_in_servers=False` | `.server(ApiServer::new(url).description(...))`, `.without_root_path_in_servers()` |
 
 ## Requests
@@ -95,6 +96,8 @@ What changes on the way:
 | `Header()`, `Cookie()` | `Header<T>`, `Cookie<T>`, [Header and cookie parameters](../tutorial/header-cookie-params.md) |
 | `Form()` | `Form<T>`, [Form data](../tutorial/request-forms.md) |
 | `UploadFile` | `UploadFile` as a field of a `Form<T>` model (needs `multipart`), [Request files](../tutorial/request-files.md) |
+| `await file.read()`, `await file.read(size)`, `await file.seek(offset)` | `file.bytes().await?`, `file.reader()` with tokio's `AsyncReadExt::read` and `AsyncSeekExt::seek`, [Large files](../tutorial/request-files.md#large-files) |
+| `file.file`, a `SpooledTemporaryFile` | `file.in_memory()` while in memory, `file.reader()` wherever it is; there is no path |
 | `request: Request` | `request: RequestInfo`, or a `FromRequest` of your own, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.client`, `request.url_for(...)` | `request.client()`, `request.url_for(name, [(parameter, value)])`, [Using the request directly](../advanced/using-request-directly.md) |
 | `request.url`, `request.url.scheme`, `request.scope["root_path"]` | `request.url()`, `request.scheme()`, `request.root_path()` |
