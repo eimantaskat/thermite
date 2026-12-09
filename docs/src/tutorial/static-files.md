@@ -46,6 +46,7 @@ A path with a file or directory whose name starts with a dot answers 404, whatev
 The name the file system finds counts too: a symbolic link or Windows junction to `.env` inside the directory answers 404, and so does `ENV~1`, the short name Windows may give `.env`.
 With `.follow_symlink(true)`, a link to a file outside the directory answers 404 when a name on the target's real path starts with a dot, such as `/srv/app/.env` or a file under `/home/me/.config`, since a link is no reason to serve what the directory would hide.
 Only the names below the deepest directory the target shares with the served directory count, so a directory under `/home/me/.local` can still link to a file beside it under `/home/me/.local`, and only the target's real path is checked, not the links on the way to it.
+The file sent is the one opened at the real path that was checked, so a link changed in the meantime doesn't change what is sent, and on Unix a file put in place of the one checked answers 404.
 A hard link can't be told apart from its file.
 The check is on the name as written, so `.WELL-KNOWN` answers 404 even where the file system ignores case.
 `.serve_hidden_files(true)` serves them all.
