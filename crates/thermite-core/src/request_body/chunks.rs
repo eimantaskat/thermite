@@ -45,6 +45,17 @@ impl BodyChunks {
     }
 }
 
+impl BodyChunks {
+    // the rest of the body in one piece
+    pub(crate) async fn into_bytes(mut self) -> Result<Bytes, BodyRefusal> {
+        let mut body = bytes::BytesMut::new();
+        while let Some(chunk) = self.next().await {
+            body.extend_from_slice(&chunk?);
+        }
+        Ok(body.freeze())
+    }
+}
+
 impl Stream for BodyChunks {
     type Item = Result<Bytes, BodyRefusal>;
 

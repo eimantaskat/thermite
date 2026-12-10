@@ -13,7 +13,9 @@ pub(crate) use authority::parse_authority;
 pub(crate) use cookie::{parse_cookies, strip};
 pub(crate) use error::{Expected, InputError, TextPart};
 pub(crate) use header::{check_single_headers, decode_latin1};
-pub(crate) use json::parse_json;
+#[cfg(feature = "websocket")]
+pub(crate) use json::check_unique_keys;
+pub(crate) use json::{cut_duplicate_key, parse_json};
 pub use limits::InputLimits;
 #[cfg(feature = "multipart")]
 pub(crate) use multipart::{MultipartError, PartValue, parse_multipart};

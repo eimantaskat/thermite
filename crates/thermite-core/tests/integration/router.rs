@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use bytes::Bytes;
 use http::{Method, StatusCode};
 use thermite_core::{
-    Arguments, InProcessServer, InputLimits, Parameter, Request, Response, RouteDescription,
-    RouteError, RouteHandler, Router, Schema,
+    Arguments, BodyReading, InProcessServer, InputLimits, Parameter, Request, RequestHandler,
+    Response, RouteDescription, RouteError, RouteHandler, Router, Schema,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -562,6 +564,58 @@ async fn answers_400_to_a_path_with_a_bad_escape_or_bad_utf8_before_routing() ->
 }
 
 #[tokio::test]
+async fn answers_400_to_a_raw_non_ascii_byte_in_the_request_target_before_routing() -> TestResult {
+    let server = RunningServer::start(one_route(
+        with_text_parameter(Method::GET, "/items/{name}", "name"),
+        echoing_parameter("name"),
+    )?)
+    .await?;
+
+    let in_path = exchange(&server, "GET /items/caf\u{e9} HTTP/1.1\r\nhost: x\r\n").await?;
+    let unrouted = exchange(&server, "GET /missing/\u{e9} HTTP/1.1\r\nhost: x\r\n").await?;
+    let in_query = exchange(&server, "GET /items/cafe?q=\u{e9} HTTP/1.1\r\nhost: x\r\n").await?;
+    let escaped = exchange(
+        &server,
+        "GET /items/caf%C3%A9?q=%C3%A9 HTTP/1.1\r\nhost: x\r\n",
+    )
+    .await?;
+
+    for response in [&in_path, &unrouted, &in_query] {
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "{response}"
+        );
+        assert!(
+            response.ends_with(r#"{"detail":"Non-ASCII character in the request target."}"#),
+            "{response}"
+        );
+    }
+    assert!(escaped.ends_with("caf\u{e9}"), "{escaped}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_400_to_a_non_ascii_target_in_process_as_on_the_wire() -> TestResult {
+    let server = InProcessServer::start(one_route(
+        described(Method::GET, "/items"),
+        answering("items"),
+    )?)
+    .await?;
+    let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
+
+    let refused = server.send(get("/items?q=\u{e9}")?).await?;
+    let ascii = server.send(get("/items?q=e")?).await?;
+
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body(),
+        r#"{"detail":"Non-ASCII character in the request target."}"#
+    );
+    assert_eq!(ascii.body(), "items");
+    Ok(())
+}
+
+#[tokio::test]
 async fn answers_400_to_a_query_with_a_bad_escape_when_the_route_reads_it() -> TestResult {
     let mut router = Router::new();
     router.route(
@@ -663,4 +717,168 @@ async fn answers_400_to_a_second_content_type_header() -> TestResult {
         r#"{"detail":"The Content-Type header must be sent only once."}"#
     );
     Ok(())
+}
+
+// a middleware sending each request on to `/to/...`, after the server chose the body limit by the path as it arrived
+struct Rewriting(Arc<Router>);
+
+impl RequestHandler for Rewriting {
+    fn call(
+        self: &Arc<Self>,
+        mut request: Request,
+    ) -> impl Future<Output = Response> + Send + 'static {
+        let router = Arc::clone(&self.0);
+        async move {
+            if let Ok(uri) = format!("/to{}", request.uri().path()).parse() {
+                *request.uri_mut() = uri;
+            }
+            router.handle(request).await
+        }
+    }
+
+    fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
+        self.0.body_reading(head)
+    }
+}
+
+// each route at its path, and again under `/to`, where requests are rewritten to
+fn rewriting(pairs: Vec<(RouteDescription, RouteDescription)>) -> Result<Rewriting, RouteError> {
+    let mut router = Router::new();
+    for (arriving, rewritten) in pairs {
+        router.route(arriving, answering("not rewritten"))?;
+        router.route(rewritten, echoing_body())?;
+    }
+    Ok(Rewriting(Arc::new(router)))
+}
+
+fn echoing_body() -> impl RouteHandler {
+    |request: Request, _arguments: Arguments| async move { Response::new(request.body().clone().into()) }
+}
+
+fn post_limited(path: &str, limit: Option<usize>) -> RouteDescription {
+    let description = described(Method::POST, path);
+    match limit {
+        Some(limit) => description.with_body_limit(limit),
+        None => description,
+    }
+}
+
+#[tokio::test]
+async fn a_path_rewritten_by_a_middleware_is_held_to_the_smaller_body_limit() -> TestResult {
+    let server = RunningServer::start_configured(
+        |server| server.with_body_limit(4),
+        rewriting(vec![
+            (
+                post_limited("/large", Some(64)),
+                post_limited("/to/large", Some(3)),
+            ),
+            (
+                post_limited("/large-to-plain", Some(64)),
+                post_limited("/to/large-to-plain", None),
+            ),
+            (
+                post_limited("/small", Some(3)),
+                post_limited("/to/small", Some(64)),
+            ),
+        ])?,
+    )
+    .await?;
+    let post = async |path: &str, body: &str| {
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n",
+            body.len()
+        );
+        exchange_with_body(&server, &head, body).await
+    };
+
+    let lowered_at = post("/large", "123").await?;
+    let lowered_past = post("/large", "1234").await?;
+    let to_the_server_limit_at = post("/large-to-plain", "1234").await?;
+    let to_the_server_limit_past = post("/large-to-plain", "12345").await?;
+    let raised_past = post("/small", "1234").await?;
+
+    assert!(lowered_at.ends_with("\r\n\r\n123"), "{lowered_at}");
+    assert!(
+        to_the_server_limit_at.ends_with("\r\n\r\n1234"),
+        "{to_the_server_limit_at}"
+    );
+    for response in [&lowered_past, &to_the_server_limit_past, &raised_past] {
+        assert!(
+            response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"),
+            "{response}"
+        );
+        assert!(response.ends_with(r#"{"detail":"Content Too Large"}"#));
+    }
+    server.stop().await
+}
+
+#[cfg(feature = "multipart")]
+mod streamed_and_rewritten {
+    use super::*;
+
+    const FORM: &str =
+        "--b\r\ncontent-disposition: form-data; name=\"name\"\r\n\r\nada\r\n--b--\r\n";
+
+    fn form_route(path: &str, limit: Option<usize>) -> RouteDescription {
+        let schema = Schema::object([thermite_core::Field::new("name", Schema::string())]);
+        post_limited(path, limit).form_body(schema)
+    }
+
+    // a form sent to `/form`, which the server reads as it arrives, and which a middleware sends to `rewritten`
+    async fn send_form(
+        rewritten: RouteDescription,
+        server_limit: usize,
+    ) -> Result<http::Response<Bytes>, Box<dyn std::error::Error>> {
+        let handler = rewriting(vec![(form_route("/form", Some(1024)), rewritten)])?;
+        let server = InProcessServer::start(handler)
+            .await?
+            .with_body_limit(server_limit);
+        let request = http::Request::builder()
+            .method(Method::POST)
+            .uri("/form")
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Bytes::from_static(FORM.as_bytes()))?;
+        Ok(server.send(request).await?)
+    }
+
+    #[tokio::test]
+    async fn is_held_to_the_limit_of_the_form_route_it_was_sent_to() -> TestResult {
+        let at = send_form(form_route("/to/form", Some(FORM.len())), 4096).await?;
+        let past = send_form(form_route("/to/form", Some(FORM.len() - 1)), 4096).await?;
+
+        assert_eq!(at.status(), StatusCode::OK, "{:?}", at.body());
+        assert_eq!(past.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(past.body(), r#"{"detail":"Content Too Large"}"#);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn is_held_to_the_servers_limit_by_a_form_route_without_its_own() -> TestResult {
+        let at = send_form(form_route("/to/form", None), FORM.len()).await?;
+        let past = send_form(form_route("/to/form", None), FORM.len() - 1).await?;
+
+        assert_eq!(at.status(), StatusCode::OK, "{:?}", at.body());
+        assert_eq!(past.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reaches_a_route_that_reads_no_form_whole() -> TestResult {
+        let raw = send_form(post_limited("/to/form", None), 4096).await?;
+        let past = send_form(post_limited("/to/form", None), FORM.len() - 1).await?;
+        let json = send_form(post_limited("/to/form", None).body(Schema::string()), 4096).await?;
+
+        assert_eq!(raw.body(), FORM);
+        assert_eq!(past.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(json.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sent_to_no_route_answers_404() -> TestResult {
+        let response = send_form(post_limited("/to/elsewhere", None), 4096).await?;
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        Ok(())
+    }
 }

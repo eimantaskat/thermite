@@ -37,9 +37,9 @@ use tokio::task::{JoinError, JoinSet};
 use crate::background::{Task, take_background_tasks};
 use crate::connection::{Connection, RootPath, TrustedProxies};
 use crate::handler::{RequestHandler, Response};
-use crate::request_body::BodyRefusal;
 #[cfg(feature = "multipart")]
 use crate::request_body::{BodyChunks, UnreadBody};
+use crate::request_body::{BodyRefusal, ServerBodyLimit};
 use crate::response::{body_refused, service_unavailable};
 use crate::shutdown::Shutdown;
 #[cfg(feature = "websocket")]
@@ -697,9 +697,10 @@ async fn handle_request(
     request: http::Request<Incoming>,
     limits: RequestLimits,
 ) -> Response {
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let reading = handler.body_reading(&parts);
     let limit = reading.limit().unwrap_or(limits.body);
+    parts.extensions.insert(ServerBodyLimit(limits.body));
     #[cfg(feature = "multipart")]
     if reading.is_streamed() {
         return answer_streamed(handler, parts, body, limit, limits).await;

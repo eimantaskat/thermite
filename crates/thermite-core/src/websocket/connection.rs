@@ -297,7 +297,7 @@ impl WebSocketConnection {
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A message that is
-    /// not JSON of `T` closes it with 1007, where Starlette would fail on it.
+    /// not JSON of `T`, or has an object that repeats a key, closes it with 1007.
     pub async fn receive_json<T: DeserializeOwned>(&mut self) -> Result<T, WebSocketDisconnect> {
         self.receiver.receive_json().await
     }
@@ -320,8 +320,8 @@ impl WebSocketConnection {
 
     /// The messages from the client read as JSON of `T`, ending when the connection closes, like Starlette's `iter_json`.
     ///
-    /// A message that is not JSON of `T` closes the connection with 1007, and a binary one
-    /// with 1003, either of which ends the stream.
+    /// A message that is not JSON of `T`, or has an object that repeats a key, closes the
+    /// connection with 1007, and a binary one with 1003, either of which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
     pub fn iter_json<'connection, T: DeserializeOwned + Send + 'connection>(
         &'connection mut self,

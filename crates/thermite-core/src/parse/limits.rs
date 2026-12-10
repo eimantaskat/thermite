@@ -13,6 +13,7 @@ const DEFAULT_FILE_MEMORY_LIMIT: usize = 1024 * 1024;
 const DEFAULT_PART_HEADER_SIZE_LIMIT: usize = 16 * 1024;
 const DEFAULT_ERROR_LIMIT: usize = 100;
 const DEFAULT_ERROR_INPUT_SIZE_LIMIT: usize = 1024;
+const DEFAULT_ERROR_LOCATION_SIZE_LIMIT: usize = 1024;
 
 /// How much of a query string or form body the router reads before it refuses the request, and
 /// how much of the request a 422 answering it reports.
@@ -49,6 +50,7 @@ pub struct InputLimits {
     part_header_size: Option<usize>,
     errors: Option<usize>,
     error_input_size: Option<usize>,
+    error_location_size: Option<usize>,
 }
 
 // a limit that `None` turns off, told apart from one left unset
@@ -99,6 +101,7 @@ impl InputLimits {
             part_header_size: either(self.part_header_size, outer.part_header_size),
             errors: either(self.errors, outer.errors),
             error_input_size: either(self.error_input_size, outer.error_input_size),
+            error_location_size: either(self.error_location_size, outer.error_location_size),
         }
     }
 
@@ -189,6 +192,18 @@ impl InputLimits {
         self
     }
 
+    /// The largest `loc` a 422 gives for one error, in bytes of JSON, 1 KiB by default.
+    ///
+    /// Only the keys the client sent, a map's keys and the names of fields or query parameters
+    /// the route doesn't have, are cut: the longest first, each to the same length, at the last whole character
+    /// that fits. The source, the field names the route declares and the indexes are always
+    /// kept whole, so a `loc` of those alone may be longer.
+    #[must_use]
+    pub const fn with_error_location_size_limit(mut self, bytes: usize) -> Self {
+        self.error_location_size = Some(bytes);
+        self
+    }
+
     /// The most name and value pairs read from a query string.
     #[must_use]
     pub const fn query_parameter_limit(&self) -> usize {
@@ -249,6 +264,12 @@ impl InputLimits {
     pub const fn error_input_size_limit(&self) -> usize {
         set_or(self.error_input_size, DEFAULT_ERROR_INPUT_SIZE_LIMIT)
     }
+
+    /// The largest `loc` a 422 gives for one error, in bytes of JSON.
+    #[must_use]
+    pub const fn error_location_size_limit(&self) -> usize {
+        set_or(self.error_location_size, DEFAULT_ERROR_LOCATION_SIZE_LIMIT)
+    }
 }
 
 const fn either(inner: Option<usize>, outer: Option<usize>) -> Option<usize> {
@@ -276,7 +297,8 @@ mod tests {
             .with_form_field_limit(2)
             .with_field_size_limit(4)
             .with_error_limit(6)
-            .with_error_input_size_limit(7);
+            .with_error_input_size_limit(7)
+            .with_error_location_size_limit(8);
 
         assert_eq!(
             [
@@ -285,8 +307,9 @@ mod tests {
                 limits.field_size_limit(),
                 limits.error_limit(),
                 limits.error_input_size_limit(),
+                limits.error_location_size_limit(),
             ],
-            [1, 2, 4, 6, 7]
+            [1, 2, 4, 6, 7, 8]
         );
     }
 
@@ -311,6 +334,7 @@ mod tests {
         assert_eq!(limits.field_size_limit(), 1024 * 1024);
         assert_eq!(limits.error_limit(), 100);
         assert_eq!(limits.error_input_size_limit(), 1024);
+        assert_eq!(limits.error_location_size_limit(), 1024);
     }
 
     #[cfg(feature = "multipart")]
@@ -331,12 +355,14 @@ mod tests {
         let inner = InputLimits::default()
             .with_form_field_limit(2)
             .with_field_size_limit(5)
-            .with_error_input_size_limit(40);
+            .with_error_input_size_limit(40)
+            .with_error_location_size_limit(50);
 
         let merged = inner.or(outer);
 
         assert_eq!(merged.error_limit(), 30);
         assert_eq!(merged.error_input_size_limit(), 40);
+        assert_eq!(merged.error_location_size_limit(), 50);
 
         assert_eq!(merged.query_parameter_limit(), 10);
         assert_eq!(merged.form_field_limit(), 2);

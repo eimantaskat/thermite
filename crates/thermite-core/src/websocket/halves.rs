@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::driver::{Command, Handle};
 use super::{CloseCode, Message, WebSocketDisconnect};
+use crate::parse::check_unique_keys;
 
 /// The half of a [split](crate::WebSocketConnection::into_split) WebSocket that sends to the client.
 ///
@@ -175,10 +176,11 @@ impl WebSocketReceiver {
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A message that is
-    /// not JSON of `T` closes it with 1007, where Starlette would fail on it.
+    /// not JSON of `T`, or has an object that repeats a key, closes it with 1007.
     pub async fn receive_json<T: DeserializeOwned>(&mut self) -> Result<T, WebSocketDisconnect> {
         let text = self.receive_text().await?;
-        match serde_json::from_str(&text) {
+        let read = check_unique_keys(text.as_bytes()).and_then(|()| serde_json::from_str(&text));
+        match read {
             Ok(value) => Ok(value),
             Err(error) => Err(self
                 .close(CloseCode::INVALID_DATA, &error.to_string())
@@ -214,8 +216,8 @@ impl WebSocketReceiver {
 
     /// The messages from the client read as JSON of `T`, ending when the connection closes, like Starlette's `iter_json`.
     ///
-    /// A message that is not JSON of `T` closes the connection with 1007, and a binary one
-    /// with 1003, either of which ends the stream.
+    /// A message that is not JSON of `T`, or has an object that repeats a key, closes the
+    /// connection with 1007, and a binary one with 1003, either of which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
     pub fn iter_json<'receiver, T: DeserializeOwned + Send + 'receiver>(
         &'receiver mut self,

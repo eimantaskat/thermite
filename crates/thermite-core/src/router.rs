@@ -33,8 +33,9 @@ use crate::handshake::{is_handshake, is_handshake_head};
 use crate::handshake::{refusal, valid_key};
 use crate::http_error::HttpError;
 use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
-use crate::request_body::BodyReading;
 #[cfg(feature = "multipart")]
+use crate::request_body::UnreadBody;
+use crate::request_body::{BodyReading, BodyRefusal, ServerBodyLimit};
 use crate::response::body_refused;
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
@@ -376,6 +377,14 @@ impl Router {
         if let Err(error) = check_single_headers(request.headers()) {
             return Dispatch::Respond(malformed(error));
         }
+        // hyper lets a raw UTF-8 byte through, which would match as its percent escape does
+        if !request
+            .uri()
+            .path_and_query()
+            .is_none_or(|target| target.as_str().is_ascii())
+        {
+            return Dispatch::Respond(malformed(InputError::NonAsciiTarget));
+        }
         let segments = match decode_segments(request.uri().path()) {
             Ok(segments) => segments,
             Err(error) => {
@@ -398,6 +407,10 @@ impl Router {
                 parameters,
             } => {
                 let limits = &route.input_limits.resolved;
+                let body_limit = body_limit(route, request);
+                if body_limit.is_some_and(|limit| request.body().len() > limit) {
+                    return Dispatch::Respond(body_refused(BodyRefusal::TooLarge));
+                }
                 // a query past its limit is refused before a body is read
                 let query = match read_query(&route.inputs, request, limits) {
                     Ok(query) => query,
@@ -411,6 +424,8 @@ impl Router {
                     limits,
                     #[cfg(feature = "multipart")]
                     uploads,
+                    #[cfg(feature = "multipart")]
+                    body_limit,
                 );
                 let body = match read.await {
                     Some(Ok(body)) => body,
@@ -509,6 +524,34 @@ impl Router {
         self.forms.uploads.set_disk_limit(bytes.into());
     }
 
+    // a form the server left unread for the route its path named, when a middleware sent it to a route that doesn't read it as it arrives, which then gets the whole body
+    #[cfg(feature = "multipart")]
+    async fn read_unread_body(&self, mut request: Request) -> Result<Request, BodyRefusal> {
+        let Some(chunks) = UnreadBody::take_from(&request) else {
+            return Ok(request);
+        };
+        let route = decode_segments(request.uri().path())
+            .ok()
+            .and_then(
+                |segments| match self.routes.lookup(request.method(), &segments) {
+                    Lookup::Found { value, .. } => Some(value),
+                    _ => None,
+                },
+            );
+        let Some(route) = route else {
+            return Ok(request);
+        };
+        let streamed = route.form != FormUse::None
+            && matches!(content(request.headers()), Content::Multipart { .. });
+        if streamed {
+            UnreadBody::add_to(chunks, request.extensions_mut());
+            return Ok(request);
+        }
+        let limit = body_limit(route, &request).unwrap_or(usize::MAX);
+        *request.body_mut() = chunks.limited(limit, None).0.into_bytes().await?;
+        Ok(request)
+    }
+
     /// Answers `request` with the route it matches.
     // the signature promises Send, which an async fn would leave to inference
     pub fn handle(&self, request: Request) -> impl Future<Output = Response> + Send + '_ {
@@ -516,6 +559,11 @@ impl Router {
     }
 
     async fn respond(&self, request: Request) -> Response {
+        #[cfg(feature = "multipart")]
+        let request = match self.read_unread_body(request).await {
+            Ok(request) => request,
+            Err(refusal) => return body_refused(refusal),
+        };
         match self.dispatch(&request).await {
             Dispatch::Endpoint(endpoint, arguments) => {
                 endpoint.call_boxed(request, arguments).await
@@ -555,6 +603,16 @@ impl RequestHandler for Router {
 
 fn not_found() -> Response {
     HttpError::new(StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+// the server read the body within the limit of the route the path named as it arrived, which a middleware may have changed since, so the route found holds it to its own, or the server's
+fn body_limit(route: &Route, request: &Request) -> Option<usize> {
+    route.body_limit.or_else(|| {
+        request
+            .extensions()
+            .get::<ServerBodyLimit>()
+            .map(|ServerBodyLimit(limit)| *limit)
+    })
 }
 
 fn malformed(error: InputError) -> Response {
@@ -600,9 +658,9 @@ mod tests {
             ""
         };
         let limits = if cfg!(feature = "multipart") {
-            "InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, file_memory: Unset, part_header_size: None, errors: None, error_input_size: None }"
+            "InputLimits { query_parameters: None, form_fields: None, files: None, field_size: None, file_size: None, file_memory: Unset, part_header_size: None, errors: None, error_input_size: None, error_location_size: None }"
         } else {
-            "InputLimits { query_parameters: None, form_fields: None, field_size: None, errors: None, error_input_size: None }"
+            "InputLimits { query_parameters: None, form_fields: None, field_size: None, errors: None, error_input_size: None, error_location_size: None }"
         };
         let (websockets, websocket_settings) = if cfg!(feature = "websocket") {
             (

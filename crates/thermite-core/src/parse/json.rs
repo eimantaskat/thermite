@@ -28,8 +28,13 @@ fn build(body: &[u8]) -> Result<Value, serde_json::Error> {
 
 // a pass looking only for repeated keys, then serde_json's own, whatever its features
 fn check_then_read(body: &[u8]) -> Result<Value, serde_json::Error> {
-    serde_json::from_slice::<UniqueKeys>(body)?;
+    check_unique_keys(body)?;
     serde_json::from_slice(body)
+}
+
+// refuses a document that isn't JSON or has an object repeating a key, reading nothing from it
+pub(crate) fn check_unique_keys(body: &[u8]) -> Result<(), serde_json::Error> {
+    serde_json::from_slice::<UniqueKeys>(body).map(|UniqueKeys| ())
 }
 
 // a value built while its objects are checked for repeated keys
@@ -101,7 +106,20 @@ impl<'de> Visitor<'de> for BuiltVisitor {
 
 // raised before the repeated key's value is read, so the error points at the key's closing quote
 fn duplicate_key<E: de::Error>(key: &str) -> E {
-    E::custom(format_args!("duplicate key `{key}`"))
+    E::custom(format_args!("{DUPLICATE_KEY}{key}`"))
+}
+
+const DUPLICATE_KEY: &str = "duplicate key `";
+
+// the message with the repeated key it names shortened by `cut`
+pub(crate) fn cut_duplicate_key(message: &str, cut: impl FnOnce(&str) -> &str) -> Cow<'_, str> {
+    match message
+        .strip_prefix(DUPLICATE_KEY)
+        .and_then(|rest| rest.strip_suffix('`'))
+    {
+        Some(key) => Cow::Owned(format!("{DUPLICATE_KEY}{}`", cut(key))),
+        None => Cow::Borrowed(message),
+    }
 }
 
 // a document checked for repeated keys and otherwise skipped

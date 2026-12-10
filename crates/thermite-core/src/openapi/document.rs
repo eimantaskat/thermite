@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -43,6 +45,7 @@ pub(super) fn build<'docs>(
     };
     let mut paths = Value::Object(JsonSchema::new());
     let mut security_schemes: Vec<&SecuritySchemeDescription> = Vec::new();
+    let mut operation_ids: HashMap<String, &Operation<'_>> = HashMap::new();
     for operation in &operations {
         add_security_schemes(&mut security_schemes, operation)?;
         let described =
@@ -53,6 +56,17 @@ pub(super) fn build<'docs>(
                     path: operation.path.to_owned(),
                 }
             })?;
+        if let Some(Value::String(id)) = described.get("operationId")
+            && let Some(other) = operation_ids.insert(id.clone(), operation)
+        {
+            return Err(OpenApiError::DuplicateOperationId {
+                operation_id: id.clone(),
+                method: operation.method.clone(),
+                path: operation.path.to_owned(),
+                other_method: other.method.clone(),
+                other_path: other.path.to_owned(),
+            });
+        }
         paths[operation.path][operation.method.as_str().to_lowercase()] = Value::Object(described);
     }
     let mut document = entries([("openapi", "3.1.0".into()), ("info", info(openapi))]);
@@ -649,6 +663,45 @@ mod tests {
 
         assert_eq!(statuses(&document["paths"]), ["/health"]);
         assert!(document.get("components").is_none());
+    }
+
+    #[test]
+    fn refuses_two_routes_with_one_operation_id() {
+        let given = router([
+            items().with_operation_id("create"),
+            RouteDescription::new(Method::PUT, "/things").with_operation_id("create"),
+        ]);
+        // `/a-b` and `/a_b` make the same id, as no name tells them apart
+        let made = router([
+            RouteDescription::new(Method::GET, "/a-b"),
+            RouteDescription::new(Method::GET, "/a_b"),
+        ]);
+        let apart = router([
+            items().with_operation_id("create"),
+            RouteDescription::new(Method::PUT, "/things"),
+        ]);
+
+        let error = build(&OpenApi::new(), &given).unwrap_err();
+
+        assert_eq!(
+            error,
+            OpenApiError::DuplicateOperationId {
+                operation_id: "create".to_owned(),
+                method: Method::PUT,
+                path: "/things".to_owned(),
+                other_method: Method::POST,
+                other_path: "/items".to_owned(),
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "the routes `POST /items` and `PUT /things` both have the operation id `create`; give one of them another operation id"
+        );
+        assert!(matches!(
+            build(&OpenApi::new(), &made),
+            Err(OpenApiError::DuplicateOperationId { operation_id, .. }) if operation_id == "a_b_get"
+        ));
+        assert!(build(&OpenApi::new(), &apart).is_ok());
     }
 
     fn items() -> RouteDescription {

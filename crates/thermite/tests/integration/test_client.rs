@@ -52,6 +52,18 @@ struct Stored {
     item: Item,
 }
 
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct NamePath {
+    name: String,
+}
+
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    q: String,
+}
+
 fn items() -> Result<App, Box<dyn Error>> {
     Ok(App::new().put(
         "/items/{item_id}",
@@ -404,6 +416,24 @@ async fn reports_a_request_it_cannot_build_when_sent() -> TestResult {
     ));
     assert!(matches!(header, Some(TestRequestError::Http(_))));
     assert!(matches!(body, Some(TestRequestError::Body(_))));
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn percent_encodes_a_path_and_query_typed_with_characters_past_ascii() -> TestResult {
+    let app = App::new().get(
+        "/items/{name}",
+        |Path(path): Path<NamePath>, Query(search): Query<Search>| async move {
+            Json(serde_json::json!([path.name, search.q]))
+        },
+    )?;
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/items/caf\u{e9}?q=\u{e9}").send().await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Vec<String>>()?, ["caf\u{e9}", "\u{e9}"]);
     client.stop().await;
     Ok(())
 }

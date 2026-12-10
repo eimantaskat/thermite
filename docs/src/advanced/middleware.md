@@ -92,6 +92,12 @@ The body has been read whole when a middleware gets the request, so `request.bod
 A multipart form for a route with a form body is the exception: the router reads it as it arrives, after the middleware has run, so its files can go to disk; the middleware sees an empty body, and the body limit and body read timeout are applied inside the router, whose 413, 408 or 400 the middleware sees on the way back, as [Large files](../tutorial/request-files.md#large-files) explains.
 A response's body may be a [stream](stream-data.md), so a middleware that changes the body has to handle both, as `GZipMiddleware` does.
 
+A middleware may also change the path, through `request.uri_mut()`, so the router picks another route.
+The server chose the body limit by the path as the request arrived, before any middleware ran, and the router then holds the body to the limit of the route it picks too, its own or else the server's, so the smaller of the two applies: a rewrite can lower a body limit but never raise it.
+A body past the route's limit answers the same 413, which the middleware sees on the way back.
+A multipart form the server left to the router to read as it arrives, sent to a route that doesn't read one that way, is read whole first, so that route gets the body as sent and answers it by its own rules, such as 415 for a route that reads JSON.
+The other input limits, such as the query parameter and form field counts, are always those of the route the router picks.
+
 ## What is missing
 
 There is no counterpart of a pure ASGI middleware, which sees the raw messages below the request, such as the body as it arrives, or the messages of a WebSocket after the handshake.

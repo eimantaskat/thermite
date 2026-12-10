@@ -71,7 +71,7 @@ Rust's warning still meets code that calls `read_elements()` directly, as a test
 ```
 
 `operation_id = "..."` replaces the id made from the handler's name, path and method, `read_products_products__get` here; a client generated from the schema names its function after it.
-Each id should be unique across the app, as OpenAPI asks.
+Each id must be unique across the app, as OpenAPI asks: two routes with the same id, given or made, such as `/a-b` and `/a_b` without names, which both make `a_b_get`, stop the app starting with `OpenApiError::DuplicateOperationId`, naming both routes, since a generated client couldn't tell them apart.
 
 `include_in_schema = false` leaves the route out of the docs, as in FastAPI: `/health` still answers, but `/openapi.json` doesn't list it, nor the models it alone uses.
 

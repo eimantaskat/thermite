@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::error::Error;
 
 use serde::Deserialize;
@@ -36,6 +37,10 @@ fn app(limits: InputLimits) -> Result<App, Box<dyn Error>> {
         .post("/notes", |Json(note): Json<Note>| async move {
             Json(json!(note.text))
         })?
+        .post(
+            "/tallies",
+            |Json(tallies): Json<HashMap<String, i64>>| async move { Json(json!(tallies.len())) },
+        )?
         .post("/count", |Json(count): Json<i64>| async move {
             Json(json!(count))
         })?
@@ -195,6 +200,47 @@ async fn never_echoes_the_password_or_client_secret_of_a_login_form() -> TestRes
             "input": "**********"
         })]
     );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn gives_a_loc_of_1_kib_whole_and_cuts_the_key_of_one_a_byte_longer() -> TestResult {
+    let client = TestClient::start(app(InputLimits::default())?).await?;
+    // `["body",""]` takes 11 bytes, leaving 1013 for the key
+    let fits = "k".repeat(1013);
+    let past = "k".repeat(1014);
+
+    let at_limit = client
+        .post("/tallies")
+        .json(&json!({ fits.as_str(): "x" }))
+        .send()
+        .await?;
+    let past_limit = client
+        .post("/tallies")
+        .json(&json!({ past.as_str(): "x" }))
+        .send()
+        .await?;
+
+    assert_eq!(detail(&at_limit)?[0]["loc"], json!(["body", fits]));
+    assert_eq!(detail(&past_limit)?[0]["loc"], json!(["body", fits]));
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cuts_a_loc_to_the_location_size_limit_set_for_the_app() -> TestResult {
+    let limits = InputLimits::default().with_error_location_size_limit(16);
+    let client = TestClient::start(app(limits)?).await?;
+
+    let response = client
+        .post("/tallies")
+        .json(&json!({ "abcdefghij": "x" }))
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(detail(&response)?[0]["loc"], json!(["body", "abcde"]));
     client.stop().await;
     Ok(())
 }

@@ -23,9 +23,7 @@ pub(crate) fn body_refused(refusal: BodyRefusal) -> Response {
             response
         }
         BodyRefusal::Unreadable => {
-            let mut response = Response::default();
-            *response.status_mut() = StatusCode::BAD_REQUEST;
-            response
+            HttpError::new(StatusCode::BAD_REQUEST, "Bad Request").into_response()
         }
         #[cfg(feature = "multipart")]
         BodyRefusal::DiskFull => service_unavailable(),
@@ -59,6 +57,10 @@ mod tests {
         assert_eq!(
             body_refused(BodyRefusal::TimedOut).headers()[CONNECTION],
             "close"
+        );
+        assert_eq!(
+            body_refused(BodyRefusal::Unreadable).body().as_bytes(),
+            Some(&bytes::Bytes::from_static(br#"{"detail":"Bad Request"}"#))
         );
     }
 }

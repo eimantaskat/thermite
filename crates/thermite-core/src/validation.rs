@@ -285,34 +285,40 @@ impl ErrorReport {
 pub(crate) struct Location<'parent> {
     parent: Option<&'parent Location<'parent>>,
     item: LocationItem<'parent>,
+    // the bytes of JSON the client's keys are cut to fit, carried down from the root
+    size_limit: usize,
 }
 
 impl<'parent> Location<'parent> {
     pub(crate) fn root(source: &'static str) -> Self {
+        Self::root_within(source, usize::MAX)
+    }
+
+    pub(crate) fn root_within(source: &'static str, size_limit: usize) -> Self {
         Self {
             parent: None,
             item: LocationItem::Source(source),
+            size_limit,
         }
     }
 
     pub(crate) fn key<'child>(&'child self, key: &'child Arc<str>) -> Location<'child> {
-        Location {
-            parent: Some(self),
-            item: LocationItem::Key(key),
-        }
+        self.child(LocationItem::Key(key))
     }
 
     pub(crate) fn member<'child>(&'child self, key: &'child str) -> Location<'child> {
-        Location {
-            parent: Some(self),
-            item: LocationItem::Member(key),
-        }
+        self.child(LocationItem::Member(key))
     }
 
     pub(crate) fn index(&self, index: usize) -> Location<'_> {
+        self.child(LocationItem::Index(index))
+    }
+
+    fn child<'child>(&'child self, item: LocationItem<'child>) -> Location<'child> {
         Location {
             parent: Some(self),
-            item: LocationItem::Index(index),
+            item,
+            size_limit: self.size_limit,
         }
     }
 
@@ -321,16 +327,78 @@ impl<'parent> Location<'parent> {
     }
 
     fn to_segments(&self) -> Vec<Segment> {
+        let share = self.member_share();
         let mut segments = Vec::with_capacity(self.ancestors().count());
         segments.extend(self.ancestors().map(|location| match location.item {
             LocationItem::Source(source) => Segment::Source(source),
             LocationItem::Key(key) => Segment::Key(Arc::clone(key)),
-            LocationItem::Member(key) => Segment::Key(Arc::from(key)),
+            LocationItem::Member(key) => Segment::Key(Arc::from(cut_to(key, share))),
             LocationItem::Index(index) => Segment::Index(index),
         }));
         segments.reverse();
         segments
     }
+
+    // the most bytes of JSON each key the client sent may keep, the same for all, so the `loc` fits its limit
+    fn member_share(&self) -> usize {
+        let mut fixed = 2;
+        let mut members = Vec::new();
+        for (position, location) in self.ancestors().enumerate() {
+            fixed += usize::from(position > 0);
+            fixed += match location.item {
+                LocationItem::Source(text) => json_string_length(text),
+                LocationItem::Key(key) => json_string_length(key),
+                LocationItem::Member(key) => {
+                    members.push(key.chars().map(escaped_length).sum::<usize>());
+                    2
+                }
+                LocationItem::Index(index) => decimal_length(index),
+            };
+        }
+        let budget = self.size_limit.saturating_sub(fixed);
+        let fits = |share: usize| {
+            members
+                .iter()
+                .map(|&length| length.min(share))
+                .fold(0, usize::saturating_add)
+                <= budget
+        };
+        let longest = members.iter().copied().max().unwrap_or(0);
+        if fits(longest) {
+            return longest;
+        }
+        // the largest share that fits, between one that does and one that doesn't
+        let (mut low, mut high) = (0, longest);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if fits(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
+}
+
+fn json_string_length(text: &str) -> usize {
+    2 + text.chars().map(escaped_length).sum::<usize>()
+}
+
+fn decimal_length(number: usize) -> usize {
+    std::iter::successors(Some(number), |rest| (*rest >= 10).then_some(rest / 10)).count()
+}
+
+// the longest start of `text` whose escaped characters take at most `bytes`
+pub(crate) fn cut_to(text: &str, bytes: usize) -> &str {
+    let mut taken = 0;
+    for (position, character) in text.char_indices() {
+        taken += escaped_length(character);
+        if taken > bytes {
+            return &text[..position];
+        }
+    }
+    text
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -809,6 +877,72 @@ mod tests {
         assert_eq!(
             error,
             ValidationError::at(ErrorKind::StringType, json!(["body", "tags", 1]), json!(5))
+        );
+    }
+
+    fn location_within(limit: usize, first: &str, second: Option<&str>) -> Value {
+        let body = Location::root_within("body", limit);
+        let map_name = Arc::from("m");
+        let map = body.key(&map_name);
+        let outer = map.member(first);
+        let error = match second {
+            Some(second) => ValidationError::new(
+                ErrorKind::IntType,
+                &outer.member(second).index(0),
+                json!(null),
+            ),
+            None => ValidationError::new(ErrorKind::IntType, &outer.index(0), json!(null)),
+        };
+        error.to_json()["loc"].take()
+    }
+
+    #[test]
+    fn keeps_a_location_at_its_size_limit_whole_and_cuts_a_key_the_client_sent_one_past_it() {
+        let whole = json!(["body", "m", "abcdefghij", 0]);
+        let size = whole.to_string().len();
+
+        assert_eq!(location_within(size, "abcdefghij", None), whole);
+        assert_eq!(
+            location_within(size - 1, "abcdefghij", None),
+            json!(["body", "m", "abcdefghi", 0])
+        );
+    }
+
+    #[test]
+    fn cuts_the_longest_keys_to_one_share_and_keeps_the_shorter_whole() {
+        let whole = json!(["body", "m", "abcdefghij", "xyz", 0]);
+        let size = whole.to_string().len();
+
+        // four bytes fewer leave the long key six characters, the short one all three
+        let cut = location_within(size - 4, "abcdefghij", Some("xyz"));
+        let even = location_within(size - 9, "abcdefghij", Some("xyz"));
+
+        assert_eq!(cut, json!(["body", "m", "abcdef", "xyz", 0]));
+        assert_eq!(even, json!(["body", "m", "ab", "xy", 0]));
+        assert!(cut.to_string().len() <= size - 4);
+    }
+
+    #[test]
+    fn cuts_a_key_at_the_last_whole_escaped_character_and_keeps_what_the_app_named() {
+        let whole = json!(["body", "m", "a\u{e9}\n", 0]);
+        let size = whole.to_string().len();
+
+        assert_eq!(location_within(size, "a\u{e9}\n", None), whole);
+        assert_eq!(
+            location_within(size - 1, "a\u{e9}\n", None),
+            json!(["body", "m", "a\u{e9}", 0])
+        );
+        assert_eq!(
+            location_within(size - 2, "a\u{e9}\n", None),
+            json!(["body", "m", "a\u{e9}", 0])
+        );
+        assert_eq!(
+            location_within(size - 3, "a\u{e9}\n", None),
+            json!(["body", "m", "a", 0])
+        );
+        assert_eq!(
+            location_within(0, "a\u{e9}\n", None),
+            json!(["body", "m", "", 0])
         );
     }
 

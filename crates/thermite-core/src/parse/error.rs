@@ -36,6 +36,8 @@ pub(crate) enum InputError {
     PartHeadersTooLarge(usize),
     #[error("The {0} header must be sent only once.")]
     RepeatedHeader(&'static str),
+    #[error("Non-ASCII character in the request target.")]
+    NonAsciiTarget,
     #[error("Invalid percent escape in the {0}.")]
     InvalidEscape(TextPart),
     #[error("Invalid UTF-8 in the {0}.")]
@@ -192,6 +194,7 @@ mod tests {
             #[cfg(feature = "multipart")]
             InputError::TooManyFiles(1),
             InputError::RepeatedHeader("Cookie"),
+            InputError::NonAsciiTarget,
             InputError::InvalidEscape(TextPart::Path),
             InputError::InvalidUtf8(TextPart::Form),
         ] {

@@ -475,7 +475,7 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
         format!("{router:?}"),
         format!(
             "Router {{ routes: [GET /chat], websockets: [GET /chat], {mounts}\
-             limits: InputLimits {{ {limits}, errors: None, error_input_size: None }}, websocket_limits: WebSocketLimits {{ \
+             limits: InputLimits {{ {limits}, errors: None, error_input_size: None, error_location_size: None }}, websocket_limits: WebSocketLimits {{ \
              message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, \
              unread_timeout: Unset }}, \
              websocket_origins: WebSocketOrigins(Only {{ same_origin: Allowed, listed: [] }}), \

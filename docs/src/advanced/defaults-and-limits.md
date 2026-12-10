@@ -35,6 +35,7 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
 A route or router can set its own with `body_limit`, larger or smaller than the server's, since the server learns the route before it reads the body; a WebSocket route reads no body, so it takes none.
+The server picks the limit by the path as the request arrived; when a [middleware](middleware.md#what-a-middleware-can-do) changes the path, the route the router then picks holds the body to its own limit too, or to the server's when it has none, so the smaller applies.
 The query string is counted only by a route that has a query parameter, and before its body is read; an empty pair, as in `a=1&&b=2`, isn't counted.
 An API key in the query is found without the limit, since only its own value is kept.
 The connection, head and background task limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
@@ -72,12 +73,14 @@ Multipart bodies, the file limits and the upload settings come with the `multipa
 | --- | --- | --- | --- |
 | Errors a 422 lists | 100 | `InputLimits::with_error_limit` | Validation stops, and only the first errors found are listed |
 | Size of the `input` echoed for one error, in bytes of JSON | 1 KiB | `InputLimits::with_error_input_size_limit` | The input is cut to fit |
+| Size of the `loc` of one error, in bytes of JSON | 1 KiB | `InputLimits::with_error_location_size_limit` | The keys the client sent are cut to fit |
 
 These are input limits, set for the app, a router or a route as the form limits are.
 They only shorten a [422](../tutorial/handling-errors.md#the-422-body): a request that fails validation always answers 422, even with an error limit of 0, which lists no errors.
 The errors kept are the first found, in the order FastAPI lists them: the parameters before the body, and a body's fields in the order its model declares them.
 A cut `input` keeps its type: a string ends at the last whole character that fits, and an array or object keeps its items or members while they fit, the last one cut too; a number, boolean or `null` that doesn't fit is echoed as `null`.
 Nothing marks a list or an input as cut.
+A `loc` past its limit has the keys the client sent cut, a map's keys and the names of fields or query parameters the route doesn't have: the longest first, each to the same length, at the last whole character that fits, so a long key repeated under many errors takes no more room in each than the limit. The source, such as `body`, the names the route declares and the indexes are kept whole. A `json_invalid` error for a repeated key names the key cut to the same limit.
 A field declared as a password, with `Schema::password()` as the login forms' `password` and `client_secret` are, is echoed as `"**********"` wherever it appears, in the whole object a missing field's error echoes too, before the input is measured. A list, map or model sent in another shape is echoed as `"**********"` whole when it would hold a password.
 Pydantic bounds neither, and echoes a plain password field as it was sent.
 
@@ -143,7 +146,7 @@ The same kind of refusal answers the same status wherever it happens:
 
 | Status | When |
 | --- | --- |
-| 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization`, `Content-Type` or `Host` header, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body or `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, or one `HttpsRedirectMiddleware` doesn't list on a plain request, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key, or an `Origin` header that isn't an origin or is sent twice, or without a valid `Host` header to check the same origin against |
+| 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization`, `Content-Type` or `Host` header, a request target holding a raw byte that isn't ASCII, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body without a boundary, with a part that has no name or that can't otherwise be read, a `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, or one `HttpsRedirectMiddleware` doesn't list on a plain request, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key, or an `Origin` header that isn't an origin or is sent twice, or without a valid `Host` header to check the same origin against |
 | 401 | A [security scheme](../tutorial/security.md) finds no credentials, or finds them sent more than once, or a static file can't be read for lack of permission, as in Starlette |
 | 403 | A WebSocket handshake is refused, its `Origin` not allowed, its parameters failing validation or its query past the query parameter limit or not decoding included, as uvicorn answers; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
 | 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD, and a hidden file answers 404 |
@@ -157,6 +160,10 @@ The same kind of refusal answers the same status wherever it happens:
 | 503 | The app is slower to answer than the request timeout, or an upload would take the uploads on disk past their limit, or the disk is full |
 
 An empty body is no body whatever its `Content-Type`: a JSON body is missing (422), and a form is empty.
+
+Every 400 the app sends has a body of `{"detail": "..."}` saying what was refused, as `{"detail":"Too many fields. Maximum number of fields is 1000."}` or `{"detail":"Bad Request"}` for a body that fails while it is read, except those of the middleware and of a static file's `Range`, which answer in plain text, and those refusing a WebSocket handshake's version, key or `Origin`, which have no body.
+The second header, the path's encoding and a target that isn't ASCII are checked before the route is looked up, so they answer 400 for any path, even one no route has.
+A request whose head can't be parsed at all, such as one whose target holds a byte that isn't valid UTF-8 or a control character, is refused by the HTTP parser before the app sees it, with an empty 400 that no middleware sees.
 
 ## A value given twice
 
