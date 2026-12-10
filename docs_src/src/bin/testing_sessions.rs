@@ -37,7 +37,7 @@ async fn read_me(Cookie(session): Cookie<Session>) -> String {
 
 #[post("/logout")]
 async fn logout(response: ResponseParts) -> Redirect {
-    let _ = response.delete_cookie("session");
+    let _ = response.delete_cookie(&SetCookie::new("session", ""));
     Redirect::to("/").with_status(StatusCode::SEE_OTHER)
 }
 

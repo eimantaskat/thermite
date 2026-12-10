@@ -195,3 +195,221 @@ async fn documents_enums_widths_maps_and_sets_as_pydantic_does() -> TestResult {
     client.stop().await;
     Ok(())
 }
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Tag {
+    label: String,
+}
+
+async fn find_tag(Path(path): Path<TagPath>) -> Json<Option<Tag>> {
+    Json((path.id == 1).then(|| Tag {
+        label: "hot".to_owned(),
+    }))
+}
+
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct TagPath {
+    id: u32,
+}
+
+async fn replace_tag(Json(tag): Json<Option<Tag>>) -> Json<Option<Tag>> {
+    Json(tag)
+}
+
+async fn stock() -> Json<BTreeMap<String, u8>> {
+    Json(BTreeMap::from([("bolts".to_owned(), 255)]))
+}
+
+async fn ratings() -> Json<Vec<Option<i16>>> {
+    Json(vec![Some(-3), None])
+}
+
+async fn largest() -> Json<u64> {
+    Json(u64::MAX)
+}
+
+fn outputs() -> Result<App, thermite::RouteError> {
+    App::new()
+        .get("/tags/{id}", find_tag)?
+        .put("/tags", replace_tag)?
+        .get("/stock", stock)?
+        .get("/ratings", ratings)?
+        .get("/largest", largest)
+}
+
+#[tokio::test]
+async fn answers_an_option_as_null_or_its_value() -> TestResult {
+    let client = TestClient::start(outputs()?).await?;
+
+    let found = client.get("/tags/1").send().await?;
+    let missing = client.get("/tags/2").send().await?;
+    let stock = client.get("/stock").send().await?;
+    let ratings = client.get("/ratings").send().await?;
+    let largest = client.get("/largest").send().await?;
+
+    assert_eq!(found.text()?, r#"{"label":"hot"}"#);
+    assert_eq!(missing.status(), StatusCode::OK);
+    assert_eq!(missing.text()?, "null");
+    assert_eq!(stock.text()?, r#"{"bolts":255}"#);
+    assert_eq!(ratings.text()?, "[-3,null]");
+    assert_eq!(largest.text()?, u64::MAX.to_string());
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reads_a_null_body_as_none_where_the_body_is_an_option() -> TestResult {
+    let client = TestClient::start(outputs()?).await?;
+    let put = |body: &'static str| {
+        client
+            .put("/tags")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+    };
+
+    let none = put("null").await?;
+    let some = put(r#"{"label": "cold"}"#).await?;
+    let invalid = put(r#"{"label": 1}"#).await?;
+    let missing = client.put("/tags").send().await?;
+
+    assert_eq!(none.text()?, "null");
+    assert_eq!(
+        some.json::<Option<Tag>>()?.map(|tag| tag.label),
+        Some("cold".to_owned())
+    );
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        invalid.json::<Value>()?["detail"],
+        json!([{
+            "type": "string_type",
+            "loc": ["body", "label"],
+            "msg": "Input should be a valid string",
+            "input": 1
+        }])
+    );
+    assert_eq!(missing.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing.json::<Value>()?["detail"][0]["type"], "missing");
+    client.stop().await;
+    Ok(())
+}
+
+#[cfg(feature = "openapi")]
+#[tokio::test]
+async fn documents_options_maps_and_widths_as_outputs() -> TestResult {
+    let client = TestClient::start(with_docs(outputs()?)).await?;
+
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+
+    let output = |path: &str, method: &str| {
+        document["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"]
+            .clone()
+    };
+    let nullable_tag = json!({"anyOf": [{"$ref": "#/components/schemas/Tag"}, {"type": "null"}]});
+    assert_eq!(output("/tags/{id}", "get"), nullable_tag);
+    assert_eq!(output("/tags", "put"), nullable_tag);
+    assert_eq!(
+        document["paths"]["/tags"]["put"]["requestBody"]["content"]["application/json"]["schema"],
+        nullable_tag
+    );
+    assert_eq!(
+        output("/stock", "get"),
+        json!({
+            "additionalProperties": {"maximum": 255, "minimum": 0, "type": "integer"},
+            "type": "object"
+        })
+    );
+    assert_eq!(
+        output("/ratings", "get"),
+        json!({
+            "items": {
+                "anyOf": [
+                    {"maximum": 32_767, "minimum": -32_768, "type": "integer"},
+                    {"type": "null"}
+                ]
+            },
+            "type": "array"
+        })
+    );
+    assert_eq!(
+        output("/largest", "get"),
+        json!({"maximum": u64::MAX, "minimum": 0, "type": "integer"})
+    );
+    client.stop().await;
+    Ok(())
+}
+
+type MaybeLabel = Option<String>;
+
+#[derive(Serialize, Model)]
+#[model(unknown_fields = "ignore")]
+struct Aliased {
+    label: MaybeLabel,
+}
+
+// the derive knows an `Option` field only by its name, so an alias is a required field that may be null
+#[test]
+fn an_aliased_option_field_is_required_and_nullable() {
+    assert_eq!(
+        <Aliased as thermite::Model>::fields(),
+        [thermite::Field::new(
+            "label",
+            Schema::nullable(Schema::string())
+        )]
+    );
+    assert_eq!(
+        serde_json::to_value(Aliased { label: None }).ok(),
+        Some(json!({"label": null}))
+    );
+}
+
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct DecodedLabel {
+    #[model(default = "x")]
+    label: MaybeLabel,
+}
+
+#[derive(Deserialize, Model)]
+#[model(unknown_fields = "ignore")]
+struct ValidatedLabel {
+    #[model(default = "x")]
+    label: MaybeLabel,
+}
+
+async fn decoded_label(Json(body): Json<DecodedLabel>) -> String {
+    format!("{:?}", body.label)
+}
+
+async fn validated_label(Json(body): Json<ValidatedLabel>) -> String {
+    format!("{:?}", body.label)
+}
+
+#[tokio::test]
+async fn a_missing_aliased_option_field_takes_its_default_whether_decoded_or_validated()
+-> TestResult {
+    let app = App::new()
+        .post("/decoded", decoded_label)?
+        .post("/validated", validated_label)?;
+    let client = TestClient::start(app).await?;
+    let post = |path: &'static str, body: &'static str| {
+        client
+            .post(path)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+    };
+
+    for path in ["/decoded", "/validated"] {
+        assert_eq!(post(path, "{}").await?.text()?, r#"Some("x")"#, "{path}");
+        assert_eq!(
+            post(path, r#"{"label": null}"#).await?.text()?,
+            "None",
+            "{path}"
+        );
+    }
+    client.stop().await;
+    Ok(())
+}

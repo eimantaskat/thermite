@@ -682,6 +682,107 @@ mod tests {
         }
     }
 
+    // text never holds null, so a nullable schema there could only stand for the inner one
+    #[test]
+    fn rejects_a_nullable_parameter_or_form_field() {
+        let nullable = || Schema::nullable(Schema::integer());
+        let parameters = [
+            Parameter::path("item_id", nullable()),
+            Parameter::query("item_id", nullable()),
+            Parameter::query("item_id", Schema::array(nullable())),
+            Parameter::header("item_id", nullable()),
+            Parameter::cookie("item_id", nullable()),
+        ];
+
+        for parameter in parameters {
+            let location = parameter.location();
+            let path = match location {
+                ParameterLocation::Path => "/items/{item_id}",
+                _ => "/items",
+            };
+            assert_eq!(
+                check(&items(path).parameter(parameter)),
+                Err(RouteError::UnsupportedParameterType {
+                    path: path.to_owned(),
+                    location,
+                    name: "item_id".to_owned()
+                })
+            );
+        }
+        for schema in [nullable(), Schema::array(nullable())] {
+            let form = Schema::object([Field::new("rating", schema)]);
+            assert_eq!(
+                check(&items("/login").form_body(form)),
+                Err(RouteError::UnsupportedFormFieldType {
+                    path: "/login".to_owned(),
+                    name: "rating".to_owned()
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn checks_a_body_inside_a_nullable_schema_as_any_other() {
+        let tag = Schema::model("Tag", [Field::new("label", Schema::string())]);
+        let other_tag = Schema::model("Tag", [Field::new("label", Schema::integer())]);
+        let body = |schema: Schema| items("/items").body(Schema::nullable(schema));
+        let cases = [
+            (
+                body(Schema::object([
+                    Field::new("id", Schema::integer()),
+                    Field::new("id", Schema::string()),
+                ])),
+                RouteError::DuplicateField {
+                    path: "/items".to_owned(),
+                    location: SchemaLocation::Body,
+                    name: "id".to_owned(),
+                },
+            ),
+            (
+                body(Schema::object([
+                    Field::new("main", tag.clone()),
+                    Field::new("other", Schema::nullable(other_tag)),
+                ])),
+                RouteError::ModelNameConflict {
+                    path: "/items".to_owned(),
+                    location: SchemaLocation::Body,
+                    name: "Tag".to_owned(),
+                },
+            ),
+            (
+                body(Schema::reference("Node")),
+                RouteError::UnresolvedReference {
+                    path: "/items".to_owned(),
+                    location: SchemaLocation::Body,
+                    name: "Node".to_owned(),
+                },
+            ),
+            (
+                body(tree(serde_json::json!([{"label": 1, "children": []}]))),
+                RouteError::InvalidDefault {
+                    path: "/items".to_owned(),
+                    location: SchemaLocation::Body,
+                    name: "children".to_owned(),
+                },
+            ),
+            (
+                body(Schema::file()),
+                RouteError::FileInJsonBody {
+                    path: "/items".to_owned(),
+                },
+            ),
+        ];
+
+        for (description, error) in cases {
+            assert_eq!(check(&description), Err(error));
+        }
+        assert_eq!(check(&body(tag)), Ok(()));
+        assert!(keeps_decoder(Schema::nullable(Schema::integer())));
+        assert!(!keeps_decoder(Schema::nullable(Schema::map(
+            Schema::integer()
+        ))));
+    }
+
     #[test]
     fn rejects_a_second_body() {
         let two = items("/items")

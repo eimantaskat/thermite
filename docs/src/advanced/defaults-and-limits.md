@@ -117,7 +117,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Whether a [Unix socket](server-settings.md#a-unix-socket)'s path may already hold a file, a stale socket included | No; `Server::bind_unix` fails with `ServerError::Bind` | Fixed |
 | Permissions of a Unix socket's file | `0o600`, only the app's own user connects | `Server::bind_unix_with_permissions`; a mode past `0o777` is refused |
 | Whether the forwarded headers of a peer on a Unix socket are believed | No, not even with `TrustedProxies::any()`, which makes serving on a socket fail | `TrustedProxies::with_unix_socket` |
-| Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path` |
+| Attributes of a [cookie](response-parts.md#cookies) | `Secure`, `HttpOnly`, `SameSite=lax`, `Path=/` | `SetCookie::secure`, `http_only`, `same_site`, `path`, `without_path` |
 | Whether [static files](../tutorial/static-files.md#hidden-files) whose name starts with a dot are served | No, a 404; `.well-known` at the top of the directory is | `StaticFiles::serve_hidden_files` |
 | `X-Content-Type-Options` on a static file or a `FileResponse`, and on their 400 and 416 range refusals | `nosniff` | Fixed |
 | Headers [`SecurityHeadersMiddleware`](middleware.md#the-middleware-thermite-provides) adds, when a response doesn't have them | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` | `SecurityHeadersMiddleware::content_type_options`, `frame_options`, `referrer_policy` |

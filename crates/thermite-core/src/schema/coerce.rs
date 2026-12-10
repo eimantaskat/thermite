@@ -123,6 +123,8 @@ impl Schema {
             Kind::Time => time(&value),
             Kind::DateTime(offset) => date_time(&value, *offset),
             Kind::Uuid => uuid(&value),
+            Kind::Nullable(_) if value.is_null() => Ok(Coerced::Unchanged),
+            Kind::Nullable(inner) => return inner.validate_within(value, location, context),
             Kind::Any => Ok(Coerced::Unchanged),
             Kind::File => return file(value, location, context),
         };
@@ -1824,6 +1826,71 @@ mod tests {
         assert_eq!(
             check(&scores, json!([1])),
             failed(ErrorKind::DictType, json!(["body"]), json!([1]))
+        );
+    }
+
+    #[test]
+    fn a_nullable_schema_takes_null_or_a_value_of_the_inner_one() {
+        let rating = Schema::nullable(Schema::integer_between(1, 5));
+        let item = Schema::model("Item", [Field::new("name", Schema::string())]);
+
+        assert_eq!(check(&rating, json!(null)), Ok(json!(null)));
+        assert_eq!(check(&rating, json!(3)), Ok(json!(3)));
+        assert_eq!(
+            check(&Schema::nullable(item.clone()), json!({"name": "a"})),
+            Ok(json!({"name": "a"}))
+        );
+        assert_eq!(
+            check(
+                &Schema::array(Schema::nullable(Schema::string())),
+                json!(["a", null])
+            ),
+            Ok(json!(["a", null]))
+        );
+        assert_eq!(
+            check(&Schema::nullable(item), json!({})),
+            failed(ErrorKind::Missing, json!(["body", "name"]), json!({}))
+        );
+    }
+
+    #[test]
+    fn a_nullable_schema_reports_only_the_inner_schema_s_errors() {
+        let rating = Schema::nullable(Schema::integer_between(1, 5));
+
+        assert_eq!(
+            check(&rating, json!("x")),
+            failed(ErrorKind::IntType, json!(["body"]), json!("x"))
+        );
+        assert_eq!(
+            check(&rating, json!(6)),
+            failed_with(ErrorKind::LessThanEqual, json!(6), json!({"le": 5}))
+        );
+        assert_eq!(
+            check_text(&Schema::nullable(Schema::integer()), json!("null")),
+            check_text(&Schema::integer(), json!("null"))
+        );
+    }
+
+    #[test]
+    fn masks_a_password_inside_a_nullable_schema() {
+        let login = Schema::model(
+            "Login",
+            [
+                Field::new("name", Schema::string()),
+                Field::new("password", Schema::nullable(Schema::password())),
+            ],
+        );
+
+        let errors = check(&login, json!({"password": 5})).unwrap_err();
+
+        assert_eq!(
+            errors[0].to_json()["input"],
+            json!({"password": "**********"})
+        );
+        assert_eq!(errors[1].to_json()["input"], json!("**********"));
+        assert_eq!(
+            check(&Schema::array(login), json!("hunter2")).unwrap_err()[0].to_json()["input"],
+            json!("**********")
         );
     }
 

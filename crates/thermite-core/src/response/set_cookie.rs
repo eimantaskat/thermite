@@ -55,8 +55,9 @@ pub struct SetCookie {
     name: String,
     value: String,
     max_age: Option<Duration>,
-    expires: Option<SystemTime>,
-    path: String,
+    expires: Option<Expires>,
+    // None leaves `Path` out, so the browser takes the request's directory
+    path: Option<String>,
     domain: Option<String>,
     secure: bool,
     http_only: bool,
@@ -64,7 +65,17 @@ pub struct SetCookie {
     partitioned: bool,
 }
 
+// when the cookie expires: a time, or a duration from when its header is written
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Expires {
+    At(SystemTime),
+    In(Duration),
+}
+
 /// Which other sites' requests carry a cookie, its `SameSite` attribute.
+///
+/// Every cookie has one, as a browser left to choose treats a cookie without it differently from
+/// another browser: some as `Lax`, others as sent with every request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SameSite {
@@ -99,6 +110,30 @@ pub enum InvalidCookie {
     )]
     Name {
         /// The name as given.
+        name: String,
+    },
+    /// The [path](SetCookie::path) is empty or doesn't start with `/`, which browsers ignore, using the request's directory instead; [`SetCookie::without_path`] says that.
+    #[error(
+        "the cookie `{name}` has a path that doesn't start with `/`, which browsers ignore; use .without_path() to leave it out"
+    )]
+    Path {
+        /// The cookie's name.
+        name: String,
+    },
+    /// The [domain](SetCookie::domain) is empty or only dots; a cookie for the request's host alone has no domain set.
+    #[error(
+        "the cookie `{name}` has an empty domain or one of dots alone; leave .domain() out for a cookie of the request's host alone"
+    )]
+    Domain {
+        /// The cookie's name.
+        name: String,
+    },
+    /// The cookie [expires](SetCookie::expires) at a time before 1970 or after 9999, which a cookie's date cannot hold.
+    #[error(
+        "the cookie `{name}` expires at a time a cookie's date cannot hold, before 1970 or after 9999"
+    )]
+    Expires {
+        /// The cookie's name.
         name: String,
     },
     /// The value holds a character beyond Latin-1, or the path or domain one a header cannot hold, such as a `;`.
@@ -136,7 +171,7 @@ impl SetCookie {
             value: value.into(),
             max_age: None,
             expires: None,
-            path: "/".to_owned(),
+            path: Some("/".to_owned()),
             domain: None,
             secure: true,
             http_only: true,
@@ -145,17 +180,31 @@ impl SetCookie {
         }
     }
 
-    /// The cookie that deletes the one named `name`, as Starlette's `delete_cookie` writes it: empty and already expired.
+    /// The cookie that deletes this one: the same cookie, empty and already expired.
     ///
-    /// A cookie set with a path or domain is deleted only by one with the same path and domain.
-    /// The deleting cookie is `Secure` too, which a browser ignores from a page over plain HTTP,
-    /// so a cookie made with [`secure(false)`](Self::secure) is deleted there by
-    /// `SetCookie::expired(name).secure(false)`.
+    /// A browser deletes a cookie only for one of the same name, path and domain, and from a page
+    /// over plain HTTP only for one that isn't `Secure`, so the cookie to expire is built as the
+    /// one that was set, its value aside. One set [`without_path`](Self::without_path) takes the
+    /// directory of the request that set it, so only a response to a request in that directory
+    /// deletes it.
+    ///
+    /// ```
+    /// use thermite_core::SetCookie;
+    ///
+    /// # fn main() -> Result<(), thermite_core::InvalidCookie> {
+    /// let theme = SetCookie::new("theme", "dark").path("/settings").secure(false);
+    /// let deleting = theme.expire().to_header_value()?;
+    /// let deleting = deleting.to_str().unwrap_or_default();
+    ///
+    /// assert!(deleting.starts_with("theme=\"\"; expires="));
+    /// assert!(deleting.ends_with("; HttpOnly; Max-Age=0; Path=/settings; SameSite=lax"));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
-    pub fn expired(name: impl Into<String>) -> Self {
-        Self::new(name, "")
-            .max_age(Duration::ZERO)
-            .expires(SystemTime::now())
+    pub fn expire(mut self) -> Self {
+        self.value = String::new();
+        self.max_age(Duration::ZERO).expires_in(Duration::ZERO)
     }
 
     /// How long the browser keeps the cookie, its `Max-Age` in whole seconds.
@@ -165,21 +214,52 @@ impl SetCookie {
         self
     }
 
-    /// When the browser drops the cookie, its `expires`, written to the second.
+    /// When the browser drops the cookie, its `expires`, written to the second; replaces an [`expires_in`](Self::expires_in) set before.
+    ///
+    /// A time before 1970 or after 9999 cannot be written, and makes the cookie an
+    /// [`InvalidCookie::Expires`].
     #[must_use]
     pub fn expires(mut self, expires: SystemTime) -> Self {
-        self.expires = Some(expires);
+        self.expires = Some(Expires::At(expires));
         self
     }
 
-    /// The path under which the browser sends the cookie back, `/` unless set.
+    /// Drops the cookie `duration` after its header is written, its `expires`; replaces an [`expires`](Self::expires) set before.
+    ///
+    /// The time is worked out each time the header is written, so a cookie built once and set on
+    /// many responses expires that long after each. A duration reaching past 9999 makes the
+    /// cookie an [`InvalidCookie::Expires`]. [`max_age`](Self::max_age) says the same to every
+    /// browser in use today, and a browser given both follows `Max-Age`.
+    #[must_use]
+    pub fn expires_in(mut self, duration: Duration) -> Self {
+        self.expires = Some(Expires::In(duration));
+        self
+    }
+
+    /// The path under which the browser sends the cookie back, `/` unless set; it must start with `/`.
+    ///
+    /// A path that doesn't is an [`InvalidCookie::Path`] when the header is written, since
+    /// browsers would ignore it.
     #[must_use]
     pub fn path(mut self, path: impl Into<String>) -> Self {
-        self.path = path.into();
+        self.path = Some(path.into());
         self
     }
 
-    /// The domain whose requests carry the cookie, its subdomains included.
+    /// Leaves out the `Path` attribute, so the browser sends the cookie back under the directory of the request that set it, such as `/account` for `/account/login`.
+    ///
+    /// Only a response to a request in that same directory can then delete the cookie, so a
+    /// cookie that will be deleted is better given its [`path`](Self::path) explicitly.
+    #[must_use]
+    pub fn without_path(mut self) -> Self {
+        self.path = None;
+        self
+    }
+
+    /// The domain whose requests carry the cookie, its subdomains included; without it, only the request's host gets the cookie back.
+    ///
+    /// An empty domain, or one of dots alone such as `.`, is an [`InvalidCookie::Domain`] when
+    /// the header is written.
     #[must_use]
     pub fn domain(mut self, domain: impl Into<String>) -> Self {
         self.domain = Some(domain.into());
@@ -235,10 +315,17 @@ impl SetCookie {
     /// [`InvalidCookie::Name`] when Python's cookies would refuse the name,
     /// [`InvalidCookie::SameSiteNoneWithoutSecure`] for [`SameSite::None`] with
     /// [`secure(false)`](Self::secure), [`InvalidCookie::PartitionedWithoutSecure`] for a
-    /// [partitioned](Self::partitioned) cookie with `secure(false)`, and
+    /// [partitioned](Self::partitioned) cookie with `secure(false)`, [`InvalidCookie::Path`] for
+    /// a path not starting with `/`, [`InvalidCookie::Domain`] for a domain empty or of dots alone,
+    /// [`InvalidCookie::Expires`] for an expiry before 1970 or after 9999, and
     /// [`InvalidCookie::NotAHeader`] when the value holds a character beyond Latin-1, or the path
     /// or domain a `;` or a control character.
     pub fn to_header_value(&self) -> Result<HeaderValue, InvalidCookie> {
+        self.header_value_at(SystemTime::now())
+    }
+
+    // `now` is when the header is written, which an `expires_in` counts from
+    fn header_value_at(&self, now: SystemTime) -> Result<HeaderValue, InvalidCookie> {
         if !is_legal(&self.name) || RESERVED.contains(&self.name.to_ascii_lowercase().as_str()) {
             return Err(InvalidCookie::Name {
                 name: self.name.clone(),
@@ -254,9 +341,33 @@ impl SetCookie {
                 name: self.name.clone(),
             });
         }
-        let not_a_header = || InvalidCookie::NotAHeader {
-            name: self.name.clone(),
+        let name = || self.name.clone();
+        if self
+            .path
+            .as_deref()
+            .is_some_and(|path| !path.starts_with('/'))
+        {
+            return Err(InvalidCookie::Path { name: name() });
+        }
+        if self
+            .domain
+            .as_deref()
+            .is_some_and(|domain| domain.bytes().all(|byte| byte == b'.'))
+        {
+            return Err(InvalidCookie::Domain { name: name() });
+        }
+        let expires = match self.expires {
+            Some(Expires::At(time)) => Some(time),
+            Some(Expires::In(duration)) => Some(
+                now.checked_add(duration)
+                    .ok_or_else(|| InvalidCookie::Expires { name: name() })?,
+            ),
+            None => None,
         };
+        let expires = expires
+            .map(|time| http_date(time).ok_or_else(|| InvalidCookie::Expires { name: name() }))
+            .transpose()?;
+        let not_a_header = || InvalidCookie::NotAHeader { name: name() };
         let mut cookie = format!(
             "{}={}",
             self.name,
@@ -270,11 +381,11 @@ impl SetCookie {
                 cookie.push_str(value);
             }
         };
-        if let Some(domain) = self.domain.as_deref().filter(|domain| !domain.is_empty()) {
+        if let Some(domain) = &self.domain {
             attribute("Domain", Some(domain));
         }
-        if let Some(expires) = self.expires {
-            attribute("expires", Some(&http_date(expires)));
+        if let Some(expires) = &expires {
+            attribute("expires", Some(expires));
         }
         if self.http_only {
             attribute("HttpOnly", None);
@@ -285,14 +396,14 @@ impl SetCookie {
         if self.partitioned {
             attribute("Partitioned", None);
         }
-        if !self.path.is_empty() {
-            attribute("Path", Some(&self.path));
+        if let Some(path) = &self.path {
+            attribute("Path", Some(path));
         }
         attribute("SameSite", Some(self.same_site.as_str()));
         if self.secure {
             attribute("Secure", None);
         }
-        let attributes = [Some(self.path.as_str()), self.domain.as_deref()];
+        let attributes = [self.path.as_deref(), self.domain.as_deref()];
         if attributes
             .into_iter()
             .flatten()
@@ -341,13 +452,11 @@ fn quote(value: &str) -> Option<String> {
     Some(quoted)
 }
 
-// httpdate refuses a time before 1970 or after 9999, so one outside is written as the nearest it can write
-fn http_date(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
-        .min(LATEST_HTTP_DATE);
-    httpdate::fmt_http_date(UNIX_EPOCH + Duration::from_secs(seconds))
+// None for a time before 1970 or after 9999, which httpdate cannot write
+fn http_date(time: SystemTime) -> Option<String> {
+    let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    (seconds <= LATEST_HTTP_DATE)
+        .then(|| httpdate::fmt_http_date(UNIX_EPOCH + Duration::from_secs(seconds)))
 }
 
 #[cfg(test)]
@@ -404,17 +513,57 @@ mod tests {
         assert_eq!(quote("€"), None);
     }
 
-    #[test]
-    fn an_expired_cookie_is_empty_with_no_time_left() {
-        let cookie = SetCookie::expired("old")
-            .path("/p")
-            .same_site(SameSite::None);
-        let header = written(&cookie);
+    fn written_at(cookie: &SetCookie, now: SystemTime) -> Result<String, InvalidCookie> {
+        cookie
+            .header_value_at(now)
+            .map(|header| header.to_str().unwrap().to_owned())
+    }
 
-        assert!(header.starts_with("old=\"\"; expires="), "{header}");
+    const NOW: Duration = Duration::from_secs(1_795_806_169);
+
+    #[test]
+    fn an_expired_cookie_is_the_same_cookie_empty_with_no_time_left() {
+        let cookie = SetCookie::new("old", "v")
+            .path("/p")
+            .domain("x.org")
+            .same_site(SameSite::None)
+            .partitioned()
+            .http_only(false)
+            .expires(UNIX_EPOCH)
+            .max_age(Duration::from_secs(60));
+
+        assert_eq!(
+            written_at(&cookie.expire(), UNIX_EPOCH + NOW),
+            Ok("old=\"\"; Domain=x.org; expires=Fri, 27 Nov 2026 19:02:49 GMT; Max-Age=0; Partitioned; Path=/p; SameSite=none; Secure".to_owned())
+        );
+        assert_eq!(
+            written_at(
+                &SetCookie::new("plain", "v").secure(false).expire(),
+                UNIX_EPOCH + NOW
+            ),
+            Ok("plain=\"\"; expires=Fri, 27 Nov 2026 19:02:49 GMT; HttpOnly; Max-Age=0; Path=/; SameSite=lax".to_owned())
+        );
+        assert!(written(&SetCookie::new("old", "v").expire()).starts_with("old=\"\"; expires="),);
+    }
+
+    #[test]
+    fn expires_a_duration_after_the_header_is_written_the_last_of_the_two_ways_winning() {
+        let in_a_minute = SetCookie::new("k", "v").expires_in(Duration::from_secs(60));
+        let at_epoch = in_a_minute.clone().expires(UNIX_EPOCH);
+
+        assert_eq!(
+            written_at(&in_a_minute, UNIX_EPOCH + NOW).unwrap(),
+            "k=v; expires=Fri, 27 Nov 2026 19:03:49 GMT; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+        assert_eq!(
+            written_at(&in_a_minute, UNIX_EPOCH + NOW + Duration::from_secs(60)).unwrap(),
+            "k=v; expires=Fri, 27 Nov 2026 19:04:49 GMT; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+        assert!(written(&at_epoch).contains("expires=Thu, 01 Jan 1970 00:00:00 GMT"));
         assert!(
-            header.ends_with(" GMT; HttpOnly; Max-Age=0; Path=/p; SameSite=none; Secure"),
-            "{header}"
+            written_at(&at_epoch.expires_in(Duration::ZERO), UNIX_EPOCH + NOW)
+                .unwrap()
+                .contains("expires=Fri, 27 Nov 2026 19:02:49 GMT")
         );
     }
 
@@ -423,9 +572,10 @@ mod tests {
         let insecure = SetCookie::new("k", "v")
             .same_site(SameSite::None)
             .secure(false);
-        let expired = SetCookie::expired("k")
+        let expired = SetCookie::new("k", "v")
             .same_site(SameSite::None)
-            .secure(false);
+            .secure(false)
+            .expire();
 
         for cookie in [insecure, expired] {
             assert_eq!(
@@ -459,20 +609,90 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_an_empty_path_or_domain_as_simple_cookie_does() {
-        let cookie = SetCookie::new("k", "v").path("").domain("");
+    fn leaves_out_the_path_only_when_told_to() {
+        let cookie = SetCookie::new("k", "v").without_path();
 
         assert_eq!(written(&cookie), "k=v; HttpOnly; SameSite=lax; Secure");
+        assert_eq!(
+            written(&cookie.path("/a")),
+            "k=v; HttpOnly; Path=/a; SameSite=lax; Secure"
+        );
     }
 
     #[test]
-    fn writes_a_time_outside_what_a_date_can_hold_as_the_nearest_one() {
-        let early = SetCookie::new("k", "v").expires(UNIX_EPOCH - Duration::from_secs(1));
-        let late = SetCookie::new("k", "v")
-            .expires(UNIX_EPOCH + Duration::from_secs(LATEST_HTTP_DATE + 86_400));
+    fn refuses_a_path_browsers_would_ignore_and_an_empty_domain() {
+        let path_error = Err(InvalidCookie::Path {
+            name: "k".to_owned(),
+        });
 
-        assert!(written(&early).contains("expires=Thu, 01 Jan 1970 00:00:00 GMT"));
-        assert!(written(&late).contains("expires=Fri, 31 Dec 9999 23:59:59 GMT"));
+        for path in ["", "a", "a/b", " /a"] {
+            assert_eq!(
+                SetCookie::new("k", "v").path(path).to_header_value(),
+                path_error,
+                "{path:?}"
+            );
+        }
+        for domain in ["", ".", ".."] {
+            assert_eq!(
+                SetCookie::new("k", "v").domain(domain).to_header_value(),
+                Err(InvalidCookie::Domain {
+                    name: "k".to_owned()
+                }),
+                "{domain:?}"
+            );
+        }
+        assert_eq!(
+            written(&SetCookie::new("k", "v").domain(".x")),
+            "k=v; Domain=.x; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+        assert_eq!(
+            written(&SetCookie::new("k", "v").path("/").domain("x")),
+            "k=v; Domain=x; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+    }
+
+    #[test]
+    fn refuses_a_time_a_cookie_s_date_cannot_hold() {
+        let latest = UNIX_EPOCH + Duration::from_secs(LATEST_HTTP_DATE);
+        let refused = Err(InvalidCookie::Expires {
+            name: "k".to_owned(),
+        });
+        let at = |time| SetCookie::new("k", "v").expires(time).to_header_value();
+
+        assert!(
+            written(&SetCookie::new("k", "v").expires(UNIX_EPOCH))
+                .contains("expires=Thu, 01 Jan 1970 00:00:00 GMT")
+        );
+        // a microsecond, as Windows keeps time in steps of 100 nanoseconds
+        assert_eq!(
+            at(UNIX_EPOCH.checked_sub(Duration::from_micros(1)).unwrap()),
+            refused
+        );
+        assert!(
+            written(&SetCookie::new("k", "v").expires(latest + Duration::from_millis(999)))
+                .contains("expires=Fri, 31 Dec 9999 23:59:59 GMT")
+        );
+        assert_eq!(at(latest + Duration::from_secs(1)), refused);
+    }
+
+    #[test]
+    fn refuses_a_duration_reaching_past_what_a_cookie_s_date_or_a_time_can_hold() {
+        let now = UNIX_EPOCH + NOW;
+        let until_latest = Duration::from_secs(LATEST_HTTP_DATE)
+            .checked_sub(NOW)
+            .unwrap();
+        let refused = Err(InvalidCookie::Expires {
+            name: "k".to_owned(),
+        });
+        let after = |duration| written_at(&SetCookie::new("k", "v").expires_in(duration), now);
+
+        assert!(
+            after(until_latest)
+                .unwrap()
+                .contains("expires=Fri, 31 Dec 9999 23:59:59 GMT")
+        );
+        assert_eq!(after(until_latest + Duration::from_secs(1)), refused);
+        assert_eq!(after(Duration::MAX), refused);
     }
 
     #[test]
@@ -518,6 +738,24 @@ mod tests {
         assert_eq!(
             header.as_bytes(),
             b"k=v; HttpOnly; Path=/caf\xe9; SameSite=lax; Secure"
+        );
+    }
+
+    #[test]
+    fn says_how_to_fix_a_path_a_domain_or_an_expiry() {
+        let name = || "k".to_owned();
+
+        assert_eq!(
+            InvalidCookie::Path { name: name() }.to_string(),
+            "the cookie `k` has a path that doesn't start with `/`, which browsers ignore; use .without_path() to leave it out"
+        );
+        assert_eq!(
+            InvalidCookie::Domain { name: name() }.to_string(),
+            "the cookie `k` has an empty domain or one of dots alone; leave .domain() out for a cookie of the request's host alone"
+        );
+        assert_eq!(
+            InvalidCookie::Expires { name: name() }.to_string(),
+            "the cookie `k` expires at a time a cookie's date cannot hold, before 1970 or after 9999"
         );
     }
 

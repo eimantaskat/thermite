@@ -31,6 +31,13 @@ struct Guide<'schema> {
 
 impl<'schema> Guide<'schema> {
     fn new(schema: &'schema Schema, nullable: bool, models: Models<'schema>) -> Self {
+        if let Kind::Nullable(inner) = &schema.kind {
+            return Self {
+                schema: inner,
+                nullable: true,
+                models,
+            };
+        }
         Self {
             schema,
             nullable,
@@ -76,7 +83,8 @@ impl<'schema> Guide<'schema> {
                 fields,
             },
             Kind::Any | Kind::Reference(_) => Target::Unchecked,
-            Kind::File => Target::Nothing,
+            // `new` unwraps a nullable schema, so one here could only be refused
+            Kind::File | Kind::Nullable(_) => Target::Nothing,
         };
         (target, schema.constraints.as_deref())
     }

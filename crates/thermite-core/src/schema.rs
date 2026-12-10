@@ -53,6 +53,8 @@ enum Kind {
     },
     // a model repeated inside itself, standing for the nearest enclosing model of that name
     Reference(String),
+    // null, or a value of the schema inside, which is never nullable itself
+    Nullable(Box<Schema>),
     // one of a few strings, documented once by name like a model
     Enumeration {
         name: String,
@@ -260,6 +262,35 @@ impl Schema {
         Self::of(Kind::Reference(name.into()))
     }
 
+    /// Null, or a value of `inner`: the schema of a Rust `Option`, shown in the docs as `anyOf` the inner schema and `null`.
+    ///
+    /// A value that is not null is validated against `inner`, and a failure reports `inner`'s
+    /// errors only, since saying that null would also have done adds nothing a client can act
+    /// on. Making a nullable schema nullable again leaves it as it is, and so does making
+    /// [`any`](Self::any) nullable, as any value already includes null.
+    ///
+    /// Only JSON holds null, so a parameter or a form field with a nullable schema, which could
+    /// never be null, fails when the route is added with
+    /// [`RouteError::UnsupportedParameterType`](crate::RouteError::UnsupportedParameterType) or
+    /// [`RouteError::UnsupportedFormFieldType`](crate::RouteError::UnsupportedFormFieldType);
+    /// a parameter that may be left out is an [`optional`](Field::optional) field instead.
+    /// Constraints go on `inner`: set on the nullable schema, they fail with
+    /// [`RouteError::InvalidConstraint`](crate::RouteError::InvalidConstraint).
+    ///
+    /// ```
+    /// use thermite_core::Schema;
+    ///
+    /// let rating = Schema::nullable(Schema::integer().greater_than_or_equal(1));
+    /// assert_eq!(Schema::nullable(rating.clone()), rating);
+    /// ```
+    #[must_use]
+    pub fn nullable(inner: Schema) -> Self {
+        if inner.is_nullable() || inner.kind == Kind::Any {
+            return inner;
+        }
+        Self::of(Kind::Nullable(Box::new(inner)))
+    }
+
     /// Any JSON value, like pydantic's `Any`.
     #[must_use]
     pub fn any() -> Self {
@@ -428,8 +459,13 @@ impl Schema {
                 | Kind::Map(_)
                 | Kind::Object { .. }
                 | Kind::Reference(_)
+                | Kind::Nullable(_)
                 | Kind::File
         )
+    }
+
+    pub(crate) fn is_nullable(&self) -> bool {
+        matches!(self.kind, Kind::Nullable(_))
     }
 
     // a set is sent as a list too, so wherever a list's items are read, a set's are
@@ -454,7 +490,9 @@ impl Schema {
     pub(crate) fn contains_file(&self) -> bool {
         match &self.kind {
             Kind::File => true,
-            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => items.contains_file(),
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
+                items.contains_file()
+            }
             Kind::Object { fields, .. } => fields.iter().any(|field| field.schema.contains_file()),
             _ => false,
         }
@@ -502,7 +540,7 @@ impl Schema {
             return Some(problem.describe(field));
         }
         match &self.kind {
-            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
                 items.invalid_constraint(field)
             }
             Kind::Object { fields, .. } => fields
@@ -526,7 +564,9 @@ impl Schema {
             .as_deref()
             .is_some_and(Constraints::need_validation)
             || match &self.kind {
-                Kind::Array(items) | Kind::Set(items) => items.needs_validation(),
+                Kind::Array(items) | Kind::Set(items) | Kind::Nullable(items) => {
+                    items.needs_validation()
+                }
                 Kind::Object { fields, .. } => {
                     self.on_unknown_fields() != UnknownFields::DecoderForbids
                         || fields.iter().any(|field| field.schema.needs_validation())
@@ -538,7 +578,9 @@ impl Schema {
 
     pub(crate) fn duplicate_field(&self) -> Option<&str> {
         match &self.kind {
-            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => items.duplicate_field(),
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
+                items.duplicate_field()
+            }
             Kind::Object { fields, .. } => {
                 let mut seen = HashSet::new();
                 fields
@@ -565,7 +607,7 @@ impl Schema {
         seen: &mut HashMap<&'schema str, &'schema Schema>,
     ) -> Option<&'schema str> {
         match &self.kind {
-            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
                 items.conflicting_model_name_among(seen)
             }
             Kind::Enumeration { name, .. } => seen
@@ -592,7 +634,7 @@ impl Schema {
 
     fn unresolved_reference_within(&self, models: &Models<'_>) -> Option<&str> {
         match &self.kind {
-            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
                 items.unresolved_reference_within(models)
             }
             Kind::Object { name, fields } => {
@@ -612,7 +654,7 @@ impl Schema {
 
     fn invalid_default_within(&self, models: &Models<'_>) -> Option<&str> {
         match &self.kind {
-            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
                 items.invalid_default_within(models)
             }
             Kind::Object { name, fields } => {

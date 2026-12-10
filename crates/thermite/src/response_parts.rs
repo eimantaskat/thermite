@@ -131,18 +131,21 @@ impl ResponseParts {
         Ok(())
     }
 
-    /// Deletes the cookie `name`, as Starlette's `response.delete_cookie` does, with an empty cookie already expired.
+    /// Deletes `cookie`, setting it [expired](SetCookie::expire): empty, with no time left.
     ///
-    /// A cookie set with a path or domain is deleted by setting [`SetCookie::expired`] with the same
-    /// ones. The deleting cookie is `Secure`, which a browser ignores from a page over plain HTTP,
-    /// so a cookie made with [`secure(false)`](SetCookie::secure) is deleted there by setting
-    /// `SetCookie::expired(name).secure(false)`.
+    /// A browser deletes a cookie only for one of the same name, path and domain, and from a page
+    /// over plain HTTP only for one that isn't `Secure`, so `cookie` is built as the one that was
+    /// set; its value is ignored. A function building the cookie, called to set it and to delete
+    /// it, keeps the two alike. A cookie set [`without_path`](SetCookie::without_path) is deleted
+    /// only by a response to a request in the directory it was set from, so a cookie that will be
+    /// deleted is better given an explicit [`path`](SetCookie::path).
     ///
     /// # Errors
     ///
-    /// [`InvalidCookie`] when the name is not one a cookie can have.
-    pub fn delete_cookie(&self, name: impl Into<String>) -> Result<(), InvalidCookie> {
-        self.set_cookie(&SetCookie::expired(name))
+    /// [`InvalidCookie`] when the cookie cannot be written in a header, as for
+    /// [`set_cookie`](Self::set_cookie).
+    pub fn delete_cookie(&self, cookie: &SetCookie) -> Result<(), InvalidCookie> {
+        self.set_cookie(&cookie.clone().expire())
     }
 
     fn parts(&self) -> MutexGuard<'_, Parts> {
@@ -230,7 +233,9 @@ mod tests {
         parts.append_header("x-a", "2").unwrap();
         parts.insert_header("X-B", 3_u16).unwrap();
         parts.set_cookie(&SetCookie::new("theme", "dark")).unwrap();
-        parts.delete_cookie("old").unwrap();
+        parts
+            .delete_cookie(&SetCookie::new("old", "v").path("/old"))
+            .unwrap();
         let mut response = "hi".into_response();
         response
             .headers_mut()
@@ -246,11 +251,11 @@ mod tests {
             cookies[0],
             "theme=dark; HttpOnly; Path=/; SameSite=lax; Secure"
         );
+        let deleted = cookies[1].to_str().unwrap();
+        assert!(deleted.starts_with("old=\"\"; expires="), "{deleted}");
         assert!(
-            cookies[1]
-                .to_str()
-                .unwrap()
-                .starts_with("old=\"\"; expires=")
+            deleted.ends_with(" GMT; HttpOnly; Max-Age=0; Path=/old; SameSite=lax; Secure"),
+            "{deleted}"
         );
     }
 
@@ -311,6 +316,12 @@ mod tests {
             })
         );
         assert!(parts.set_cookie(&SetCookie::new("bad key", "v")).is_err());
+        assert_eq!(
+            parts.delete_cookie(&SetCookie::new("k", "v").path("k")),
+            Err(InvalidCookie::Path {
+                name: "k".to_owned()
+            })
+        );
         assert!(parts.parts().headers.is_empty());
         assert_eq!(
             InvalidHeader::Value {

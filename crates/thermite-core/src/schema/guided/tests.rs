@@ -498,3 +498,47 @@ fn checks_a_pattern() {
     assert!(shape_allowed(&code, r#""abc""#));
     assert!(!shape_allowed(&code, r#""ABC""#));
 }
+
+#[test]
+fn reads_null_or_the_inner_value_where_the_schema_is_nullable() {
+    let rating = Schema::nullable(Schema::integer_between(1, 5));
+    let ratings = Schema::array(rating.clone());
+
+    assert_eq!(reads::<Option<u8>>(&rating, "null"), Some(None));
+    assert_eq!(reads::<Option<u8>>(&rating, "3"), Some(Some(3)));
+    assert_eq!(reads::<Option<u8>>(&rating, "6"), None);
+    assert_eq!(reads::<Option<u8>>(&rating, "\"3\""), None);
+    assert_eq!(reads::<Option<u8>>(&Schema::integer(), "null"), None);
+    assert_eq!(
+        reads::<Vec<Option<u8>>>(&ratings, "[1, null]"),
+        Some(vec![Some(1), None])
+    );
+    assert_eq!(reads::<Vec<Option<u8>>>(&ratings, "[null, 9]"), None);
+}
+
+// serde reads a missing `Option` as None whatever its schema, so a default for a nullable schema is left to validation too
+#[test]
+fn leaves_a_missing_field_of_a_nullable_schema_with_a_default_to_validation() {
+    let labelled = |default: Value| {
+        Schema::model(
+            "Point",
+            [
+                Field::new("x", Schema::integer()),
+                Field::new("label", Schema::nullable(Schema::string())).with_default(default),
+            ],
+        )
+    };
+
+    assert_eq!(
+        reads::<Point>(&labelled(json!("origin")), r#"{"x": 1}"#),
+        None
+    );
+    assert_eq!(
+        reads::<Point>(&labelled(Value::Null), r#"{"x": 1}"#),
+        Some(Point { x: 1, label: None })
+    );
+    assert_eq!(
+        reads::<Point>(&labelled(json!("origin")), r#"{"x": 1, "label": null}"#),
+        Some(Point { x: 1, label: None })
+    );
+}
