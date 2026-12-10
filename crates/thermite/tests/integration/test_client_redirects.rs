@@ -247,8 +247,8 @@ async fn runs_the_background_tasks_of_every_redirect_before_giving_up() -> TestR
         async move {
             tasks.add(async move {
                 counted.fetch_add(1, Ordering::SeqCst);
-            });
-            Redirect::to("/loop")
+            })?;
+            Ok::<_, thermite::Error>(Redirect::to("/loop"))
         }
     })?;
     let client = TestClient::start(app).await?;

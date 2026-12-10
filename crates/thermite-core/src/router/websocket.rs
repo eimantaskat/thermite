@@ -7,7 +7,7 @@ use super::check::{Checked, Inputs, check_description};
 use super::extract::{ReadBody, extract_arguments, read_query};
 use super::table::Lookup;
 use super::{Dispatch, Limits, Resolved, Router, parse_path};
-use crate::connection::Protocol;
+use crate::connection::{Protocol, is_secure};
 use crate::description::RouteDescription;
 use crate::handler::Request;
 use crate::handshake::refusal;
@@ -149,7 +149,7 @@ impl Router {
                     .websocket_origins
                     .as_ref()
                     .unwrap_or(&self.websocket_origins);
-                if let Err(status) = origins.check(request.headers()) {
+                if let Err(status) = origins.check(request.headers(), is_secure(request)) {
                     return Dispatch::Respond(refusal(status));
                 }
                 let limits = &route.input_limits.resolved;

@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use futures_util::Stream;
 
-use crate::background::{Task, run_in_order};
+use crate::background::{TaskQueue, run_in_order};
 use crate::body::{Body, BoxError};
 use crate::handler::{Request, RequestHandler, Response};
 use crate::response::internal_server_error;
@@ -28,7 +28,7 @@ pub(super) async fn call_catching_panics(
         })
 }
 
-pub(super) async fn run_catching_panics(tasks: Vec<Task>) {
+pub(super) async fn run_catching_panics(tasks: TaskQueue) {
     if let Err(payload) = catching_panics(|| run_in_order(tasks)).await {
         tracing::error!(
             panic = message(payload.as_ref()),

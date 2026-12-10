@@ -21,6 +21,12 @@ This page's app keeps the notifications it sends in a list, so you can see them 
 A handler that takes `BackgroundTasks` can add tasks to it with `tasks.add`.
 A task is any future, here an `async move { ... }` block.
 It runs once the response is sent, and tasks run one after another in the order they were added.
+A copy of `tasks` moved into a task can add more while the response's tasks run, such as a follow-up once the email is sent; each runs after those already added, within the same [time limit](#seeing-it-run).
+
+`tasks.add` returns a `Result`, so the handler ends it with `?` and returns a `Result` itself.
+A task nothing would run is refused with `BackgroundTasksFinished` rather than dropped without a word: one added through a copy kept once the response's tasks have all run, or were dropped by the time limit, a panic or the shutdown, and one added once the request is over without its tasks running, as after an `Err` from the handler or a response that was never sent.
+In a handler or a dependency, while the request runs, adding succeeds; a refused one answers 500 through `?`, as any `thermite::Error` does.
+A [WebSocket](../advanced/websockets.md) handler has no response for tasks to run after, so tasks it adds don't run, and adding is refused only once the session has ended.
 
 `async move` moves what the block uses, `email` and `outbox`, into the task.
 The handler has returned by the time the task runs, so the task has to own its values rather than borrow them from the handler.
@@ -31,6 +37,7 @@ They join the same list as the handler's.
 
 As in FastAPI, a response the handler returns runs its tasks, even one with an error status such as `(StatusCode::NOT_FOUND, ...)`.
 An `Err` from the handler doesn't run them, nor does a request refused before the handler, such as a 422.
+A dependency that [closes after the response](dependencies-with-yield.md#when-it-runs) closes once every task has run, those added while the tasks ran included.
 
 ## State shared by every request
 

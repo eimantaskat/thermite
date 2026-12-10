@@ -124,9 +124,11 @@ fn failing_app(log: &Log) -> Result<App, Box<dyn Error>> {
     Ok(App::new().get("/fails", move |tasks: BackgroundTasks| {
         let log = log.clone();
         async move {
-            tasks.add(async move { log.record("task") });
+            tasks.add(async move { log.record("task") })?;
             let failure = later(Err(io::Error::other("the database went away")));
-            StreamingResponse::from_results(stream::iter([Ok("partial")]).chain(failure))
+            Ok::<_, thermite::Error>(StreamingResponse::from_results(
+                stream::iter([Ok("partial")]).chain(failure),
+            ))
         }
     })?)
 }
@@ -238,8 +240,8 @@ async fn background_tasks_run_once_the_stream_has_ended() -> TestResult {
             let chunks = chunks.stream();
             let log = log.clone();
             async move {
-                tasks.add(async move { log.record("task") });
-                StreamingResponse::new(chunks)
+                tasks.add(async move { log.record("task") })?;
+                Ok::<_, thermite::Error>(StreamingResponse::new(chunks))
             }
         }
     })?;

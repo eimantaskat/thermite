@@ -43,6 +43,13 @@ impl Domain {
             Self::Suffix(domain) => domain_matches(host, domain),
         }
     }
+
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Any => None,
+            Self::Host(domain) | Self::Suffix(domain) => Some(domain),
+        }
+    }
 }
 
 impl CookieJar {
@@ -52,10 +59,27 @@ impl CookieJar {
                 .to_str()
                 .ok()
                 .and_then(|header| parse(header, url, now))
+                .filter(|cookie| url.secure || !self.shadows(cookie, now))
             {
                 self.insert(cookie, now);
             }
         }
+    }
+
+    // RFC 6265bis: a page over plain HTTP may not overwrite, nor delete, a Secure cookie it would shadow
+    fn shadows(&self, cookie: &Parsed, now: SystemTime) -> bool {
+        let Some(domain) = cookie.domain.name() else {
+            return false;
+        };
+        self.cookies.iter().any(|stored| {
+            stored.secure
+                && !stored.expired(now)
+                && stored.name == cookie.name
+                && stored.domain.name().is_some_and(|stored_domain| {
+                    domain_matches(stored_domain, domain) || domain_matches(domain, stored_domain)
+                })
+                && path_matches(&cookie.path, &stored.path)
+        })
     }
 
     pub(super) fn set(&mut self, name: String, value: String) {
@@ -191,6 +215,17 @@ fn parse(header: &str, url: &TestUrl, now: SystemTime) -> Option<Parsed> {
     if secure && !url.secure {
         return None;
     }
+    // RFC 6265bis's prefixes, matched whatever their case
+    let prefixed = |prefix: &str| {
+        name.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    if prefixed("__secure-") && !secure {
+        return None;
+    }
+    if prefixed("__host-") && !(secure && domain.is_none() && path.as_deref() == Some("/")) {
+        return None;
+    }
     let host = url.host();
     let domain = match domain {
         Some(domain) if domain_matches(&host, &domain) => Domain::Suffix(domain),
@@ -290,6 +325,110 @@ mod tests {
 
         assert_eq!(sent(&mut plain, "/", at(0)), "kept=1");
         assert_eq!(sent(&mut secure, "/", at(0)), "kept=1; held=2");
+    }
+
+    fn store(jar: &mut CookieJar, target: &str, set_cookie: &'static str) {
+        jar.store(
+            &url(target),
+            &HeaderMap::from_iter([(SET_COOKIE, HeaderValue::from_static(set_cookie))]),
+            at(0),
+        );
+    }
+
+    #[test]
+    fn a_plain_http_response_does_not_overwrite_or_delete_a_secure_cookie() {
+        let mut jar = jar_after("/", &["session=secret; Secure", "other=1; Secure"]);
+        store(&mut jar, "http://testserver/", "session=forged");
+        store(&mut jar, "http://testserver/a", "session=below; Path=/a/b");
+        store(&mut jar, "http://sub.testserver/", "session=sub");
+        store(&mut jar, "http://testserver/", "other=; Max-Age=0");
+
+        assert_eq!(sent(&mut jar, "/a/b", at(0)), "session=secret; other=1");
+        assert_eq!(jar.get("session", at(0)), Some("secret"));
+    }
+
+    #[test]
+    fn an_expired_secure_cookie_shadows_nothing() {
+        let mut jar = jar_after("/", &["session=secret; Secure; Max-Age=1"]);
+        jar.store(
+            &url("http://testserver/"),
+            &HeaderMap::from_iter([(SET_COOKIE, HeaderValue::from_static("session=plain"))]),
+            at(5),
+        );
+
+        assert_eq!(sent(&mut jar, "http://testserver/", at(5)), "session=plain");
+    }
+
+    #[test]
+    fn a_host_prefix_needs_the_path_attribute_even_from_the_root() {
+        let mut jar = jar_after("/", &["__Host-x=1; Secure", "__Host-y=2; Secure; Path=/"]);
+
+        assert_eq!(sent(&mut jar, "/", at(0)), "__Host-y=2");
+    }
+
+    #[test]
+    fn a_cookie_the_test_sets_neither_shadows_nor_is_shadowed() {
+        let mut jar = CookieJar::default();
+        jar.set("session".to_owned(), "set".to_owned());
+        jar.cookies[0].secure = true;
+        let from_test = Parsed {
+            name: "session".to_owned(),
+            value: "again".to_owned(),
+            domain: Domain::Any,
+            path: "/".to_owned(),
+            secure: false,
+            expires: None,
+        };
+        let from_response = Parsed {
+            domain: Domain::Host("testserver".to_owned()),
+            ..from_test
+        };
+
+        assert!(!jar.shadows(&from_response, at(0)));
+        assert!(!jar.shadows(
+            &Parsed {
+                domain: Domain::Any,
+                ..from_response
+            },
+            at(0)
+        ));
+    }
+
+    #[test]
+    fn a_plain_http_response_still_sets_a_cookie_no_secure_one_shadows() {
+        let mut jar = jar_after("/", &["deep=secret; Secure; Path=/a", "kept=1"]);
+        store(&mut jar, "http://testserver/", "deep=plain; Path=/");
+        store(&mut jar, "http://testserver/", "kept=2");
+        store(&mut jar, "http://elsewhere/", "deep=other");
+        store(&mut jar, "/", "kept=3; Secure");
+
+        assert_eq!(sent(&mut jar, "http://testserver/", at(0)), "deep=plain");
+        assert_eq!(
+            sent(&mut jar, "/a", at(0)),
+            "deep=secret; kept=3; deep=plain"
+        );
+        assert_eq!(sent(&mut jar, "http://elsewhere/", at(0)), "deep=other");
+    }
+
+    #[test]
+    fn ignores_a_prefixed_cookie_without_what_its_prefix_needs() {
+        let mut jar = jar_after(
+            "/dir/page",
+            &[
+                "__Secure-plain=1",
+                "__secure-kept=2; Secure; Path=/",
+                "__Host-domain=3; Secure; Path=/; Domain=testserver",
+                "__Host-path=4; Secure; Path=/dir",
+                "__Host-nopath=5; Secure",
+                "__host-insecure=6; Path=/",
+                "__HOST-kept=7; Secure; Path=/",
+            ],
+        );
+
+        assert_eq!(
+            sent(&mut jar, "/dir/page", at(0)),
+            "__secure-kept=2; __HOST-kept=7"
+        );
     }
 
     #[test]

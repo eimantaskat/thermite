@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use std::convert::Infallible;
 use std::error::Error;
 use std::future::{Future, pending, ready};
@@ -334,8 +335,12 @@ fn adding_an_endless_task(
     move |_request: Request| {
         let tasks = BackgroundTasks::new();
         let after = events.clone();
-        tasks.add(pending());
-        tasks.add(async move { after.record("after the endless task") });
+        tasks
+            .add(pending())
+            .expect("a list not yet finished takes every task");
+        tasks
+            .add(async move { after.record("after the endless task") })
+            .expect("a list not yet finished takes every task");
         let mut response = Response::new(Body::from("ok"));
         attach_background_tasks(&mut response, tasks);
         ready(response)

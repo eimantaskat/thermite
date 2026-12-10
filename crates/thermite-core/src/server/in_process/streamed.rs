@@ -6,7 +6,7 @@ use bytes::Bytes;
 use futures_util::Stream;
 
 use super::Panics;
-use crate::background::{Task, run_in_order};
+use crate::background::{Task, TaskQueue, run_in_order};
 use crate::body::{Body, BoxError};
 use crate::server::panic::{poll_catching_panics, run_catching_panics};
 use crate::server::response_body::warn_skipped_tasks;
@@ -23,18 +23,16 @@ pub(super) struct Streamed {
 impl Streamed {
     pub(super) fn new(
         body: Body,
-        tasks: Vec<Task>,
+        tasks: Option<TaskQueue>,
         timeout: Option<Duration>,
         panics: Panics,
     ) -> Self {
-        let tasks: Option<Task> = match (tasks.is_empty(), panics) {
-            (true, _) => None,
-            (false, Panics::Reach) => Some(Box::pin(within_timeout(run_in_order(tasks), timeout))),
-            (false, Panics::Answer500) => Some(Box::pin(within_timeout(
-                run_catching_panics(tasks),
-                timeout,
-            ))),
-        };
+        let tasks = tasks.map(|tasks| -> Task {
+            match panics {
+                Panics::Reach => Box::pin(within_timeout(run_in_order(tasks), timeout)),
+                Panics::Answer500 => Box::pin(within_timeout(run_catching_panics(tasks), timeout)),
+            }
+        });
         Self {
             body: Some(body),
             tasks,

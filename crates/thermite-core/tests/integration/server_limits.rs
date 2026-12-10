@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use std::convert::Infallible;
 use std::error::Error;
 use std::future::{pending, ready};
@@ -104,7 +105,9 @@ async fn a_connection_counts_against_the_limit_until_its_background_tasks_have_r
         move |_request: Request| {
             let tasks = BackgroundTasks::new();
             let release = Arc::clone(&task_release);
-            tasks.add(async move { release.notified().await });
+            tasks
+                .add(async move { release.notified().await })
+                .expect("a list not yet finished takes every task");
             let mut response = text_response(StatusCode::OK, "ok");
             attach_background_tasks(&mut response, tasks);
             ready(response)

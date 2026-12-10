@@ -1,5 +1,6 @@
 // a test binary of its own: while one subscriber is registered, tracing caches whether a log call
 // is wanted from whichever thread reaches it first, which in a shared binary is another test's
+#![allow(clippy::expect_used)]
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -676,7 +677,9 @@ impl<Handler: RequestHandler> RequestHandler for HoldingTheTaskPlace<Handler> {
                 return answering.await;
             }
             let tasks = BackgroundTasks::new();
-            tasks.add(async move { release.notified().await });
+            tasks
+                .add(async move { release.notified().await })
+                .expect("a list not yet finished takes every task");
             let mut response = Response::new(Body::from("ok"));
             attach_background_tasks(&mut response, tasks);
             response

@@ -160,6 +160,22 @@ pub enum InvalidCookie {
         /// The cookie's name.
         name: String,
     },
+    /// The name starts with `__Secure-`, in any case, but the cookie was made [not secure](SetCookie::secure), which browsers refuse.
+    #[error(
+        "the cookie `{name}` has the `__Secure-` prefix without Secure, which browsers refuse; drop .secure(false)"
+    )]
+    SecurePrefix {
+        /// The cookie's name.
+        name: String,
+    },
+    /// The name starts with `__Host-`, in any case, but the cookie is [not secure](SetCookie::secure), has a [path](SetCookie::path) other than `/` or a [domain](SetCookie::domain), which browsers refuse.
+    #[error(
+        "the cookie `{name}` has the `__Host-` prefix, which browsers accept only with Secure, Path=/ and no Domain"
+    )]
+    HostPrefix {
+        /// The cookie's name.
+        name: String,
+    },
 }
 
 impl SetCookie {
@@ -315,7 +331,10 @@ impl SetCookie {
     /// [`InvalidCookie::Name`] when Python's cookies would refuse the name,
     /// [`InvalidCookie::SameSiteNoneWithoutSecure`] for [`SameSite::None`] with
     /// [`secure(false)`](Self::secure), [`InvalidCookie::PartitionedWithoutSecure`] for a
-    /// [partitioned](Self::partitioned) cookie with `secure(false)`, [`InvalidCookie::Path`] for
+    /// [partitioned](Self::partitioned) cookie with `secure(false)`,
+    /// [`InvalidCookie::SecurePrefix`] for a name starting with `__Secure-` with `secure(false)`,
+    /// [`InvalidCookie::HostPrefix`] for a name starting with `__Host-` without `Secure`, with a
+    /// path other than `/` or with a domain, [`InvalidCookie::Path`] for
     /// a path not starting with `/`, [`InvalidCookie::Domain`] for a domain empty or of dots alone,
     /// [`InvalidCookie::Expires`] for an expiry before 1970 or after 9999, and
     /// [`InvalidCookie::NotAHeader`] when the value holds a character beyond Latin-1, or the path
@@ -355,6 +374,14 @@ impl SetCookie {
             .is_some_and(|domain| domain.bytes().all(|byte| byte == b'.'))
         {
             return Err(InvalidCookie::Domain { name: name() });
+        }
+        if has_prefix(&self.name, "__secure-") && !self.secure {
+            return Err(InvalidCookie::SecurePrefix { name: name() });
+        }
+        if has_prefix(&self.name, "__host-")
+            && !(self.secure && self.path.as_deref() == Some("/") && self.domain.is_none())
+        {
+            return Err(InvalidCookie::HostPrefix { name: name() });
         }
         let expires = match self.expires {
             Some(Expires::At(time)) => Some(time),
@@ -420,6 +447,12 @@ impl SetCookie {
             .and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())
             .ok_or_else(not_a_header)
     }
+}
+
+// browsers match the prefixes whatever their case; `prefix` is given lowercase
+fn has_prefix(name: &str, prefix: &str) -> bool {
+    name.get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
 fn is_legal(text: &str) -> bool {
@@ -605,6 +638,98 @@ mod tests {
         assert_eq!(
             written(&SetCookie::new("k", "v").partitioned()),
             "k=v; HttpOnly; Partitioned; Path=/; SameSite=lax; Secure"
+        );
+    }
+
+    #[test]
+    fn refuses_a_secure_prefix_without_secure_whatever_its_case() {
+        for name in ["__Secure-id", "__secure-id", "__SECURE-id"] {
+            assert_eq!(
+                SetCookie::new(name, "v").secure(false).to_header_value(),
+                Err(InvalidCookie::SecurePrefix {
+                    name: name.to_owned()
+                }),
+                "{name}"
+            );
+            assert!(
+                SetCookie::new(name, "v")
+                    .path("/a")
+                    .domain("x.org")
+                    .to_header_value()
+                    .is_ok(),
+                "{name}"
+            );
+        }
+        assert!(
+            SetCookie::new("__Secure", "v")
+                .secure(false)
+                .to_header_value()
+                .is_ok()
+        );
+        assert!(
+            SetCookie::new("__Secure-id", "v")
+                .expire()
+                .to_header_value()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn refuses_a_host_prefix_without_secure_with_another_path_or_with_a_domain() {
+        let host = || SetCookie::new("__Host-id", "v");
+        let refused = [
+            host().secure(false),
+            host().path("/a"),
+            host().path("//"),
+            host().without_path(),
+            host().domain("x.org"),
+            SetCookie::new("__HOST-id", "v").domain("x.org"),
+        ];
+        assert_eq!(
+            host().domain("").to_header_value(),
+            Err(InvalidCookie::Domain {
+                name: "__Host-id".to_owned()
+            })
+        );
+        assert_eq!(
+            host().path("a").to_header_value(),
+            Err(InvalidCookie::Path {
+                name: "__Host-id".to_owned()
+            })
+        );
+
+        for cookie in refused {
+            let name = cookie.name().to_owned();
+            assert_eq!(
+                cookie.to_header_value(),
+                Err(InvalidCookie::HostPrefix { name }),
+                "{cookie:?}"
+            );
+        }
+        assert_eq!(
+            written(&host()),
+            "__Host-id=v; HttpOnly; Path=/; SameSite=lax; Secure"
+        );
+        assert!(host().expire().to_header_value().is_ok());
+        assert!(
+            SetCookie::new("__Host", "v")
+                .domain("x.org")
+                .to_header_value()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn says_what_a_prefix_needs() {
+        let name = || "__Host-id".to_owned();
+
+        assert_eq!(
+            InvalidCookie::HostPrefix { name: name() }.to_string(),
+            "the cookie `__Host-id` has the `__Host-` prefix, which browsers accept only with Secure, Path=/ and no Domain"
+        );
+        assert_eq!(
+            InvalidCookie::SecurePrefix { name: name() }.to_string(),
+            "the cookie `__Host-id` has the `__Secure-` prefix without Secure, which browsers refuse; drop .secure(false)"
         );
     }
 

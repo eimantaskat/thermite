@@ -156,8 +156,10 @@ A browser lets any page open a WebSocket to any server.
 FastAPI, Starlette and uvicorn accept the handshake whatever page it comes from, so a page of another origin can talk to the app as the user.
 It has the cookies the browser sends with its handshake: every cookie for a page on another subdomain of the same site, and the `SameSite=None` ones for a page on another site.
 It also reaches what the user's browser can, such as an app on `localhost` or on an intranet.
-Thermite checks the handshake's `Origin` header, which a browser always sends, and by default accepts only a page from the same origin: an `http` or `https` page served from the host and port the `Host` header names.
-The scheme isn't compared, so a page served over `https` through a proxy that ends TLS still passes.
+Thermite checks the handshake's `Origin` header, which a browser always sends, and by default accepts only a page from the same origin: a page served from the host and port the `Host` header names.
+When a [trusted proxy](behind-a-proxy.md#the-clients-address-and-scheme) says the client used `https`, the page has to be `https` too, so a plain `http` page on the same host, which anyone on the network could have altered, is refused.
+Otherwise the page may be `http` or `https`, since the server can't tell whether a proxy it doesn't trust ended TLS in front of it.
+Behind a gateway, the gateway passes the client's own `Host` on, as every URL the app writes also needs; one that replaces it with the app's address makes every browser's handshake a 403.
 
 A handshake from another origin is refused with 403, as is `Origin: null`, which a sandboxed page or a local file sends.
 One without `Origin` comes from a client that isn't a browser, such as a script or a mobile app, which no other site can drive, so it is let through.

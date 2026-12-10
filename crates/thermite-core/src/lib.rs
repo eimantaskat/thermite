@@ -36,7 +36,10 @@ mod validation;
 mod websocket;
 
 pub use arguments::Arguments;
-pub use background::{BackgroundTasks, attach_background_tasks};
+pub use background::{
+    BackgroundTasks, BackgroundTasksFinished, attach_background_tasks, attach_final_task,
+    attach_request_background_tasks, request_background_tasks,
+};
 pub use body::{Body, BodyError, BoxError};
 pub use connection::{
     InvalidProxy, TrustedProxies, base_url, client_address, request_url, root_path, scheme,

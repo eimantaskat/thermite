@@ -161,16 +161,20 @@ pub fn scheme<Body>(request: &http::Request<Body>) -> &'static str {
 
 // Starlette picks the scheme of a URL by its protocol and whether the request was secure
 fn scheme_for<Body>(request: &http::Request<Body>, protocol: Protocol) -> &'static str {
-    let secure = request
-        .extensions()
-        .get::<Connection>()
-        .is_some_and(|connection| connection.scheme == Scheme::Https);
-    match (protocol, secure) {
+    match (protocol, is_secure(request)) {
         (Protocol::Http, false) => "http",
         (Protocol::Http, true) => "https",
         (Protocol::WebSocket, false) => "ws",
         (Protocol::WebSocket, true) => "wss",
     }
+}
+
+// whether the client is known to have used TLS: plain HTTP may still be TLS ended by a proxy no one trusted
+pub(crate) fn is_secure<Body>(request: &http::Request<Body>) -> bool {
+    request
+        .extensions()
+        .get::<Connection>()
+        .is_some_and(|connection| connection.scheme == Scheme::Https)
 }
 
 /// The prefix a proxy strips before passing the request on, like Starlette's `request.scope["root_path"]`, set by [`Server::with_root_path`](crate::Server::with_root_path).

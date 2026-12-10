@@ -1853,6 +1853,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_cookie_value_as_sent_without_percent_decoding() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::cookie("plain", Schema::string()))
+            .parameter(Parameter::cookie("quoted", Schema::string()));
+        let request = with_headers("/items", &[("cookie", b"plain=a%20b; quoted=\"c%2Fd\"")]);
+
+        let arguments = extract(&description, &request).unwrap();
+
+        assert_eq!(arguments.cookie("plain"), Some(&json!("a%20b")));
+        assert_eq!(arguments.cookie("quoted"), Some(&json!("c%2Fd")));
+    }
+
+    #[test]
     fn reports_the_body_errors_of_a_dependency_in_its_place() {
         let description = RouteDescription::new(Method::POST, "/items")
             .parameter(Parameter::query("limit", Schema::integer()))

@@ -3,19 +3,23 @@ use std::time::Duration;
 
 use super::panic::run_catching_panics;
 use super::slots::Slot;
-use crate::background::Task;
+use crate::background::TaskQueue;
 
 // a response's background tasks, holding one of the places its connection has for them
 pub(super) struct ResponseTasks {
-    tasks: Vec<Task>,
+    tasks: TaskQueue,
     slot: Slot,
     timeout: Option<Duration>,
 }
 
 impl ResponseTasks {
     // a response without tasks gives its place back at once
-    pub(super) fn new(tasks: Vec<Task>, slot: Slot, timeout: Option<Duration>) -> Option<Self> {
-        (!tasks.is_empty()).then_some(Self {
+    pub(super) fn new(
+        tasks: Option<TaskQueue>,
+        slot: Slot,
+        timeout: Option<Duration>,
+    ) -> Option<Self> {
+        tasks.map(|tasks| Self {
             tasks,
             slot,
             timeout,

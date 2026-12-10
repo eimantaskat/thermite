@@ -52,6 +52,7 @@ A function that builds the cookie, `session_cookie` here, called both to set and
 
 `set_cookie` returns a `Result`, since some cookies can't be written: a name with a space, or one named after an attribute such as `expires`, as Python's cookies refuse them.
 A cookie with `SameSite::None` or `.partitioned()` and `.secure(false)` is refused too, since browsers drop it, where Starlette writes it anyway.
+So is a name with a prefix whose rules the cookie breaks, which browsers drop as well, the prefix matched in any case: `__Secure-` needs `Secure`, and `__Host-` needs `Secure`, `Path=/` and no domain, so a `__Host-` cookie is sent back to its own host only and no subdomain can set one over it.
 So is a path that doesn't start with `/`, which browsers would ignore, an empty domain or one of dots alone, and an `expires` before 1970 or after 9999, which a cookie's date can't hold: each is a mistake to fix rather than one to write as something else.
 `?` passes the error on, and `thermite::Error` takes any error, answering a 500 as an exception FastAPI doesn't handle would.
 

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use std::error::Error;
 use std::future::{pending, ready};
 use std::sync::Arc;
@@ -17,6 +18,26 @@ use crate::support::{Events, RunningServer, TEST_TIMEOUT, TestResult, text_respo
 // long enough that an answer would have come, short enough to keep the tests quick
 const NO_ANSWER_WITHIN: Duration = Duration::from_millis(300);
 
+// a task that panics is what one of these tests is about
+#[allow(clippy::panic)]
+fn fail() {
+    panic!("task failed");
+}
+
+// adds `task` from a task of the response's own, once they are running
+fn add_while_running(
+    tasks: &BackgroundTasks,
+    task: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    let more = tasks.clone();
+    tasks
+        .add(async move {
+            more.add(task)
+                .expect("a list still running takes every task");
+        })
+        .expect("a list not yet finished takes every task");
+}
+
 // each path adds its own tasks to the response
 fn adding_tasks(
     events: &Events,
@@ -30,29 +51,62 @@ fn adding_tasks(
         match request.uri().path() {
             "/waits" => {
                 let release = Arc::clone(&release);
-                tasks.add(async move {
+                tasks
+                    .add(async move {
+                        if let Ok(permit) = release.acquire().await {
+                            permit.forget();
+                        }
+                        first.record("released");
+                    })
+                    .expect("a list not yet finished takes every task");
+            }
+            "/endless" => {
+                tasks
+                    .add(pending())
+                    .expect("a list not yet finished takes every task");
+                tasks
+                    .add(async move { second.record("after the endless task") })
+                    .expect("a list not yet finished takes every task");
+            }
+            "/sleeps" => tasks
+                .add(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    first.record("slept");
+                })
+                .expect("a list not yet finished takes every task"),
+            "/sleeps-twice" => {
+                tasks
+                    .add(async move {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        first.record("first slept");
+                    })
+                    .expect("a list not yet finished takes every task");
+                tasks
+                    .add(async move {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        second.record("second slept");
+                    })
+                    .expect("a list not yet finished takes every task");
+            }
+            "/adds-waiting" => {
+                let release = Arc::clone(&release);
+                add_while_running(&tasks, async move {
                     if let Ok(permit) = release.acquire().await {
                         permit.forget();
                     }
-                    first.record("released");
+                    first.record("added task released");
                 });
             }
-            "/endless" => {
-                tasks.add(pending());
-                tasks.add(async move { second.record("after the endless task") });
-            }
-            "/sleeps" => tasks.add(async move {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                first.record("slept");
-            }),
-            "/sleeps-twice" => {
-                tasks.add(async move {
-                    tokio::time::sleep(Duration::from_millis(150)).await;
-                    first.record("first slept");
+            "/adds-endless" => {
+                add_while_running(&tasks, pending());
+                add_while_running(&tasks, async move {
+                    second.record("after the added endless task");
                 });
-                tasks.add(async move {
-                    tokio::time::sleep(Duration::from_millis(150)).await;
-                    second.record("second slept");
+            }
+            "/adds-panicking" => {
+                add_while_running(&tasks, async { fail() });
+                add_while_running(&tasks, async move {
+                    second.record("after the added panic");
                 });
             }
             _ => {}
@@ -320,4 +374,51 @@ async fn refuses_to_serve_with_a_background_task_limit_out_of_range() -> TestRes
         );
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn a_task_added_while_the_tasks_run_holds_the_response_s_place() -> TestResult {
+    let running = start(|server| server.with_background_task_limit(1)).await?;
+    let mut stream = running.connect().await?;
+
+    answered(&mut stream, "/adds-waiting").await?;
+    send(&mut stream, "/").await?;
+    assert_waiting(&mut stream).await?;
+    running.release.add_permits(1);
+    let answer = timeout(TEST_TIMEOUT, read_answer(&mut stream)).await??;
+
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert_eq!(running.events.recorded(), ["added task released"]);
+    running.stop().await
+}
+
+#[tokio::test]
+async fn the_background_task_timeout_cuts_off_a_task_added_while_the_tasks_run() -> TestResult {
+    let running = start(|server| {
+        server
+            .with_background_task_limit(1)
+            .with_background_task_timeout(Duration::from_millis(100))
+    })
+    .await?;
+    let mut stream = running.connect().await?;
+
+    answered(&mut stream, "/adds-endless").await?;
+    answered(&mut stream, "/").await?;
+
+    assert_eq!(running.events.recorded(), Vec::<&str>::new());
+    running.stop().await
+}
+
+#[tokio::test]
+async fn a_panic_in_a_task_added_while_the_tasks_run_is_caught() -> TestResult {
+    let running = start(|server| server.with_background_task_limit(1)).await?;
+    let mut stream = running.connect().await?;
+
+    answered(&mut stream, "/adds-panicking").await?;
+    answered(&mut stream, "/").await?;
+    answered(&mut stream, "/sleeps").await?;
+    answered(&mut stream, "/").await?;
+
+    assert_eq!(running.events.recorded(), ["slept"]);
+    running.stop().await
 }
