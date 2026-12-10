@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use http::Uri;
 use http::uri::{Authority, Scheme};
 
@@ -57,7 +60,7 @@ impl BaseUrl {
             return Some(TestUrl {
                 secure: self.secure,
                 authority: self.authority.clone(),
-                path_and_query: format!("{}{target}", self.path),
+                path_and_query: format!("{}{}", self.path, encode_non_ascii(target)),
             });
         }
         TestUrl::absolute(target)
@@ -74,7 +77,7 @@ pub(super) struct TestUrl {
 
 impl TestUrl {
     fn absolute(url: &str) -> Option<Self> {
-        let uri: Uri = url.parse().ok()?;
+        let uri: Uri = encode_non_ascii(url).parse().ok()?;
         let secure = match uri.scheme() {
             Some(scheme) if *scheme == Scheme::HTTPS => true,
             Some(scheme) if *scheme == Scheme::HTTP => false,
@@ -137,6 +140,7 @@ impl TestUrl {
     // the URL a Location header names, resolved against this one as RFC 3986 says
     pub(super) fn resolve(&self, reference: &str) -> Option<Self> {
         let reference = reference.split_once('#').map_or(reference, |(url, _)| url);
+        let reference = &*encode_non_ascii(reference);
         // a scheme is what comes before a `:` that no `/` or `?` precedes
         let has_scheme = reference
             .split([':', '/', '?'])
@@ -181,6 +185,25 @@ impl TestUrl {
             path_and_query,
         })
     }
+}
+
+// each byte past ASCII as its percent escape, as an HTTP client sends a path or query typed with them
+fn encode_non_ascii(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return Cow::Borrowed(text);
+    }
+    let mut encoded = String::with_capacity(text.len() * 3);
+    for character in text.chars() {
+        if character.is_ascii() {
+            encoded.push(character);
+        } else {
+            let mut bytes = [0; 4];
+            for byte in character.encode_utf8(&mut bytes).bytes() {
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        }
+    }
+    Cow::Owned(encoded)
 }
 
 fn default_port(secure: bool) -> u16 {
@@ -240,6 +263,25 @@ mod tests {
         assert_eq!(
             joined.map(|url| url.to_uri_string()).as_deref(),
             Some("https://example.com/api/items?q=1")
+        );
+    }
+
+    #[test]
+    fn percent_encodes_characters_past_ascii_in_a_path_an_absolute_url_or_a_location() {
+        let joined = BaseUrl::default().join("/caf\u{e9}?q=\u{e9}");
+        let absolute = BaseUrl::default().join("http://other.test/\u{e9}");
+
+        assert_eq!(
+            joined.map(|url| url.to_uri_string()).as_deref(),
+            Some("https://testserver/caf%C3%A9?q=%C3%A9")
+        );
+        assert_eq!(
+            absolute.map(|url| url.to_uri_string()).as_deref(),
+            Some("http://other.test/%C3%A9")
+        );
+        assert_eq!(
+            resolved("https://testserver/a/b", "\u{e9}").as_deref(),
+            Some("https://testserver/a/%C3%A9")
         );
     }
 

@@ -18,9 +18,9 @@ use crate::background::take_background_tasks;
 use crate::body::{Body, BodyError};
 use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath, Scheme};
 use crate::handler::{Request, RequestHandler, Response};
-use crate::request_body::BodyRefusal;
 #[cfg(feature = "multipart")]
 use crate::request_body::{BodyChunks, UnreadBody};
+use crate::request_body::{BodyRefusal, ServerBodyLimit};
 use crate::response::{allows_body, body_refused};
 #[cfg(feature = "multipart")]
 use tokio::time::Instant;
@@ -173,7 +173,8 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         if let Some(root_path) = &self.root_path {
             root_path.add_to(&mut request);
         }
-        let (head, body) = request.into_parts();
+        let (mut head, body) = request.into_parts();
+        head.extensions.insert(ServerBodyLimit(self.body_limit));
         let reading = self.handler.body_reading(&head);
         if body.len() > reading.limit().unwrap_or(self.body_limit) {
             return body_refused(BodyRefusal::TooLarge);

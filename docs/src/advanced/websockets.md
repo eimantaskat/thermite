@@ -114,7 +114,7 @@ A connection that isn't split can do the same from one task: `tokio::select!` ov
 `SetCookie::to_header_value` can fail too, so `welcome_back` gives `None` if either did, and the handler then answers 500 with `deny`; with these values neither does.
 
 `iter_text` is Starlette's `iter_text()`: a stream of the client's text messages, which ends when the connection closes, so `while let` takes each in turn.
-A binary message closes the connection with 1003 and ends the stream, as `receive_text` does; `iter_bytes` and `iter_json::<T>()` work the same way, and a message that isn't JSON of `T` closes it with 1007.
+A binary message closes the connection with 1003 and ends the stream, as `receive_text` does; `iter_bytes` and `iter_json::<T>()` work the same way, and a message that isn't JSON of `T` closes it with 1007, as does one with an object that repeats a key, which an HTTP body is refused for too.
 `next` comes from `futures_util::StreamExt`, which needs the futures-util crate.
 The stream doesn't say how the connection ended; `receive` answers that once it has.
 The stream borrows the receiver, so this handler splits the connection first, to send while it reads.

@@ -61,6 +61,7 @@ It can be given:
 - `.body(bytes)` for a body sent as it is.
 
 `.send().await?` sends it and waits for the whole response.
+A path or query written with characters past ASCII, such as `client.get("/items/café")`, is sent percent-encoded, `/items/caf%C3%A9`, as an HTTP client sends it, since the app refuses a request target holding a raw byte that isn't ASCII.
 
 ### Responses
 

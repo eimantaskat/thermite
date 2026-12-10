@@ -93,6 +93,25 @@ pub enum OpenApiError {
         /// The path of the route using the second scheme.
         path: String,
     },
+    /// Two routes with the same operation id, given with
+    /// [`RouteDescription::with_operation_id`](crate::RouteDescription::with_operation_id) or
+    /// made from their names, paths and methods, which a client generated from the document
+    /// cannot tell apart.
+    #[error(
+        "the routes `{other_method} {other_path}` and `{method} {path}` both have the operation id `{operation_id}`; give one of them another operation id"
+    )]
+    DuplicateOperationId {
+        /// The id both routes have.
+        operation_id: String,
+        /// The method of the second route.
+        method: Method,
+        /// The path of the second route.
+        path: String,
+        /// The method of the first route.
+        other_method: Method,
+        /// The path of the first route.
+        other_path: String,
+    },
     /// A response given by [`OpenApi::validation_responses`] whose schema has a problem.
     #[error("the response {} that replaces the validation error {problem}", status.as_str())]
     InvalidValidationResponse {

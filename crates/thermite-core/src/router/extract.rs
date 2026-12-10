@@ -19,8 +19,8 @@ use crate::arguments::Arguments;
 use crate::description::{BodyEncoding, BodyPresence, Parameter, ParameterLocation};
 use crate::handler::Request;
 use crate::parse::{
-    Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, decode_latin1,
-    parse_cookies, parse_json, parse_query,
+    Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, cut_duplicate_key,
+    decode_latin1, parse_cookies, parse_json, parse_query,
 };
 #[cfg(feature = "multipart")]
 use crate::parse::{MultipartError, parse_multipart};
@@ -31,7 +31,7 @@ use crate::schema::Schema;
 use crate::schema::{Field, Source, echo_unknown};
 #[cfg(feature = "multipart")]
 use crate::upload::{SpoolStore, UploadedFile, UploadedFiles, Uploads};
-use crate::validation::{ErrorKind, ErrorReport, Location, ValidationError, collect_all};
+use crate::validation::{ErrorKind, ErrorReport, Location, ValidationError, collect_all, cut_to};
 use form::form_input;
 #[cfg(feature = "multipart")]
 use form::multipart_input;
@@ -110,13 +110,16 @@ pub(super) async fn read_body(
     request: &Request,
     limits: &InputLimits,
     #[cfg(feature = "multipart")] uploads: Option<&Uploads>,
+    #[cfg(feature = "multipart")] body_limit: Option<usize>,
 ) -> Option<Result<ReadBody, BodyRejection>> {
     let content = content(request.headers());
     #[cfg(feature = "multipart")]
     if let (Some(schema), BodyEncoding::Form, Content::Multipart { boundary }) =
         (&inputs.body, &inputs.encoding, &content)
     {
-        let unread = UnreadBody::take_from(request);
+        // a form read as it arrives is held to this route's limit too, which the server may not have known
+        let unread = UnreadBody::take_from(request)
+            .map(|chunks| chunks.limited(body_limit.unwrap_or(usize::MAX), None).0);
         if unread.is_some() || request.body().len() < LARGE_BODY {
             let chunks = unread
                 .unwrap_or_else(|| BodyChunks::from_bytes(request.body().clone(), usize::MAX));
@@ -175,7 +178,7 @@ async fn read_multipart(
     let store = uploads.map(SpoolStore::new);
     let parts = parse_multipart(chunks, boundary, limits, store).await?;
     let input = multipart_input(schema, parts);
-    let location = Location::root("body");
+    let location = Location::root_within("body", limits.error_location_size_limit());
     Ok(ReadBody {
         validated: Some(schema.validate(
             input.value,
@@ -197,7 +200,7 @@ fn read_whole_body(
     let Some(schema) = &inputs.body else {
         return Ok(ReadBody::default());
     };
-    let location = Location::root("body");
+    let location = Location::root_within("body", limits.error_location_size_limit());
     let report = error_report(limits);
     let decoder = match &inputs.encoding {
         BodyEncoding::Form => {
@@ -243,7 +246,7 @@ fn read_whole_body(
     }
     // like FastAPI, a body that is not JSON fails on its own, before any parameter is checked
     let input = parse_json(body)
-        .map_err(|error| BodyRejection::Invalid(vec![json_invalid(body, &error)]))?;
+        .map_err(|error| BodyRejection::Invalid(vec![json_invalid(body, &error, limits)]))?;
     Ok(ReadBody {
         validated: Some(schema.validate(input, Source::Json, &location, &report)),
         ..ReadBody::default()
@@ -398,7 +401,10 @@ fn unknown_query_errors(
             found.push((name, value));
         }
     }
-    let root = Location::root(ParameterLocation::Query.as_str());
+    let root = Location::root_within(
+        ParameterLocation::Query.as_str(),
+        limits.error_location_size_limit(),
+    );
     found
         .into_iter()
         .map(|(name, value)| {
@@ -562,11 +568,14 @@ fn is_utf8_or_unstated<'text>(mut parameters: impl Iterator<Item = &'text str>) 
     })
 }
 
-fn json_invalid(body: &[u8], error: &serde_json::Error) -> ValidationError {
+fn json_invalid(body: &[u8], error: &serde_json::Error, limits: &InputLimits) -> ValidationError {
     let (line, column) = (error.line(), error.column());
     let suffix = format!(" at line {line} column {column}");
     let message = error.to_string();
     let message = message.strip_suffix(&suffix).unwrap_or(&message);
+    let message = cut_duplicate_key(message, |key| {
+        cut_to(key, limits.error_location_size_limit())
+    });
     // at the end of the input serde_json points at the last byte, Python just past it
     let position = if error.classify() == Category::Eof {
         body.len()
@@ -686,6 +695,8 @@ mod tests {
             inputs,
             request,
             limits,
+            #[cfg(feature = "multipart")]
+            None,
             #[cfg(feature = "multipart")]
             None,
         )
@@ -1312,11 +1323,17 @@ mod tests {
         ]);
         let limits = InputLimits::default().with_file_memory_limit(0);
 
-        let read = read_body(&inputs(&with_upload()), &request, &limits, Some(&uploads))
-            .await
-            .unwrap()
-            .ok()
-            .unwrap();
+        let read = read_body(
+            &inputs(&with_upload()),
+            &request,
+            &limits,
+            Some(&uploads),
+            None,
+        )
+        .await
+        .unwrap()
+        .ok()
+        .unwrap();
 
         assert_eq!(read.files.len(), 1);
         assert_eq!(read.files[0].in_memory(), None);
@@ -1508,6 +1525,90 @@ mod tests {
         );
 
         assert_eq!(errors.err(), Some(json_invalid_at(12, "duplicate key `a`")));
+    }
+
+    fn owned_json_request(body: String) -> Request {
+        let mut request = json_request("/items", "");
+        *request.body_mut() = Bytes::from(body);
+        request
+    }
+
+    fn locations(errors: &[ValidationError]) -> Vec<Value> {
+        errors
+            .iter()
+            .map(|error| error.to_json()["loc"].take())
+            .collect()
+    }
+
+    #[test]
+    fn a_long_key_under_many_errors_is_cut_to_the_location_size_limit_in_each() {
+        let description = with_body(Schema::map(Schema::array(Schema::integer())));
+        let key = "k".repeat(5000);
+        let body = json!({ key.as_str(): ["a", "b", "c"] }).to_string();
+        let limits = InputLimits::default().with_error_location_size_limit(100);
+
+        let errors = extract_within(
+            &description,
+            &PathParameters::default(),
+            &owned_json_request(body),
+            limits,
+        )
+        .unwrap_err();
+
+        // `["body","",0]` takes 13 bytes, leaving the key 87
+        let cut = "k".repeat(87);
+        assert_eq!(
+            locations(&errors),
+            [
+                json!(["body", cut, 0]),
+                json!(["body", cut, 1]),
+                json!(["body", cut, 2])
+            ]
+        );
+        assert!(
+            locations(&errors)
+                .iter()
+                .all(|location| location.to_string().len() == 100)
+        );
+    }
+
+    #[test]
+    fn an_unknown_query_name_is_cut_to_the_location_size_limit() {
+        let description = RouteDescription::new(Method::GET, "/items")
+            .parameter(Parameter::query("q", Schema::string()))
+            .forbid_unknown_query_parameters();
+        let limits = InputLimits::default().with_error_location_size_limit(16);
+
+        let errors = extract_within(
+            &description,
+            &PathParameters::default(),
+            &request("/items?q=a&abcdefghijk=1", None, ""),
+            limits,
+        )
+        .unwrap_err();
+
+        assert_eq!(locations(&errors), [json!(["query", "abcd"])]);
+    }
+
+    #[test]
+    fn the_repeated_key_a_json_error_names_is_cut_to_the_location_size_limit() {
+        let description = with_body(Schema::map(Schema::integer()));
+        let key = "k".repeat(50);
+        let body = format!(r#"{{"{key}": 1, "{key}": 2}}"#);
+        let within = |bytes| {
+            let limits = InputLimits::default().with_error_location_size_limit(bytes);
+            let errors = extract_within(
+                &description,
+                &PathParameters::default(),
+                &owned_json_request(body.clone()),
+                limits,
+            )
+            .unwrap_err();
+            errors[0].to_json()["ctx"]["error"].take()
+        };
+
+        assert_eq!(within(50), json!(format!("duplicate key `{key}`")));
+        assert_eq!(within(49), json!(format!("duplicate key `{}`", &key[..49])));
     }
 
     #[test]

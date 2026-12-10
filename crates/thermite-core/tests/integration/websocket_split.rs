@@ -487,6 +487,43 @@ async fn iter_json_reads_each_message_and_closes_with_1007_on_one_that_is_not_js
 }
 
 #[tokio::test]
+async fn receive_json_closes_with_1007_on_an_object_that_repeats_a_key() -> TestResult {
+    let (handler, mut reports) = reporting(|socket, report| async move {
+        let Ok(connection) = socket.accept().await else {
+            return;
+        };
+        let (_sender, mut receiver) = connection.into_split();
+        let first = receiver
+            .receive_json::<std::collections::HashMap<String, i32>>()
+            .await
+            .ok();
+        let second = receiver.receive_json::<serde_json::Value>().await.ok();
+        let _ = report.send([first.map(|map| map.len()), second.map(|_| 0)]);
+    });
+    let mut socket = connect(WebSocketLimits::default(), handler).await?;
+
+    socket
+        .send(Message::Text(r#"{"x": 1, "y": 2}"#.to_owned()))
+        .await?;
+    socket
+        .send(Message::Text(r#"{"a": {"x": 1, "x": 2}}"#.to_owned()))
+        .await?;
+    let closed = closed_with(&mut socket).await?;
+    let seen = timeout(TEST_TIMEOUT, reports.recv())
+        .await?
+        .ok_or("nothing reported")?;
+
+    assert_eq!(seen, [Some(2), None]);
+    assert_eq!(closed.code(), CloseCode::INVALID_DATA);
+    assert!(
+        closed.reason().starts_with("duplicate key `x`"),
+        "{}",
+        closed.reason()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_sender_sends_json_and_closes_with_1011_on_a_value_that_does_not_serialize() -> TestResult
 {
     let (go, wait) = oneshot::channel::<()>();

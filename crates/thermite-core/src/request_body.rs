@@ -9,6 +9,10 @@ use tokio::time::Instant;
 #[cfg(feature = "multipart")]
 pub(crate) use chunks::{BodyChunks, UnreadBody};
 
+// the server's own body limit, which holds for a route without one when a middleware sent the request to another route than its path named
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ServerBodyLimit(pub(crate) usize);
+
 /// How a server reads the body of a request, as a [`RequestHandler`](crate::RequestHandler) asks for it from the request's head.
 ///
 /// The default reads the whole body within the server's own limit before the handler is
