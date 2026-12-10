@@ -19,7 +19,10 @@ pub use cors::{CorsMiddleware, CorsMiddlewareBuilder, InvalidCors};
 pub use gzip::GZipMiddleware;
 pub use host_patterns::InvalidHostPattern;
 pub use https_redirect::{Hsts, HttpsRedirectMiddleware, InvalidHsts};
-pub use security_headers::{FrameOptions, ReferrerPolicy, SecurityHeadersMiddleware};
+pub use security_headers::{
+    ContentSecurityPolicy, FrameOptions, InvalidContentSecurityPolicy, ReferrerPolicy,
+    SecurityHeadersMiddleware,
+};
 pub use trusted_host::TrustedHostMiddleware;
 
 /// Code that runs around every request, like a FastAPI `http` middleware.

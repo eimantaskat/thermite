@@ -79,7 +79,7 @@ The server logs each request through [`tracing`](https://crates.io/crates/tracin
 The complete app installs one from [`tracing-subscriber`](https://crates.io/crates/tracing-subscriber) that writes to standard output, where Docker and most platforms collect logs:
 
 ```text
-2026-11-16T20:03:25.054976Z  INFO thermite::access: request client=172.21.0.3:46560 method=POST path=/users/signup version=HTTP/1.1 status=200 duration_ms=30.920441999999998
+2026-11-16T20:03:25.054976Z  INFO thermite::access: request client=172.21.0.3:46560 method=POST path=/users/signup version=HTTP/1.1 status=200 duration_ms=30.92 complete=true
 ```
 
 It is built with `default-features = false` and the `fmt` and `std` features, so it writes no colour codes, which would clutter collected logs.

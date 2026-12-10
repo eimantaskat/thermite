@@ -65,6 +65,7 @@ It allows a mount at `/` with `.html(true)`, which serves a directory's `index.h
 
 Here `/` still answers `Hello World` from the route, while `/hello.txt` and `/index.html` come from the directory.
 A path that is neither is a 404, not `index.html`, so a single-page app whose own router handles paths such as `/settings` still needs a route answering those with `index.html`.
+Behind [`SecurityHeadersMiddleware`](../advanced/middleware.md#the-middleware-thermite-provides), whose default `Content-Security-Policy` lets a page load nothing, such pages show without their scripts, styles and images; `.content_security_policy(Some(ContentSecurityPolicy::new("default-src 'self'")?))` lets them load their own files, and nothing from elsewhere.
 
 A `Router` can mount files too, under its prefix.
 Mounts don't appear in the docs, as in FastAPI.

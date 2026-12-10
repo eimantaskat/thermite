@@ -61,13 +61,17 @@ These are Starlette's, as FastAPI's page on advanced middleware lists them, besi
 
 Both run on WebSocket handshakes too.
 
-`SecurityHeadersMiddleware`, which Starlette doesn't have, adds three headers that tell a browser to treat the app's responses more strictly:
+`SecurityHeadersMiddleware` adds four headers that tell a browser to treat the app's responses more strictly:
 
 - `X-Content-Type-Options: nosniff`, so a browser uses the `Content-Type` as given instead of guessing one.
 - `X-Frame-Options: DENY`, so no page, the app's own included, can show the app's pages in a frame.
 - `Referrer-Policy: no-referrer`, so a browser following a link out of the app doesn't tell the other site which URL it came from.
+- `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'`, so a response a browser shows as a page loads nothing, no script, style, image or frame, can't move its links with `<base>` and can't send a form. An API answering JSON needs nothing more, and a response a browser is tricked into showing as a page can't run anything.
 
-A header the response already has is kept, so a route that is meant to be framed can answer with its own `X-Frame-Options: SAMEORIGIN`. `.frame_options(Some(FrameOptions::SameOrigin))` and `.referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin))` change a value for every route, and `None`, or `.content_type_options(false)`, sends none.
+A header the response already has is kept, so a route that is meant to be framed can answer with its own `X-Frame-Options: SAMEORIGIN`, and the docs pages keep the policy they send. `.frame_options(Some(FrameOptions::SameOrigin))`, `.referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin))` and `.content_security_policy(Some(ContentSecurityPolicy::new("default-src 'self'")?))` change a value for every route, and `None`, or `.content_type_options(false)`, sends none.
+An app serving its own pages, such as [static files](../tutorial/static-files.md) in HTML mode, opens the policy as far as they need: `default-src 'self'` lets them load their own scripts, styles and images, and nothing from elsewhere.
+`ContentSecurityPolicy::new` refuses a policy a browser would read differently from how it is written: one with a comma, which starts a second policy, a directive given twice, of which a browser keeps only the first, or a character a header can't hold.
+The default policy has no `frame-ancestors`, which a browser would follow over `X-Frame-Options`, so framing is decided by `frame_options` alone.
 It runs on what the middleware after it and the app answer, their 400s, 404s and 422s included, so it is added last to run first.
 Answers the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or 503 when a timeout runs out, or the 500 for a handler that panicked. A multipart form the router reads as it arrives is refused from inside the router, so its 413, 408 or 400 does pass through.
 It sends no `Strict-Transport-Security`, which `HttpsRedirectMiddleware::hsts` does, as that middleware knows which requests came over `https`.

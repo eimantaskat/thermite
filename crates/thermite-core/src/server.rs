@@ -597,16 +597,17 @@ impl<Handler: RequestHandler> Serving<Handler> {
                 root_path.add_to(&mut request);
             }
             async move {
+                // started first, so a request dropped while it waits for a task place is logged too
+                let mut access = AccessLog::start(connection.client, &request);
                 // taken before the body is read and the app called, so with every place taken the request waits
                 let task_slot = task_slots.acquire().await;
-                let access = AccessLog::start(connection.client, &request);
                 // taken out in either build, so the app sees the same request with or without WebSockets
                 let upgrade = request.extensions_mut().remove::<OnUpgrade>();
                 #[cfg(not(feature = "websocket"))]
                 drop(upgrade);
                 let mut response = handle_request(&handler, request, limits).await;
-                if let Some(access) = access {
-                    access.finish(response.status());
+                if let Some(access) = &mut access {
+                    access.responded(response.status(), response.headers());
                 }
                 #[cfg(feature = "websocket")]
                 if let (Some(session), Some(upgrade)) = (take_session(&mut response), upgrade) {
@@ -619,7 +620,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
                     task_timeout,
                 );
                 Ok::<_, Infallible>(
-                    response.map(|body| ResponseBody::new(body, tasks, sent, phase)),
+                    response.map(|body| ResponseBody::new(body, tasks, sent, phase, access)),
                 )
             }
         });

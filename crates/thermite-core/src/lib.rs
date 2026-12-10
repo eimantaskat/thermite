@@ -48,9 +48,10 @@ pub use http_error::HttpError;
 #[cfg(feature = "gzip")]
 pub use middleware::GZipMiddleware;
 pub use middleware::{
-    CorsMiddleware, CorsMiddlewareBuilder, FrameOptions, Hsts, HttpsRedirectMiddleware,
-    InvalidCors, InvalidHostPattern, InvalidHsts, Middleware, MiddlewareStack, Next, Pipeline,
-    ReferrerPolicy, SecurityHeadersMiddleware, TrustedHostMiddleware,
+    ContentSecurityPolicy, CorsMiddleware, CorsMiddlewareBuilder, FrameOptions, Hsts,
+    HttpsRedirectMiddleware, InvalidContentSecurityPolicy, InvalidCors, InvalidHostPattern,
+    InvalidHsts, Middleware, MiddlewareStack, Next, Pipeline, ReferrerPolicy,
+    SecurityHeadersMiddleware, TrustedHostMiddleware,
 };
 #[cfg(feature = "openapi")]
 pub use openapi::{

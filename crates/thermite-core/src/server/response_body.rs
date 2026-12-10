@@ -5,6 +5,7 @@ use bytes::Bytes;
 use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::access::AccessLog;
 use super::idle::ConnectionPhase;
 use super::panic::poll_catching_panics;
 use super::tasks::ResponseTasks;
@@ -17,6 +18,9 @@ pub(super) struct ResponseBody {
     tasks: Option<ResponseTasks>,
     sent: UnboundedSender<Task>,
     phase: ConnectionPhase,
+    access: Option<AccessLog>,
+    ended: bool,
+    written: u64,
 }
 
 impl ResponseBody {
@@ -25,12 +29,16 @@ impl ResponseBody {
         tasks: Option<ResponseTasks>,
         sent: UnboundedSender<Task>,
         phase: ConnectionPhase,
+        access: Option<AccessLog>,
     ) -> Self {
         Self {
             body,
             tasks,
             sent,
             phase,
+            access,
+            ended: false,
+            written: 0,
         }
     }
 }
@@ -46,11 +54,16 @@ impl HttpBody for ResponseBody {
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let this = self.get_mut();
         let polled = poll_catching_panics(&mut this.body, cx);
-        if let Poll::Ready(Some(Err(error))) = &polled {
-            tracing::error!(%error, "a response stream failed, closing the connection");
-            if this.tasks.take().is_some() {
-                warn_skipped_tasks();
+        match &polled {
+            Poll::Ready(Some(Err(error))) => {
+                tracing::error!(%error, "a response stream failed, closing the connection");
+                if this.tasks.take().is_some() {
+                    warn_skipped_tasks();
+                }
             }
+            Poll::Ready(Some(Ok(chunk))) => this.written += chunk.len() as u64,
+            Poll::Ready(None) => this.ended = true,
+            Poll::Pending => {}
         }
         polled.map(|chunk| chunk.map(|chunk| chunk.map(Frame::data)))
     }
@@ -74,6 +87,10 @@ pub(super) fn warn_skipped_tasks() {
 
 impl Drop for ResponseBody {
     fn drop(&mut self) {
+        // a whole body sent in one chunk is left empty, and hyper drops it without asking for the end
+        if let Some(access) = self.access.take() {
+            access.body_done(self.ended || self.is_end_stream(), self.written);
+        }
         self.phase.response_finished();
         if let Some(tasks) = self.tasks.take() {
             // the receiver is gone only when the connection was closed at the shutdown timeout
