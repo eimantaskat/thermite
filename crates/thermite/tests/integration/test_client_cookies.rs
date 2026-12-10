@@ -33,7 +33,20 @@ async fn login_both_ways(response: ResponseParts) {
 }
 
 async fn logout(response: ResponseParts) {
-    let _ = response.delete_cookie("session");
+    let _ = response.delete_cookie(&SetCookie::new("session", ""));
+}
+
+async fn logout_scoped(response: ResponseParts) {
+    let _ = response.delete_cookie(&SetCookie::new("scoped", "").path("/admin"));
+}
+
+async fn logout_plain(response: ResponseParts) {
+    let _ = response.delete_cookie(&SetCookie::new("plain", ""));
+    let _ = response.delete_cookie(&SetCookie::new("plain", "").secure(false));
+}
+
+async fn logout_plain_as_secure(response: ResponseParts) {
+    let _ = response.delete_cookie(&SetCookie::new("plain", ""));
 }
 
 async fn echo(request: RequestInfo) -> String {
@@ -54,6 +67,9 @@ fn app() -> Result<App, Box<dyn std::error::Error>> {
         .get("/login", login)?
         .get("/login-both-ways", login_both_ways)?
         .get("/logout", logout)?
+        .get("/logout-scoped", logout_scoped)?
+        .get("/logout-plain", logout_plain)?
+        .get("/logout-plain-as-secure", logout_plain_as_secure)?
         .get("/echo", echo)?
         .get("/admin/echo", echo)?;
     #[cfg(feature = "websocket")]
@@ -81,6 +97,34 @@ async fn sends_back_the_cookies_a_response_set_until_one_deletes_them() -> TestR
     assert_eq!(client.cookie("session"), None);
     assert_eq!(client.cookie("elsewhere"), None);
     assert_eq!(client.cookie("gone"), None);
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deletes_a_cookie_only_with_one_built_as_it_was_set() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+    client.get("/login").send().await?;
+    client
+        .get("http://testserver/login-both-ways")
+        .send()
+        .await?;
+
+    client.get("/logout").send().await?;
+    let scoped_kept = client.get("/admin/echo").send().await?;
+    client.get("/logout-scoped").send().await?;
+    let scoped_deleted = client.get("/admin/echo").send().await?;
+    client
+        .get("http://testserver/logout-plain-as-secure")
+        .send()
+        .await?;
+    let plain_kept = client.cookie("plain");
+    client.get("http://testserver/logout-plain").send().await?;
+
+    assert_eq!(scoped_kept.text()?, "scoped=s1; plain=p");
+    assert_eq!(scoped_deleted.text()?, "plain=p");
+    assert_eq!(plain_kept.as_deref(), Some("p"));
+    assert_eq!(client.cookie("plain"), None);
     client.stop().await;
     Ok(())
 }

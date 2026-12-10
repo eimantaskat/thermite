@@ -67,6 +67,13 @@ impl ToSchema for Value {
     }
 }
 
+// null or the inner value, as serde writes and reads an `Option`
+impl<T: ToSchema> ToSchema for Option<T> {
+    fn schema() -> Schema {
+        Schema::nullable(T::schema())
+    }
+}
+
 impl<T: ToSchema> ToSchema for Vec<T> {
     fn schema() -> Schema {
         Schema::array(T::schema())
@@ -207,6 +214,19 @@ mod tests {
         ] {
             assert_eq!(default, Value::from(0));
         }
+    }
+
+    #[test]
+    fn an_option_is_null_or_the_inner_schema() {
+        assert_eq!(
+            Option::<u8>::schema(),
+            Schema::nullable(Schema::integer_between(0, 255))
+        );
+        assert_eq!(
+            Vec::<Option<String>>::schema(),
+            Schema::array(Schema::nullable(Schema::string()))
+        );
+        assert_eq!(Option::<Option<bool>>::schema(), Option::<bool>::schema());
     }
 
     #[test]

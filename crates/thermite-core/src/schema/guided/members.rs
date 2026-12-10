@@ -176,7 +176,7 @@ impl<'schema, A> Members<'schema, A> {
                 && match &field.presence {
                     Presence::Required => true,
                     Presence::Nullable(default) => !default.is_null(),
-                    Presence::Default(_) => false,
+                    Presence::Default(default) => field.schema.is_nullable() && !default.is_null(),
                 }
         });
         if missing { refused() } else { Ok(()) }

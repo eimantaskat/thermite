@@ -73,7 +73,7 @@ async fn adds_the_headers_cookies_and_status_a_handler_sets() -> TestResult {
 #[tokio::test]
 async fn a_dependency_and_the_handler_share_the_parts_of_one_request() -> TestResult {
     async fn read(_: Depends<Session>, response: ResponseParts) -> &'static str {
-        let _ = response.delete_cookie("old");
+        let _ = response.delete_cookie(&SetCookie::new("old", ""));
         "read"
     }
     let client = TestClient::start(
@@ -143,7 +143,7 @@ async fn nothing_is_added_when_the_handler_fails_or_a_dependency_refuses() -> Te
 #[tokio::test]
 async fn a_response_with_its_own_status_keeps_it_but_gets_the_headers() -> TestResult {
     async fn logout(response: ResponseParts) -> Redirect {
-        let _ = response.delete_cookie("session");
+        let _ = response.delete_cookie(&SetCookie::new("session", ""));
         response.set_status(StatusCode::OK);
         Redirect::to("/login")
     }

@@ -52,6 +52,9 @@ The docs show `UserOut` as the 200 response:
 | `(StatusCode, body)` | the body with that status, unless the body is itself an error, such as a `Json` that failed to serialize | the body's errors only |
 | `Result<T, E>` | `T` when it is `Ok`, `E` when it is `Err` (see [Handling errors](handling-errors.md)) | `T`, and `E`'s errors |
 
+A `Json<Option<T>>` sends `null` for `None`, and the docs show it as `anyOf` `T`'s schema and `null`.
+A map such as `Json<HashMap<String, u8>>` is shown with its values' schema under `additionalProperties`, and an integer narrower than `i64` with its type's `minimum` and `maximum`, as it is in a request.
+
 A returned `String` is sent as plain text, where FastAPI's `return "x"` sends the JSON string `"x"`; `Json(text)` sends JSON.
 
 `&'static str` is text written into the program, which lives as long as it runs (`'static`), so the handler can return it without copying it.

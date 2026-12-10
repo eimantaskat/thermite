@@ -63,7 +63,7 @@ pub(super) fn holds_password<'schema>(
 ) -> bool {
     match &schema.kind {
         Kind::String(Text::Password) => true,
-        Kind::Array(items) | Kind::Set(items) | Kind::Map(items) => {
+        Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
             holds_password(items, models, walked)
         }
         Kind::Object { name, fields } => {
@@ -147,6 +147,7 @@ impl Cutter {
         };
         match (&schema.kind, value) {
             (Kind::String(Text::Password), _) => self.string(MASK),
+            (Kind::Nullable(inner), _) => self.value(Some(inner), value, models),
             (Kind::Array(items) | Kind::Set(items), Value::Array(elements)) => {
                 self.array(Some(items), elements, models)
             }

@@ -21,9 +21,13 @@ struct Message {
     message: String,
 }
 
+fn session_cookie(value: &str) -> SetCookie {
+    SetCookie::new("fakesession", value)
+}
+
 #[post("/cookie")]
 async fn create_cookie(response: ResponseParts) -> Result<Json<Message>, thermite::Error> {
-    response.set_cookie(&SetCookie::new("fakesession", "fake-cookie-session-value"))?;
+    response.set_cookie(&session_cookie("fake-cookie-session-value"))?;
     response.set_cookie(
         &SetCookie::new("theme", "dark")
             .max_age(Duration::from_secs(3600))
@@ -36,7 +40,7 @@ async fn create_cookie(response: ResponseParts) -> Result<Json<Message>, thermit
 
 #[post("/logout")]
 async fn log_out(response: ResponseParts) -> Result<Json<Message>, thermite::Error> {
-    response.delete_cookie("fakesession")?;
+    response.delete_cookie(&session_cookie(""))?;
     Ok(Json(Message {
         message: "Logged out".to_owned(),
     }))

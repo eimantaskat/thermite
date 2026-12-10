@@ -17,10 +17,15 @@ use thermite_core::{Field, Schema, UnknownFields, Value};
 /// A type with a schema, which validation checks against and the docs show.
 ///
 /// It is implemented for `String`, every integer type up to 64 bits, `f64`, `bool`, [`Value`],
-/// `Vec<T>`, `HashSet<T>` and `BTreeSet<T>`, `HashMap<String, T>` and `BTreeMap<String, T>`,
-/// every [`Model`] and every enum deriving it. With the `chrono` feature it is also implemented
-/// for chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and `DateTime`, and with the `uuid`
-/// feature for `Uuid`. A model's `Option` field is an optional field of the inner type's schema.
+/// `Option<T>`, `Vec<T>`, `HashSet<T>` and `BTreeSet<T>`, `HashMap<String, T>` and
+/// `BTreeMap<String, T>`, every [`Model`] and every enum deriving it. With the `chrono` feature
+/// it is also implemented for chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
+/// `DateTime`, and with the `uuid` feature for `Uuid`.
+///
+/// An `Option<T>` is [nullable](thermite_core::Schema::nullable): null or a `T`, which only JSON
+/// can hold, so it is for bodies and outputs, such as `Json<Option<Item>>`. A model's `Option`
+/// field is different: an optional field of the inner type's schema, which may be left out, and
+/// which a query, header, cookie or form model can hold too.
 pub trait ToSchema {
     /// The type's schema.
     fn schema() -> Schema;

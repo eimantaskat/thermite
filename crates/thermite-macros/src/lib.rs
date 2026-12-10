@@ -23,7 +23,9 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// `#[model(default)]` the type's plain default, such as `0` or an empty string. On an `Option`
 /// field, `#[model(default = 5)]` is pydantic's `x: int | None = 5`: a missing field takes the
 /// default while null stays `None`; a plain `default` or `default = None` doesn't compile, as an
-/// `Option` already defaults to `None`. Serde's
+/// `Option` already defaults to `None`. An `Option` is recognised by its name alone, as a macro
+/// sees no types: a field whose type is an alias of one is a required field whose value may be
+/// null. Serde's
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
 /// with type parameters that implement `ToSchema`.
 ///

@@ -145,7 +145,7 @@ fn is_none(expression: &Expr) -> bool {
         .is_some_and(|segment| segment.ident == "None")
 }
 
-// spotted by name, as serde does, so an alias of Option counts as a required field
+// a macro sees names, not types, so only a type written `Option<T>` counts; an alias of one is a required field of a nullable schema
 fn option_inner(field_type: &Type) -> Option<&Type> {
     let Type::Path(path) = field_type else {
         return None;

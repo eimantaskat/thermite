@@ -39,12 +39,20 @@ set-cookie: theme=dark; Max-Age=3600; Path=/; SameSite=lax; Secure
 ```
 
 A value with characters other than letters, digits and ``!#$%&'*+-.^_`|~:`` is quoted, as Python's cookies quote it: `a b;c` becomes `"a b\073c"`.
-`delete_cookie("fakesession")` sends the same cookie empty and already expired, which makes the browser drop it.
-A cookie set with a path or domain is only deleted by one with the same path and domain: `set_cookie(&SetCookie::expired("name").path("/admin"))`.
-The deleting cookie is `Secure` too, and a browser ignores a `Secure` cookie from a page over plain HTTP, so a cookie made with `.secure(false)` is deleted there with `SetCookie::expired("name").secure(false)`.
+
+`.expires_in(Duration::from_secs(3600))` sets `expires` an hour after each response that sends the cookie, worked out as the header is written, so a cookie built once stays good; `.expires(SystemTime)` names a fixed time instead, and the one set last applies.
+`.without_path()` leaves `Path` out, so the browser sends the cookie back under the directory of the request that set it, such as `/account` for `/account/login`.
+Only a response to a request in that same directory can then delete it, so a cookie that will be deleted is better given an explicit `.path(...)`.
+Every cookie carries a `SameSite`: browsers given none disagree, some treating the cookie as `Lax` and others sending it with every request, so the attribute is always written.
+
+`delete_cookie(&session_cookie(""))` sends the cookie it is given empty and already expired, which makes the browser drop it.
+A browser drops a cookie only for one with the same name, path and domain, and from a page over plain HTTP only for one that isn't `Secure`, so `delete_cookie` takes the cookie built as it was set, its value aside.
+A function that builds the cookie, `session_cookie` here, called both to set and to delete it, keeps the two alike.
+`SetCookie::expire` turns any cookie into the one that deletes it.
 
 `set_cookie` returns a `Result`, since some cookies can't be written: a name with a space, or one named after an attribute such as `expires`, as Python's cookies refuse them.
 A cookie with `SameSite::None` or `.partitioned()` and `.secure(false)` is refused too, since browsers drop it, where Starlette writes it anyway.
+So is a path that doesn't start with `/`, which browsers would ignore, an empty domain or one of dots alone, and an `expires` before 1970 or after 9999, which a cookie's date can't hold: each is a mistake to fix rather than one to write as something else.
 `?` passes the error on, and `thermite::Error` takes any error, answering a 500 as an exception FastAPI doesn't handle would.
 
 ## Headers

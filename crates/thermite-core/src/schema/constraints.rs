@@ -204,6 +204,11 @@ impl Constraints {
     }
 
     pub(super) fn problem(&self, kind: &Kind) -> Option<ConstraintProblem> {
+        if matches!(kind, Kind::Nullable(_)) {
+            return self.first_set().map(|name| {
+                ConstraintProblem::new(name, "applies to the schema inside a nullable one")
+            });
+        }
         let numeric = matches!(kind, Kind::Integer(_) | Kind::Number);
         let numeric_limits = self
             .bounds()
@@ -267,6 +272,33 @@ impl Constraints {
                 .map(|issue| ConstraintProblem::new("pattern", issue)),
             None => None,
         }
+    }
+
+    fn first_set(&self) -> Option<&'static str> {
+        let Self {
+            greater_than,
+            greater_than_or_equal,
+            less_than,
+            less_than_or_equal,
+            multiple_of,
+            min_length,
+            max_length,
+            pattern,
+            unknown_fields,
+        } = self;
+        [
+            ("gt", greater_than.is_some()),
+            ("ge", greater_than_or_equal.is_some()),
+            ("lt", less_than.is_some()),
+            ("le", less_than_or_equal.is_some()),
+            ("multiple_of", multiple_of.is_some()),
+            ("min_length", min_length.is_some()),
+            ("max_length", max_length.is_some()),
+            ("pattern", pattern.is_some()),
+            ("unknown_fields", unknown_fields.is_some()),
+        ]
+        .into_iter()
+        .find_map(|(name, set)| set.then_some(name))
     }
 
     pub(super) fn check_integer(&self, integer: i128) -> Result<(), Refusal> {
@@ -827,6 +859,17 @@ mod tests {
 
     #[cfg(feature = "openapi")]
     #[test]
+    fn documents_the_constraints_inside_a_nullable_schema() {
+        let schema = Schema::nullable(Schema::string().max_length(3));
+
+        assert_eq!(
+            document(&schema),
+            json!({"anyOf": [{"maxLength": 3, "type": "string"}, {"type": "null"}]})
+        );
+    }
+
+    #[cfg(feature = "openapi")]
+    #[test]
     fn documents_the_constraints_of_an_optional_field_on_its_value() {
         let field = Field::new("description", Schema::string().max_length(3)).optional();
 
@@ -887,6 +930,59 @@ mod tests {
             "`pattern` needs the `regex` feature"
         };
         assert!(unclosed.starts_with(expected), "{unclosed}");
+    }
+
+    #[test]
+    fn refuses_constraints_on_a_nullable_schema_rather_than_its_inner_one() {
+        let nullable = || Schema::nullable(Schema::string());
+        let cases = [
+            (Schema::nullable(Schema::integer()).greater_than(1), "gt"),
+            (
+                Schema::nullable(Schema::number()).less_than_or_equal(1),
+                "le",
+            ),
+            (nullable().max_length(1), "max_length"),
+            (nullable().pattern("a"), "pattern"),
+            (
+                Schema::nullable(Schema::object([])).unknown_fields(UnknownFields::Forbid),
+                "unknown_fields",
+            ),
+        ];
+
+        for (schema, constraint) in cases {
+            assert_eq!(
+                schema.invalid_constraint(None),
+                Some(format!(
+                    "`{constraint}` applies to the schema inside a nullable one"
+                ))
+            );
+        }
+        let item = Schema::object([Field::new("rating", nullable().min_length(1))]);
+        assert_eq!(
+            item.invalid_constraint(None).as_deref(),
+            Some("`min_length` of `rating` applies to the schema inside a nullable one")
+        );
+        assert!(
+            Schema::nullable(Schema::string().min_length(1))
+                .invalid_constraint(None)
+                .is_none()
+        );
+        assert!(
+            Schema::nullable(Schema::array(Schema::boolean().max_length(1)))
+                .invalid_constraint(None)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn checks_the_constraints_inside_a_nullable_schema() {
+        let rating = Schema::nullable(Schema::integer().less_than_or_equal(5));
+
+        assert_eq!(check(&rating, json!(null)), Ok(json!(null)));
+        assert_eq!(
+            check(&rating, json!("6")),
+            refused(ErrorKind::LessThanEqual, json!({"le": 5}), json!("6"))
+        );
     }
 
     #[test]

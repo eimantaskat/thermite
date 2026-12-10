@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{Field, IntegerRange, Kind, Presence, Schema, Text, json_integer};
 
@@ -101,6 +101,7 @@ impl Schema {
             Kind::Uuid => of_format("uuid"),
             // the model it repeats encloses it, so the components describe that model
             Kind::Reference(name) => reference(name),
+            Kind::Nullable(inner) => nullable(inner.json_schema(components)?),
             Kind::Any => JsonSchema::new(),
             Kind::File => entries([
                 ("type", "string".into()),
@@ -122,10 +123,8 @@ impl Field {
     ) -> Result<JsonSchema, NameConflict> {
         let schema = self.schema.json_schema(components)?;
         let mut schema = match self.presence {
-            Presence::Nullable(_) => {
-                entries([("anyOf", json!([Value::Object(schema), { "type": "null" }]))])
-            }
-            Presence::Required | Presence::Default(_) => schema,
+            Presence::Nullable(_) if !self.schema.is_nullable() => nullable(schema),
+            Presence::Required | Presence::Default(_) | Presence::Nullable(_) => schema,
         };
         // like pydantic, a reference stands for the model, which carries its own title
         if !schema.contains_key("$ref") {
@@ -192,6 +191,11 @@ fn object<'schema>(
     Ok(object)
 }
 
+fn nullable(schema: JsonSchema) -> JsonSchema {
+    let null = Value::Object(of_type("null"));
+    entries([("anyOf", Value::Array(vec![Value::Object(schema), null]))])
+}
+
 fn reference(name: &str) -> JsonSchema {
     entries([("$ref", format!("#/components/schemas/{name}").into())])
 }
@@ -214,6 +218,8 @@ pub(crate) fn entries<const N: usize>(pairs: [(&str, Value); N]) -> JsonSchema {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::schema::UnknownFields;
 
@@ -393,6 +399,51 @@ mod tests {
             })
         );
         assert_eq!(schema.get("required"), None);
+    }
+
+    #[test]
+    fn describes_a_nullable_schema_as_any_of_it_and_null() {
+        let tag = Schema::model("Tag", [Field::new("label", Schema::string())]);
+
+        let (schema, components) = document(&Schema::nullable(tag));
+        let (nullable_map, _) = document(&Schema::map(Schema::nullable(Schema::integer())));
+
+        assert_eq!(
+            schema,
+            json!({"anyOf": [{"$ref": "#/components/schemas/Tag"}, {"type": "null"}]})
+        );
+        assert_eq!(components["Tag"]["title"], "Tag");
+        assert_eq!(
+            nullable_map,
+            json!({
+                "additionalProperties": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                "type": "object"
+            })
+        );
+    }
+
+    #[test]
+    fn an_optional_field_of_a_nullable_schema_is_null_only_once() {
+        let rating = Schema::nullable(Schema::integer());
+        let (schema, _) = document(&Schema::object([
+            Field::new("rating", rating.clone()).optional(),
+            Field::new("score", rating),
+        ]));
+
+        let null_once =
+            json!({"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Rating"});
+        assert_eq!(schema["properties"]["rating"], null_once);
+        assert_eq!(
+            schema["properties"]["score"],
+            json!({"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Score"})
+        );
+        assert_eq!(schema["required"], json!(["score"]));
+        assert_eq!(
+            Schema::nullable(Schema::nullable(Schema::integer())),
+            Schema::nullable(Schema::integer())
+        );
+        assert_eq!(Schema::nullable(Schema::any()), Schema::any());
+        assert_eq!(document(&Schema::nullable(Schema::any())).0, json!({}));
     }
 
     #[test]
