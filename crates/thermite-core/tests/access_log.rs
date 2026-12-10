@@ -2,31 +2,67 @@
 // is wanted from whichever thread reaches it first, which in a shared binary is another test's
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::error::Error;
 use std::fmt::Debug;
+use std::future::ready;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use http::StatusCode;
-use thermite_core::{Request, Response, Server};
+use bytes::Bytes;
+use futures_util::{StreamExt, stream};
+use http::header::CONTENT_LENGTH;
+use http::{HeaderValue, StatusCode};
+use thermite_core::{Body, BoxError, Request, Response, Server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
 type Fields = BTreeMap<&'static str, String>;
 
+type TestResult = Result<(), Box<dyn Error>>;
+
+// only bounds a test that would otherwise hang, so it fails instead
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+
 // records the fields of every access event; tracing-subscriber would do this, but is a dependency
 #[derive(Clone, Default)]
-struct AccessEvents(Arc<Mutex<Vec<Fields>>>);
+struct AccessEvents {
+    recorded: Arc<Mutex<Vec<Fields>>>,
+    added: Arc<Notify>,
+}
 
 impl AccessEvents {
     fn recorded(&self) -> Vec<Fields> {
-        self.0
+        self.recorded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    async fn wait_for(&self, count: usize) -> Result<Vec<Fields>, Box<dyn Error>> {
+        let waiting = async {
+            loop {
+                let recorded = self.recorded();
+                if recorded.len() >= count {
+                    return recorded;
+                }
+                self.added.notified().await;
+            }
+        };
+        tokio::time::timeout(TEST_TIMEOUT, waiting)
+            .await
+            .map_err(|_| {
+                format!(
+                    "waited for {count} access events, got {:?}",
+                    self.recorded()
+                )
+                .into()
+            })
     }
 }
 
@@ -59,10 +95,11 @@ impl Subscriber for AccessEvents {
         let mut fields = Fields::new();
         fields.insert("level", event.metadata().level().to_string());
         event.record(&mut FieldText(&mut fields));
-        self.0
+        self.recorded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(fields);
+        self.added.notify_one();
     }
 
     fn enter(&self, _: &Id) {}
@@ -78,9 +115,42 @@ async fn send_raw(address: SocketAddr, request: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+// the request asks to close, so the server ends the connection once it has answered
+async fn ask(address: SocketAddr, request: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut stream = TcpStream::connect(address).await?;
+    stream.write_all(request).await?;
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await?;
+    Ok(answer)
+}
+
+// reads until the answer so far contains `expected`, and returns what was read
+async fn read_until(stream: &mut TcpStream, expected: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut answer = Vec::new();
+    let mut chunk = [0; 1024];
+    while !answer
+        .windows(expected.len())
+        .any(|window| window == expected)
+    {
+        let read = stream.read(&mut chunk).await?;
+        if read == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        answer.extend_from_slice(&chunk[..read]);
+    }
+    Ok(answer)
+}
+
+fn shown<const N: usize>(recorded: &[Fields], names: [&str; N]) -> Vec<[String; N]> {
+    recorded
+        .iter()
+        .map(|fields| names.map(|name| fields.get(name).cloned().unwrap_or_default()))
+        .collect()
+}
+
 // the subscriber is the test thread's default, and a current-thread runtime runs the server there too
 #[tokio::test(flavor = "current_thread")]
-async fn logs_one_event_per_request_with_what_uvicorn_shows() -> Result<(), Box<dyn Error>> {
+async fn logs_one_event_per_request_with_its_fields() -> TestResult {
     let events = AccessEvents::default();
     let _guard = tracing::subscriber::set_default(events.clone());
     let server = Server::bind("127.0.0.1:0").await?;
@@ -99,19 +169,17 @@ async fn logs_one_event_per_request_with_what_uvicorn_shows() -> Result<(), Box<
         b"POST /upload HTTP/1.0\r\ncontent-length: 10\r\n\r\nabc",
     )
     .await?;
+    let recorded = events.wait_for(3).await?;
     task.abort();
 
-    let recorded = events.recorded();
-    let shown: Vec<_> = recorded
-        .iter()
-        .map(|fields| {
-            ["level", "message", "method", "path", "version", "status"]
-                .map(|name| fields.get(name).map_or("", String::as_str))
-        })
-        .collect();
     assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
-        shown,
+        shown(
+            &recorded,
+            [
+                "level", "message", "method", "path", "version", "status", "complete"
+            ]
+        ),
         [
             [
                 "INFO",
@@ -119,11 +187,17 @@ async fn logs_one_event_per_request_with_what_uvicorn_shows() -> Result<(), Box<
                 "GET",
                 "/items?limit=5",
                 "HTTP/1.1",
-                "200"
+                "200",
+                "true"
             ],
-            ["INFO", "request", "GET", "/panic", "HTTP/1.1", "500"],
-            ["INFO", "request", "POST", "/upload", "HTTP/1.0", "400"],
+            [
+                "INFO", "request", "GET", "/panic", "HTTP/1.1", "500", "true"
+            ],
+            [
+                "INFO", "request", "POST", "/upload", "HTTP/1.0", "400", "true"
+            ],
         ]
+        .map(|fields| fields.map(String::from))
     );
     for fields in &recorded {
         assert!(fields["client"].starts_with("127.0.0.1:"), "{fields:?}");
@@ -132,11 +206,392 @@ async fn logs_one_event_per_request_with_what_uvicorn_shows() -> Result<(), Box<
     Ok(())
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn times_a_streamed_response_to_its_last_chunk() -> TestResult {
+    const HELD_FOR: Duration = Duration::from_millis(50);
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let release = Arc::new(Notify::new());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let released = Arc::clone(&release);
+    let handler = move |_request: Request| {
+        let released = Arc::clone(&released);
+        let last = stream::once(async move {
+            released.notified().await;
+            Ok::<_, Infallible>(Bytes::from_static(b"last"))
+        });
+        let chunks = stream::once(ready(Ok(Bytes::from_static(b"first")))).chain(last);
+        ready(Response::new(Body::from_stream(chunks)))
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let mut stream = TcpStream::connect(address).await?;
+    stream
+        .write_all(b"GET /feed HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await?;
+    read_until(&mut stream, b"first").await?;
+    let unlogged_while_streaming = events.recorded().is_empty();
+    tokio::time::sleep(HELD_FOR).await;
+    release.notify_one();
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).await?;
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert!(unlogged_while_streaming, "logged before the last chunk");
+    assert!(rest.windows(4).any(|window| window == b"last"));
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/feed", "200", "true"].map(String::from)]
+    );
+    let duration_ms: f64 = recorded[0]["duration_ms"].parse()?;
+    assert!(
+        duration_ms >= HELD_FOR.as_secs_f64() * 1000.0,
+        "{duration_ms}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_stream_the_client_leaves_as_incomplete() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let handler = |_request: Request| {
+        let endless =
+            stream::repeat_with(|| Ok::<_, Infallible>(Bytes::from(vec![b'a'; 16 * 1024])));
+        ready(Response::new(Body::from_stream(endless)))
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let mut stream = TcpStream::connect(address).await?;
+    stream
+        .write_all(b"GET /endless HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await?;
+    read_until(&mut stream, b"aaaa").await?;
+    drop(stream);
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/endless", "200", "false"].map(String::from)]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_stream_that_fails_as_incomplete() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let handler = |_request: Request| {
+        let chunks = stream::iter([
+            Ok(Bytes::from_static(b"first")),
+            Err(BoxError::from("the feed broke")),
+        ]);
+        ready(Response::new(Body::from_stream(chunks)))
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    // the connection closes on the failure, possibly before the head is flushed
+    ask(
+        address,
+        b"GET /broken HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/broken", "200", "false"].map(String::from)]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_response_without_a_body_as_complete() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let handler = |request: Request| {
+        let chunks = stream::iter([Ok::<_, Infallible>(Bytes::from_static(b"unsent"))]);
+        let mut response = Response::new(Body::from_stream(chunks));
+        *response.status_mut() = match request.uri().path() {
+            "/gone" => StatusCode::NO_CONTENT,
+            "/same" => StatusCode::NOT_MODIFIED,
+            _ => StatusCode::OK,
+        };
+        ready(response)
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let head = ask(
+        address,
+        b"HEAD /feed HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let no_content = ask(
+        address,
+        b"GET /gone HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let not_modified = ask(
+        address,
+        b"GET /same HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let recorded = events.wait_for(3).await?;
+    task.abort();
+
+    assert!(head.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert!(no_content.starts_with(b"HTTP/1.1 204 No Content\r\n"));
+    assert!(not_modified.starts_with(b"HTTP/1.1 304 Not Modified\r\n"));
+    for answer in [head, no_content, not_modified] {
+        assert!(!answer.ends_with(b"unsent"));
+    }
+    assert_eq!(
+        shown(&recorded, ["method", "status", "complete"]),
+        [
+            ["HEAD", "200", "true"].map(String::from),
+            ["GET", "204", "true"].map(String::from),
+            ["GET", "304", "true"].map(String::from)
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_stream_with_a_content_length_as_complete() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let handler = |_request: Request| {
+        let chunks = stream::iter(["ab", "cd", "ef"].map(Ok::<_, Infallible>));
+        let mut response = Response::new(Body::from_stream(chunks));
+        response
+            .headers_mut()
+            .insert(CONTENT_LENGTH, HeaderValue::from_static("6"));
+        ready(response)
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let answer = ask(
+        address,
+        b"GET /sized HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert!(answer.ends_with(b"\r\n\r\nabcdef"));
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/sized", "200", "true"].map(String::from)]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_each_request_on_a_kept_alive_connection() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let task = tokio::spawn(server.serve(|_request: Request| async { Response::new("ok".into()) }));
+
+    let mut stream = TcpStream::connect(address).await?;
+    stream
+        .write_all(b"GET /first HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await?;
+    read_until(&mut stream, b"\r\n\r\nok").await?;
+    stream
+        .write_all(b"GET /second HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await?;
+    stream.read_to_end(&mut Vec::new()).await?;
+    let recorded = events.wait_for(2).await?;
+    task.abort();
+
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [
+            ["/first", "200", "true"].map(String::from),
+            ["/second", "200", "true"].map(String::from)
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_request_cut_off_before_its_response_without_a_status() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let entered = Arc::new(Notify::new());
+    let handler_entered = Arc::clone(&entered);
+    let handler = move |_request: Request| {
+        let entered = Arc::clone(&handler_entered);
+        async move {
+            entered.notify_one();
+            std::future::pending::<Response>().await
+        }
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let mut stream = TcpStream::connect(address).await?;
+    stream
+        .write_all(b"GET /slow HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await?;
+    tokio::time::timeout(TEST_TIMEOUT, entered.notified()).await?;
+    drop(stream);
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/slow", "", "false"].map(String::from)]
+    );
+    assert!(recorded[0]["duration_ms"].parse::<f64>()? >= 0.0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_stream_the_shutdown_cuts_off_as_incomplete() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0")
+        .await?
+        .with_shutdown_timeout(Duration::from_millis(50));
+    let address = server.local_address()?;
+    let shutdown = Arc::new(Notify::new());
+    let requested = Arc::clone(&shutdown);
+    let handler = |_request: Request| {
+        let chunks = stream::once(ready(Ok::<_, Infallible>(Bytes::from_static(b"first"))))
+            .chain(stream::pending());
+        ready(Response::new(Body::from_stream(chunks)))
+    };
+    let serving = tokio::spawn(server.serve_with_shutdown(handler, move || {
+        let requested = Arc::clone(&requested);
+        async move { requested.notified().await }
+    }));
+
+    let mut stream = TcpStream::connect(address).await?;
+    stream
+        .write_all(b"GET /feed HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await?;
+    read_until(&mut stream, b"first").await?;
+    shutdown.notify_one();
+    tokio::time::timeout(TEST_TIMEOUT, serving).await???;
+    let recorded = events.wait_for(1).await?;
+
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/feed", "200", "false"].map(String::from)]
+    );
+    Ok(())
+}
+
+#[cfg(feature = "static-files")]
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_file_sent_whole_as_complete() -> TestResult {
+    use thermite_core::FileResponse;
+
+    const SIZE: usize = 512 * 1024;
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let directory = Directory::new("file")?;
+    let path = directory.0.join("large.bin");
+    std::fs::write(&path, vec![b'a'; SIZE])?;
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let handler = move |request: Request| {
+        let path = path.clone();
+        async move { FileResponse::new(path).respond(&request).await }
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let answer = ask(
+        address,
+        b"GET /large.bin HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await?;
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert!(answer.ends_with(&[b'a'; 1024]));
+    assert!(answer.len() > SIZE);
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/large.bin", "200", "true"].map(String::from)]
+    );
+    Ok(())
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_websocket_upgrade_once_as_complete() -> TestResult {
+    use http::Method;
+    use thermite_core::{Arguments, CloseCode, RouteDescription, Router, WebSocket};
+
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let mut router = Router::new();
+    router.websocket(
+        RouteDescription::new(Method::GET, "/ws"),
+        |_: Request, _: Arguments, socket: WebSocket| async move {
+            if let Ok(mut connection) = socket.accept().await {
+                let _ = connection.close(CloseCode::NORMAL, "done").await;
+            }
+        },
+    )?;
+    let server = Server::bind("127.0.0.1:0").await?;
+    let address = server.local_address()?;
+    let task = tokio::spawn(server.serve(router));
+
+    let stream = TcpStream::connect(address).await?;
+    let (mut socket, response) =
+        tokio_tungstenite::client_async(format!("ws://{address}/ws"), stream).await?;
+    while let Some(message) = tokio::time::timeout(TEST_TIMEOUT, socket.next()).await? {
+        message?;
+    }
+    let recorded = events.wait_for(1).await?;
+    task.abort();
+
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [["/ws", "101", "true"].map(String::from)]
+    );
+    Ok(())
+}
+
 // a directory of the test's own, removed with whatever is left in it
-#[cfg(unix)]
+#[cfg(any(unix, feature = "static-files"))]
 struct Directory(std::path::PathBuf);
 
-#[cfg(unix)]
+#[cfg(any(unix, feature = "static-files"))]
+impl Directory {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+        let directory = Self(std::env::temp_dir().join(format!(
+            "thermite-access-{name}-{}-{}",
+            std::process::id(),
+            started.as_nanos()
+        )));
+        std::fs::create_dir(&directory.0)?;
+        Ok(directory)
+    }
+}
+
+#[cfg(any(unix, feature = "static-files"))]
 impl Drop for Directory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -145,16 +600,10 @@ impl Drop for Directory {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
-async fn logs_a_unix_socket_peer_as_unix() -> Result<(), Box<dyn Error>> {
+async fn logs_a_unix_socket_peer_as_unix() -> TestResult {
     let events = AccessEvents::default();
     let _guard = tracing::subscriber::set_default(events.clone());
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-    let directory = Directory(std::env::temp_dir().join(format!(
-        "thermite-access-{}-{}",
-        std::process::id(),
-        started.as_nanos()
-    )));
-    std::fs::create_dir(&directory.0)?;
+    let directory = Directory::new("unix")?;
     let path = directory.0.join("app.sock");
     let server = Server::bind_unix(&path).await?;
     let task = tokio::spawn(server.serve(|_request: Request| async { Response::default() }));
@@ -164,9 +613,9 @@ async fn logs_a_unix_socket_peer_as_unix() -> Result<(), Box<dyn Error>> {
         .write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
         .await?;
     stream.read_to_end(&mut Vec::new()).await?;
+    let recorded = events.wait_for(1).await?;
     task.abort();
 
-    let recorded = events.recorded();
     let clients: Vec<_> = recorded
         .iter()
         .map(|fields| fields["client"].as_str())

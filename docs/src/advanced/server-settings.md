@@ -137,7 +137,11 @@ A gateway on the same machine, such as nginx, can reach the app through a Unix s
 
 ## The access log
 
-The server logs one event for each request, with the client's address, the method, the path with its query, the HTTP version, the status and how long it took, like uvicorn's access log.
+The server logs one event for each request once it is done with: the client's address, the method, the path with its query, the HTTP version, the status, `duration_ms` and `complete`.
+`duration_ms` runs from when the request was read until the response's last chunk was handed to the connection, in milliseconds to the microsecond; a streamed response is timed to its end, since its head says nothing about how long it ran.
+`complete` is `true` once the whole response was handed to the connection, which doesn't mean the client received it: the last bytes may still be in the buffers between them.
+It is `false` when the response was cut short, by a client that left, a stream that failed or a shutdown that ran out of time, and the status is then the one already sent.
+A request cut off before its response was ready, by a client that left while the handler ran or a shutdown that ran out of time, is logged with `complete=false` and no `status` field.
 It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under the target `thermite::access`, and stays silent until the program installs a subscriber, such as `tracing_subscriber::fmt::init()` from the [`tracing-subscriber`](https://crates.io/crates/tracing-subscriber) crate.
 
 ## What is missing

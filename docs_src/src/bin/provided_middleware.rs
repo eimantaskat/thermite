@@ -35,8 +35,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use thermite::http::header::{
-        HOST, LOCATION, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
-        X_FRAME_OPTIONS,
+        CONTENT_SECURITY_POLICY, HOST, LOCATION, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY,
+        X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
     };
     use thermite::{StatusCode, TestClient};
 
@@ -85,6 +85,10 @@ mod tests {
         assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(response.headers()[X_FRAME_OPTIONS], "DENY");
         assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
+        assert_eq!(
+            response.headers()[CONTENT_SECURITY_POLICY],
+            "default-src 'none'; base-uri 'none'; form-action 'none'"
+        );
         assert_eq!(
             response.headers()[STRICT_TRANSPORT_SECURITY],
             "max-age=31536000"

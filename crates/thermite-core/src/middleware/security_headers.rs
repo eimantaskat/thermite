@@ -1,42 +1,57 @@
-use http::header::{REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
+mod content_security_policy;
+
+use http::header::{
+    CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
 use http::{HeaderMap, HeaderName, HeaderValue};
 
 use super::{Middleware, Next};
 use crate::handler::{Request, Response};
 
-/// Adds headers that tell a browser to treat responses more strictly: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` by default.
+pub use content_security_policy::{ContentSecurityPolicy, InvalidContentSecurityPolicy};
+
+/// Adds headers that tell a browser to treat responses more strictly: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` that lets a page load nothing, by default.
 ///
-/// Starlette has no such middleware. A header the response already has is kept, so a route can
+/// A header the response already has is kept, so a route can
 /// answer with its own value, such as `X-Frame-Options: SAMEORIGIN` for a page meant to be
 /// framed. Each header can be changed, or turned off with `None` or `false`. Added after the
 /// other middleware, it runs first and so reaches every answer they and the app give. Answers
 /// the server gives by itself don't pass through it: a 413 for a body past its limit, a 408 or
 /// 503 when a timeout runs out, or the 500 for a handler that panicked. It sends no
-/// `Strict-Transport-Security`, which [`HttpsRedirectMiddleware::hsts`](crate::HttpsRedirectMiddleware::hsts) does,
-/// and no `Content-Security-Policy`, which the docs pages send their own of and it keeps.
+/// `Strict-Transport-Security`, which [`HttpsRedirectMiddleware::hsts`](crate::HttpsRedirectMiddleware::hsts) does.
+/// The docs pages send their own `Content-Security-Policy`, which it keeps. The default policy
+/// has no `frame-ancestors`, which a browser would follow over `X-Frame-Options`, so framing is
+/// left to [`frame_options`](Self::frame_options).
 ///
 /// ```
-/// use thermite_core::{FrameOptions, ReferrerPolicy, SecurityHeadersMiddleware};
+/// use thermite_core::{
+///     ContentSecurityPolicy, FrameOptions, InvalidContentSecurityPolicy, ReferrerPolicy,
+///     SecurityHeadersMiddleware,
+/// };
 ///
 /// let middleware = SecurityHeadersMiddleware::new()
 ///     .frame_options(Some(FrameOptions::SameOrigin))
-///     .referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin));
+///     .referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin))
+///     .content_security_policy(Some(ContentSecurityPolicy::new("default-src 'self'")?));
+/// # Ok::<(), InvalidContentSecurityPolicy>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecurityHeadersMiddleware {
     content_type_options: bool,
     frame_options: Option<FrameOptions>,
     referrer_policy: Option<ReferrerPolicy>,
+    content_security_policy: Option<ContentSecurityPolicy>,
 }
 
 impl SecurityHeadersMiddleware {
-    /// Sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+    /// Sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'`.
     #[must_use]
     pub fn new() -> Self {
         Self {
             content_type_options: true,
             frame_options: Some(FrameOptions::Deny),
             referrer_policy: Some(ReferrerPolicy::NoReferrer),
+            content_security_policy: Some(ContentSecurityPolicy::default()),
         }
     }
 
@@ -61,17 +76,33 @@ impl SecurityHeadersMiddleware {
         self
     }
 
+    /// The `Content-Security-Policy` sent, which says what a page may load, run and send; `default-src 'none'; base-uri 'none'; form-action 'none'` by default, so a page loads nothing, and `None` sends none.
+    ///
+    /// An app serving its own pages gives the policy they need, such as `default-src 'self'`.
+    #[must_use]
+    pub fn content_security_policy(mut self, policy: Option<ContentSecurityPolicy>) -> Self {
+        self.content_security_policy = policy;
+        self
+    }
+
     fn add_to(&self, headers: &mut HeaderMap) {
-        let nosniff = self.content_type_options.then_some("nosniff");
+        let fixed = |value: &'static str| HeaderValue::from_static(value);
+        let nosniff = self.content_type_options.then(|| fixed("nosniff"));
         for (name, value) in [
             (X_CONTENT_TYPE_OPTIONS, nosniff),
             (
                 X_FRAME_OPTIONS,
-                self.frame_options.map(FrameOptions::as_str),
+                self.frame_options.map(|options| fixed(options.as_str())),
             ),
             (
                 REFERRER_POLICY,
-                self.referrer_policy.map(ReferrerPolicy::as_str),
+                self.referrer_policy.map(|policy| fixed(policy.as_str())),
+            ),
+            (
+                CONTENT_SECURITY_POLICY,
+                self.content_security_policy
+                    .as_ref()
+                    .map(ContentSecurityPolicy::to_header_value),
             ),
         ] {
             add_missing(headers, name, value);
@@ -93,11 +124,9 @@ impl Middleware for SecurityHeadersMiddleware {
     }
 }
 
-fn add_missing(headers: &mut HeaderMap, name: HeaderName, value: Option<&'static str>) {
+fn add_missing(headers: &mut HeaderMap, name: HeaderName, value: Option<HeaderValue>) {
     if let Some(value) = value {
-        headers
-            .entry(name)
-            .or_insert(HeaderValue::from_static(value));
+        headers.entry(name).or_insert(value);
     }
 }
 
@@ -172,13 +201,17 @@ mod tests {
     }
 
     #[test]
-    fn adds_nosniff_deny_and_no_referrer_by_default() {
+    fn adds_nosniff_deny_no_referrer_and_a_policy_loading_nothing_by_default() {
         let headers = headers(&SecurityHeadersMiddleware::default(), HeaderMap::new());
 
-        assert_eq!(headers.len(), 3);
+        assert_eq!(headers.len(), 4);
         assert_eq!(headers[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(headers[X_FRAME_OPTIONS], "DENY");
         assert_eq!(headers[REFERRER_POLICY], "no-referrer");
+        assert_eq!(
+            headers[CONTENT_SECURITY_POLICY],
+            "default-src 'none'; base-uri 'none'; form-action 'none'"
+        );
     }
 
     #[test]
@@ -186,12 +219,17 @@ mod tests {
         let mut existing = HeaderMap::new();
         existing.insert(X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
         existing.insert(REFERRER_POLICY, HeaderValue::from_static("origin"));
+        existing.insert(
+            CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'self'"),
+        );
 
         let headers = headers(&SecurityHeadersMiddleware::new(), existing);
 
-        assert_eq!(headers.len(), 3);
+        assert_eq!(headers.len(), 4);
         assert_eq!(headers[X_FRAME_OPTIONS], "SAMEORIGIN");
         assert_eq!(headers[REFERRER_POLICY], "origin");
+        assert_eq!(headers[CONTENT_SECURITY_POLICY], "default-src 'self'");
         assert_eq!(headers[X_CONTENT_TYPE_OPTIONS], "nosniff");
     }
 
@@ -199,12 +237,14 @@ mod tests {
     fn sends_the_values_it_is_given() {
         let middleware = SecurityHeadersMiddleware::new()
             .frame_options(Some(FrameOptions::SameOrigin))
-            .referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin));
+            .referrer_policy(Some(ReferrerPolicy::StrictOriginWhenCrossOrigin))
+            .content_security_policy(ContentSecurityPolicy::new("img-src 'self'").ok());
 
         let headers = headers(&middleware, HeaderMap::new());
 
         assert_eq!(headers[X_FRAME_OPTIONS], "SAMEORIGIN");
         assert_eq!(headers[REFERRER_POLICY], "strict-origin-when-cross-origin");
+        assert_eq!(headers[CONTENT_SECURITY_POLICY], "img-src 'self'");
     }
 
     #[test]
@@ -212,7 +252,8 @@ mod tests {
         let middleware = SecurityHeadersMiddleware::new()
             .content_type_options(false)
             .frame_options(None)
-            .referrer_policy(None);
+            .referrer_policy(None)
+            .content_security_policy(None);
 
         assert!(headers(&middleware, HeaderMap::new()).is_empty());
     }

@@ -5,7 +5,9 @@ use std::error::Error;
 
 use full_app::{Settings, app};
 use serde_json::{Value, json};
-use thermite::http::header::{HOST, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
+use thermite::http::header::{
+    CONTENT_SECURITY_POLICY, HOST, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
 use thermite::{ServerError, StatusCode, TestClient, TestResponse};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -566,6 +568,10 @@ async fn every_answer_carries_the_security_headers() -> TestResult {
         assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(response.headers()[X_FRAME_OPTIONS], "DENY");
         assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
+        assert_eq!(
+            response.headers()[CONTENT_SECURITY_POLICY],
+            "default-src 'none'; base-uri 'none'; form-action 'none'"
+        );
     }
     client.stop().await;
     Ok(())
