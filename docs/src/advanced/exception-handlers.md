@@ -74,6 +74,26 @@ They take the same two arguments as any handler, so `.exception_handler(exceptio
 Here each one logs through `tracing` first, where FastAPI's example prints, along with the path of the request that failed.
 This app serves the same `read_item`; `cargo run -p docs_src --bin exception_handlers_reuse` runs it.
 
+## An error page from a file
+
+A handler may answer with a [`FileResponse`](custom-response.md#files), such as an HTML page kept beside the app:
+
+```rust
+{{#include ../../../docs_src/src/bin/exception_handlers_page.rs:imports}}
+
+{{#include ../../../docs_src/src/bin/exception_handlers_page.rs:handler}}
+```
+
+An unknown path now answers the page with its 404, and every other `HttpError` the default `{"detail": ...}`.
+The file is sent for the request that failed, as a route's would be, so a `HEAD` request gets its headers only; a range is answered only with a 200, so an error page goes whole.
+A path that doesn't exist answers a plain-text 500 and is logged, and its `FileError` isn't handed to the handlers again, so a handler that fails on its own page can't call itself in a loop.
+A `FileResponse` that a rejection from an extractor or a dependency answers with is sent the same way, while one a middleware returns answers a 500 with an error naming the file, as [Custom responses](custom-response.md#files) explains.
+The path is relative to where the program runs, so the app is run from `docs_src`, which holds `pages/not-found.html`: `cd docs_src` and `cargo run --bin exception_handlers_page`.
+
+```rust
+{{#include ../../../docs_src/src/bin/exception_handlers_page.rs:test}}
+```
+
 ## Which errors reach a handler
 
 A handler sees an error that ends up in a response:

@@ -2,7 +2,7 @@ use std::str::Utf8Error;
 
 use bytes::Bytes;
 use http::response::Parts;
-use http::{HeaderMap, StatusCode};
+use http::{HeaderMap, StatusCode, Uri};
 use serde::de::DeserializeOwned;
 use thermite_core::{BodyError, Response};
 
@@ -11,11 +11,37 @@ use thermite_core::{BodyError, Response};
 pub struct TestResponse {
     head: Parts,
     body: Bytes,
+    url: Uri,
+    history: Vec<TestResponse>,
 }
 
 impl TestResponse {
-    pub(super) fn new(head: Parts, body: Bytes) -> Self {
-        Self { head, body }
+    pub(super) fn new(head: Parts, body: Bytes, url: Uri) -> Self {
+        Self {
+            head,
+            body,
+            url,
+            history: Vec::new(),
+        }
+    }
+
+    pub(super) fn with_history(mut self, history: Vec<TestResponse>) -> Self {
+        self.history = history;
+        self
+    }
+
+    /// The URL of the request this answers, such as `https://testserver/me`, the last one sent when redirects were followed.
+    #[must_use]
+    pub fn url(&self) -> &Uri {
+        &self.url
+    }
+
+    /// The redirects followed on the way to this response, the first one first, each with its [`url`](Self::url); empty when there were none.
+    ///
+    /// A redirect's own history is empty, the redirects before it being the ones before it here.
+    #[must_use]
+    pub fn history(&self) -> &[TestResponse] {
+        &self.history
     }
 
     /// The response's status.
@@ -67,11 +93,29 @@ impl TestResponse {
 #[derive(Debug)]
 pub struct TestStreamingResponse {
     response: Response,
+    url: Uri,
+    history: Vec<TestResponse>,
 }
 
 impl TestStreamingResponse {
-    pub(super) fn new(response: Response) -> Self {
-        Self { response }
+    pub(super) fn new(response: Response, url: Uri, history: Vec<TestResponse>) -> Self {
+        Self {
+            response,
+            url,
+            history,
+        }
+    }
+
+    /// The URL of the request this answers, the last one sent when redirects were followed.
+    #[must_use]
+    pub fn url(&self) -> &Uri {
+        &self.url
+    }
+
+    /// The redirects followed on the way to this response, the first one first, each read whole; empty when there were none.
+    #[must_use]
+    pub fn history(&self) -> &[TestResponse] {
+        &self.history
     }
 
     /// The response's status.

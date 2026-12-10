@@ -1,4 +1,5 @@
 mod cookie_jar;
+mod test_cookie;
 mod test_multipart;
 mod test_request;
 mod test_response;
@@ -20,6 +21,11 @@ use crate::app::App;
 use cookie_jar::CookieJar;
 use test_url::{BaseUrl, TestUrl};
 
+// httpx's default max_redirects
+const DEFAULT_MAX_REDIRECTS: usize = 20;
+const LARGEST_MAX_REDIRECTS: usize = 100;
+
+pub use test_cookie::{InvalidTestCookie, TestCookie};
 pub use test_multipart::TestMultipart;
 pub use test_request::{TestRequest, TestRequestError};
 pub use test_response::{TestResponse, TestStreamingResponse};
@@ -37,10 +43,12 @@ pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest
 /// Requests go to `https://testserver` unless the client has [another base URL](Self::with_base_url),
 /// where FastAPI's go to `http://testserver`, so a cookie, `Secure` by default, comes back as it
 /// would in production. The client keeps the cookies responses set and sends them back, as
-/// httpx's cookie jar does, and follows redirects unless a request
-/// [says not to](TestRequest::follow_redirects).
+/// httpx's cookie jar does, and follows up to [20 redirects](Self::with_max_redirects) in a row
+/// unless it [says not to](Self::follow_redirects), or a request
+/// [does](TestRequest::follow_redirects).
 ///
-/// The [request timeout](Self::with_request_timeout) and the
+/// The [request timeout](Self::with_request_timeout), the
+/// [body read timeout](Self::with_body_read_timeout) and the
 /// [background task timeout](Self::with_background_task_timeout) hold as on the server. Each
 /// request is answered as if it came on a connection of its own, and its response's background
 /// tasks run before `send` returns, so the server's background task limit never makes a
@@ -90,7 +98,26 @@ pub struct TestClient {
     server: InProcessServer<App>,
     // kept until a request is sent, so a mistake can still be chained past, as on a request
     base_url: Result<BaseUrl, InvalidBaseUrl>,
+    redirects: Redirects,
     cookies: Mutex<CookieJar>,
+}
+
+/// A count of redirects for [`TestClient::with_max_redirects`] above the largest it takes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the max_redirects of {max} is outside the range it takes, 0 to {largest}")]
+#[non_exhaustive]
+pub struct MaxRedirectsOutOfRange {
+    /// The count as given.
+    pub max: usize,
+    /// The largest count the setting takes.
+    pub largest: usize,
+}
+
+// how the client answers a redirect, unless a request says otherwise
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Redirects {
+    pub(crate) follow: bool,
+    pub(crate) max: usize,
 }
 
 impl TestClient {
@@ -103,6 +130,10 @@ impl TestClient {
         Ok(Self {
             server: InProcessServer::start(app).await?,
             base_url: Ok(BaseUrl::default()),
+            redirects: Redirects {
+                follow: true,
+                max: DEFAULT_MAX_REDIRECTS,
+            },
             cookies: Mutex::default(),
         })
     }
@@ -152,6 +183,76 @@ impl TestClient {
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.server = self.server.with_body_limit(bytes);
         self
+    }
+
+    /// Whether a redirect is followed, as it is unless this says `false`, for every request that [doesn't say](TestRequest::follow_redirects) otherwise.
+    ///
+    /// Not followed, a request answers with the redirect itself, so a test can check where it
+    /// points.
+    #[must_use]
+    pub fn follow_redirects(mut self, follow: bool) -> Self {
+        self.redirects.follow = follow;
+        self
+    }
+
+    /// How many redirects in a row a request follows, 20 by default and at most 100; one more fails it with [`TestRequestError::TooManyRedirects`].
+    ///
+    /// Zero fails a request on its first redirect, where [not following](Self::follow_redirects)
+    /// answers with the redirect itself.
+    ///
+    /// ```
+    /// use thermite::{App, Redirect, RouteError, TestClient, TestRequestError, get, routes};
+    ///
+    /// #[get("/loop")]
+    /// async fn endless() -> Redirect {
+    ///     Redirect::to("/loop")
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes(routes![endless])
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TestClient::start(app()?).await?.with_max_redirects(3)?;
+    ///
+    /// let failed = client.get("/loop").send().await;
+    /// assert!(matches!(failed, Err(TestRequestError::TooManyRedirects { max: 3, .. })));
+    ///
+    /// client.stop().await;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaxRedirectsOutOfRange`] for a count above 100.
+    pub fn with_max_redirects(mut self, max: usize) -> Result<Self, MaxRedirectsOutOfRange> {
+        if max > LARGEST_MAX_REDIRECTS {
+            return Err(MaxRedirectsOutOfRange {
+                max,
+                largest: LARGEST_MAX_REDIRECTS,
+            });
+        }
+        self.redirects.max = max;
+        Ok(self)
+    }
+
+    /// How long a client may take to send a request's body, 30 seconds by default, as [`Server::with_body_read_timeout`](crate::Server::with_body_read_timeout) sets it, for a route without [its own](crate::Route::body_read_timeout).
+    ///
+    /// A body is all there at once in a test, so the timeout only marks when the
+    /// [request timeout](Self::with_request_timeout) starts for a multipart form that nothing
+    /// reads. `None` turns it off.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::TimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    pub fn with_body_read_timeout(
+        mut self,
+        timeout: impl Into<Option<Duration>>,
+    ) -> Result<Self, ServerError> {
+        self.server = self.server.with_body_read_timeout(timeout)?;
+        Ok(self)
     }
 
     /// How long a handler may take to answer, 60 seconds by default, as [`Server::with_request_timeout`](crate::Server::with_request_timeout) sets it; a slower one is answered with 503.
@@ -292,11 +393,45 @@ impl TestClient {
         self.jar().get(name, SystemTime::now()).map(str::to_owned)
     }
 
-    /// Keeps the cookie `name`, sent with every request from now on, like httpx's `client.cookies.set`.
+    /// Keeps `cookie`, sent from now on with every request to its domain and path, like httpx's `client.cookies.set`.
     ///
-    /// It replaces a cookie with that name the test set before; one a response set stays beside it.
-    pub fn set_cookie(&self, name: impl Into<String>, value: impl Into<String>) {
-        self.jar().set(name.into(), value.into());
+    /// It replaces a cookie with the same name, domain and path, whether the test or a response
+    /// set it; one for another domain or path stays beside it.
+    ///
+    /// ```
+    /// use thermite::{App, RequestInfo, RouteError, TestClient, TestCookie};
+    ///
+    /// async fn cookies(request: RequestInfo) -> String {
+    ///     let cookies = request.headers().get("cookie");
+    ///     cookies.and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned()
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().get("/admin/me", cookies)?.get("/me", cookies)
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TestClient::start(app()?).await?;
+    /// client.set_cookie(TestCookie::new("session", "alice").path("/admin"))?;
+    ///
+    /// assert_eq!(client.get("/admin/me").send().await?.text()?, "session=alice");
+    /// assert_eq!(client.get("/me").send().await?.text()?, "");
+    ///
+    /// client.stop().await;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`InvalidTestCookie`] when the name is not a token, the value holds a `;`, a
+    /// character that isn't printable ASCII or a space at either end, or the domain or path
+    /// is not one; the jar is then left as it was.
+    pub fn set_cookie(&self, cookie: TestCookie) -> Result<(), InvalidTestCookie> {
+        let cookie = cookie.into_checked()?;
+        self.jar().set(cookie);
+        Ok(())
     }
 
     /// Forgets every cookie the client holds, like httpx's `client.cookies.clear()`.

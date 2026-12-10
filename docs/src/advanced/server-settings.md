@@ -23,7 +23,7 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_keep_alive_timeout(duration)` | 5 s | A keep-alive connection that waits longer for its next request is closed |
 | `with_write_timeout(duration)` | 30 s | A connection whose client takes none of its response for longer is closed |
 | `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it, unless its route sets [its own](../tutorial/request-files.md#size-limit) |
-| `with_body_read_timeout(duration)` | 30 s | A request whose body takes longer to arrive is answered with a 408 |
+| `with_body_read_timeout(duration)` | 30 s | A request whose body takes longer to arrive is answered with a 408, unless its route sets [its own](../tutorial/request-files.md#size-limit) |
 | `with_request_timeout(duration)` | 60 s | An app that takes longer to answer is stopped, and the client gets a 503 |
 | `with_background_task_limit(responses)` | 16 | With this many responses' background tasks running on a connection, its next request waits before the app sees it |
 | `with_background_task_timeout(duration)` | 5 min | A response's background tasks that run longer are dropped |
@@ -67,7 +67,8 @@ A `Content-Length` past the limit is answered with a 413 before any of the body 
 The body read timeout runs from when the headers are in until the whole body is, and a client that is slower gets `{"detail":"Request Timeout"}` with `connection: close`, before the app sees the request.
 The request timeout starts after that, so a slow client gets a 408 and a slow app a 503, never one for the other.
 A multipart form for a route with a form body is the exception: the router reads it as it arrives, after the middleware has run, so its 408, and the 413 or 400 of a body past its limit or malformed, come from inside the router and pass back through the middleware.
-The request timeout starts once such a form has ended, or once the body read timeout has passed if nothing has read it by then, so a request is answered within the two timeouts together, 90 seconds by default; a route taking [large files](../tutorial/request-files.md#large-files) may need the body read timeout raised, as it holds for every route.
+The request timeout starts once such a form has ended, or once the body read timeout has passed if nothing has read it by then, so a request is answered within the two timeouts together, 90 seconds by default.
+A route taking [large files](../tutorial/request-files.md#size-limit) can set a longer body read timeout of its own, or a router one for all its routes, without the server waiting as long for every other body; the server learns the route from the path as the request arrives, before any middleware runs, so a middleware that rewrites the path doesn't change which timeout holds.
 It ends once the app's response has its status and headers, so a [streamed body](stream-data.md), server-sent events and a WebSocket are not cut once they have started.
 Past it, what the app was doing is dropped, as when a client goes away, and the client gets `{"detail":"Service Unavailable"}`.
 

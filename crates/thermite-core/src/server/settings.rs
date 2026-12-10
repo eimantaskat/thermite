@@ -21,10 +21,7 @@ const DEFAULT_LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_LINGER_LIMIT: usize = 1024 * 1024;
 // hyper asserts its read buffer holds at least this much
 pub(super) const SMALLEST_HEAD_SIZE_LIMIT: usize = 8 * 1024;
-// a deadline is the current time plus the timeout, which overflows the clock far enough out
-pub(super) const LONGEST_TIMEOUT: Duration = Duration::from_hours(365 * 24);
-// a zero timeout passes before any request can arrive, so it would refuse them all
-pub(super) const SHORTEST_REQUEST_TIMEOUT: Duration = Duration::from_nanos(1);
+pub(super) use crate::timeout_range::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 
 // what the server holds each request to
 #[derive(Debug, Clone, Copy)]
@@ -120,7 +117,7 @@ impl Settings {
         ];
         for (setting, timeout) in timeouts {
             if let Some(timeout) = timeout {
-                check_timeout(setting, timeout, SHORTEST_REQUEST_TIMEOUT)?;
+                check_timeout(setting, timeout, SHORTEST_TIMEOUT)?;
             }
         }
         // a shutdown that doesn't wait is one that drops what is left at once

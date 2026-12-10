@@ -13,6 +13,7 @@ mod https_redirect;
 mod security_headers;
 mod trusted_host;
 mod vary;
+mod whole_body;
 
 pub use cors::{CorsMiddleware, CorsMiddlewareBuilder, InvalidCors};
 #[cfg(feature = "gzip")]
@@ -24,6 +25,7 @@ pub use security_headers::{
     SecurityHeadersMiddleware,
 };
 pub use trusted_host::TrustedHostMiddleware;
+pub use whole_body::{RequestBodyError, read_whole_body};
 
 /// Code that runs around every request, like a FastAPI `http` middleware.
 ///

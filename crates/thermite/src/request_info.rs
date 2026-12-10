@@ -57,6 +57,11 @@ impl RequestInfo {
         Self(head)
     }
 
+    // the head as a request without its body, which a file sent from an exception handler reads
+    pub(crate) fn as_request(&self) -> &http::Request<()> {
+        &self.0
+    }
+
     /// The request's method.
     #[must_use]
     pub fn method(&self) -> &Method {

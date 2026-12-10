@@ -37,6 +37,7 @@ mod response_classes;
 mod response_parts;
 mod responses;
 mod route_attributes;
+mod route_body_read_timeouts;
 mod route_dependencies;
 mod route_limits;
 mod route_names;

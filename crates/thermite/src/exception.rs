@@ -4,10 +4,10 @@ use std::future::{Future, ready};
 use std::marker::PhantomData;
 use std::pin::Pin;
 
-use thermite_core::{Response, response_error};
+use thermite_core::{FileError, Response, response_error};
 
 use crate::request_info::RequestInfo;
-use crate::response::IntoResponse;
+use crate::response::{IntoResponse, send_file};
 
 type Answering<'handler> = Pin<Box<dyn Future<Output = Response> + Send + 'handler>>;
 
@@ -160,13 +160,19 @@ impl ExceptionHandlers {
         let Some(error) = response_error(&response) else {
             return response;
         };
-        if let Some(answering) = request.and_then(|request| {
-            self.0
+        if let Some(request) = request
+            && let Some(answering) = self
+                .0
                 .iter()
                 .rev()
                 .find_map(|handler| handler.handle(request, error))
-        }) {
-            return answering.await;
+        {
+            let response = send_file(request.as_request(), answering.await).await;
+            // handed to no exception handler again, so one failing on its own file can't loop
+            if let Some(error) = response_error(&response).filter(|error| error.is::<FileError>()) {
+                tracing::error!(%error, "an exception handler's file was not sent");
+            }
+            return response;
         }
         if response.status().is_server_error() {
             tracing::error!(%error, "an error reached the client unhandled");

@@ -88,7 +88,8 @@ A file answers 200 unless told otherwise: `.with_status(StatusCode::NOT_FOUND)` 
 
 The file is looked up when the response is sent, so a path that doesn't exist answers a 500, as the `RuntimeError` Starlette raises does.
 A `FileError` is attached to it, which an [exception handler](exception-handlers.md) can turn into a 404 with `.exception_handler(|_: &FileError| StatusCode::NOT_FOUND)`.
-Only a handler can send a file: a `FileResponse` returned by an exception handler answers a 500, since the file is read for the request, which an exception handler doesn't get.
+A handler, a rejection from an extractor or a dependency, and an [exception handler](exception-handlers.md#an-error-page-from-a-file) can send a file, since each answers for the request the file is read for.
+A `FileResponse` a middleware returns answers a 500 with an error naming the file: the request is kept for the route and the exception handlers, not for the middleware around them, so a middleware sends a page by building the `Response` itself.
 
 The path is relative to where the program runs, so this page's app is run from the `docs_src` directory, which holds `static/hello.txt`:
 

@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use thermite::http::HeaderValue;
 use thermite::http::header::CONTENT_TYPE;
 use thermite::{
-    App, Form, InputLimits, Json, Method, Model, Next, Request, Route, RouteError, Server,
-    StatusCode, TestClient, TestMultipart, UploadFile,
+    App, Form, InputLimits, Json, Method, Model, Next, Request, Response, Route, RouteError,
+    Server, StatusCode, TestClient, TestMultipart, UploadFile, read_whole_body,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -465,9 +466,18 @@ async fn the_test_client_answers_a_form_read_as_it_arrives_as_the_server_does() 
     Ok(())
 }
 
-// a request written by hand, so its body can arrive in pieces and pause between them
 async fn send_slowly(
     server: &RunningServer,
+    pieces: &[&[u8]],
+    pause: Duration,
+) -> Result<String, Box<dyn Error>> {
+    send_slowly_to(server, "/note", pieces, pause).await
+}
+
+// a request written by hand, so its body can arrive in pieces and pause between them
+async fn send_slowly_to(
+    server: &RunningServer,
+    target: &str,
     pieces: &[&[u8]],
     pause: Duration,
 ) -> Result<String, Box<dyn Error>> {
@@ -480,7 +490,7 @@ async fn send_slowly(
         response
     });
     let head = format!(
-        "POST /note HTTP/1.1\r\nHost: localhost\r\nContent-Type: {}\r\n\
+        "POST {target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {}\r\n\
          Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
         content_type()
     );
@@ -689,5 +699,314 @@ async fn the_test_client_times_a_form_read_as_it_arrives_from_its_end_as_the_ser
     assert!(over_the_wire.ends_with("slow"), "{over_the_wire}");
     assert_eq!(in_process.status(), StatusCode::OK);
     assert_eq!(in_process.text()?, "slow");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_read_as_it_arrives_is_held_to_its_routes_own_body_read_timeout() -> TestResult {
+    let app =
+        App::new()
+            .routes([Route::new(Method::POST, "/note", note)
+                .body_read_timeout(Duration::from_millis(200))])?;
+    let server = RunningServer::start_with(app, |server: Server| {
+        server.with_body_read_timeout(Duration::from_secs(5))
+    })
+    .await?;
+    let body = note_body();
+    let (first, rest) = body.split_at(20);
+
+    let stalled = send_slowly(&server, &[first, rest], Duration::from_millis(400)).await?;
+    let in_time = send_slowly(&server, &[first, rest], Duration::ZERO).await?;
+    server.stop().await?;
+
+    assert!(
+        stalled.starts_with("HTTP/1.1 408 Request Timeout"),
+        "{stalled}"
+    );
+    assert!(in_time.starts_with("HTTP/1.1 200 OK"), "{in_time}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_test_client_holds_a_form_to_its_routes_body_read_timeout_as_the_server_does()
+-> TestResult {
+    let timeout = Duration::from_millis(100);
+    // the form is left unread past the body read timeout and the request timeout after it
+    let app = || {
+        App::new()
+            .middleware(move |request: Request, next: Next| async move {
+                tokio::time::sleep(timeout * 6).await;
+                next.run(request).await
+            })
+            .routes([
+                Route::new(Method::POST, "/note", note).body_read_timeout(timeout),
+                Route::new(Method::POST, "/server", note),
+            ])
+    };
+    let server = RunningServer::start_with(app()?, |server: Server| {
+        server.with_request_timeout(timeout * 2)
+    })
+    .await?;
+    let client = TestClient::start(app()?)
+        .await?
+        .with_request_timeout(timeout * 2)?;
+    let short_server = RunningServer::start_with(app()?, |server: Server| {
+        server
+            .with_request_timeout(timeout * 2)
+            .with_body_read_timeout(timeout)
+    })
+    .await?;
+    let short_client = TestClient::start(app()?)
+        .await?
+        .with_request_timeout(timeout * 2)?
+        .with_body_read_timeout(timeout)?;
+
+    let mut answers = Vec::new();
+    for (server, client, path) in [
+        (&server, &client, "/note"),
+        (&server, &client, "/server"),
+        (&short_server, &short_client, "/server"),
+    ] {
+        let in_process = client
+            .post(path)
+            .header(CONTENT_TYPE, content_type())
+            .body(note_body())
+            .send()
+            .await?;
+        let over_the_wire = reqwest::Client::new()
+            .post(server.url(path))
+            .header(CONTENT_TYPE, content_type())
+            .body(note_body())
+            .send()
+            .await?;
+        answers.push((in_process.status(), over_the_wire.status()));
+    }
+    server.stop().await?;
+    short_server.stop().await?;
+    client.stop().await;
+    short_client.stop().await;
+
+    assert_eq!(
+        answers,
+        [
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE
+            ),
+            (StatusCode::OK, StatusCode::OK),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE
+            ),
+        ]
+    );
+    Ok(())
+}
+
+// reads the whole form first, as a middleware checking a signature over it would, and says how much it saw
+async fn read_whole_and_report(mut request: Request, next: Next) -> Response {
+    if let Err(error) = read_whole_body(&mut request).await {
+        return error.into_response();
+    }
+    let seen = request.body().len();
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert("x-seen", HeaderValue::from(seen));
+    response
+}
+
+fn reading_whole(directory: &UploadDirectory) -> Result<App, RouteError> {
+    Ok(app(directory)?.middleware(read_whole_and_report))
+}
+
+// sends a request on to the route its query names, `/upload?to=note` to `/note`, before reading it whole
+fn rewriting_and_reading_whole(directory: &UploadDirectory) -> Result<App, RouteError> {
+    Ok(
+        app(directory)?.middleware(|mut request: Request, next: Next| async move {
+            if let Some(target) = request
+                .uri()
+                .query()
+                .and_then(|query| query.strip_prefix("to="))
+                && let Ok(uri) = format!("/{target}").parse()
+            {
+                *request.uri_mut() = uri;
+            }
+            read_whole_and_report(request, next).await
+        }),
+    )
+}
+
+// a form padded after its end to exactly `length` bytes, as the parser skips what follows the last boundary
+fn padded(form: Vec<u8>, length: usize) -> Vec<u8> {
+    let padding = length.saturating_sub(form.len());
+    [form, vec![b' '; padding]].concat()
+}
+
+fn upload_body() -> Vec<u8> {
+    body("large", &content(MIB))
+}
+
+#[tokio::test]
+async fn a_middleware_reads_a_form_whole_and_the_route_still_reads_it() -> TestResult {
+    let directory = UploadDirectory::new();
+    let server = RunningServer::start(reading_whole(&directory)?).await?;
+    let client = TestClient::start(reading_whole(&directory)?).await?;
+    let large = body("large", &content(2 * MIB));
+    let expected = json!({"title": "large", "on_disk": true, "size": 2 * MIB, "intact": true});
+
+    let in_process = client
+        .post("/upload")
+        .header(CONTENT_TYPE, content_type())
+        .body(large.clone())
+        .send()
+        .await?;
+    let over_the_wire = answer_of_server(&server, &large, &content_type()).await?;
+    let note = client
+        .post("/note")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body("title=hi")
+        .send()
+        .await?;
+    client.stop().await;
+    server.stop().await?;
+
+    assert_eq!(in_process.status(), StatusCode::OK);
+    assert_eq!(in_process.headers()["x-seen"], large.len().to_string());
+    assert_eq!(in_process.json::<Value>()?, expected);
+    assert_eq!(over_the_wire.0, StatusCode::OK);
+    assert_eq!(serde_json::from_str::<Value>(&over_the_wire.1)?, expected);
+    assert_eq!(note.text()?, "hi");
+    assert_eq!(note.headers()["x-seen"], "8");
+    assert_eq!(directory.file_count_once_closed().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_a_middleware_reads_whole_is_held_to_the_servers_body_limit() -> TestResult {
+    let directory = UploadDirectory::new();
+    let server = RunningServer::start(reading_whole(&directory)?).await?;
+    // the note route keeps the server's 2 MiB, sent without a declared length so the read finds the end
+    let at_limit = padded(note_body(), 2 * MIB);
+    let past_limit = padded(note_body(), 2 * MIB + 1);
+
+    let read = send_slowly(&server, &[&at_limit], Duration::ZERO).await?;
+    let refused = send_slowly(&server, &[&past_limit], Duration::ZERO).await?;
+    server.stop().await?;
+
+    let read = read.to_ascii_lowercase();
+    assert!(read.contains(&format!("x-seen: {}", 2 * MIB)), "{read}");
+    assert!(
+        refused.starts_with("HTTP/1.1 413 Payload Too Large"),
+        "{refused}"
+    );
+    // answered by the middleware itself, before the route
+    assert!(
+        !refused.to_ascii_lowercase().contains("x-seen"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_a_middleware_reads_whole_is_held_to_a_routes_own_larger_body_limit() -> TestResult {
+    let directory = UploadDirectory::new();
+    let server = RunningServer::start(reading_whole(&directory)?).await?;
+    let at_limit = padded(upload_body(), 5 * MIB);
+    let past_limit = padded(upload_body(), 5 * MIB + 1);
+
+    let read = send_slowly_to(&server, "/upload", &[&at_limit], Duration::ZERO).await?;
+    let refused = send_slowly_to(&server, "/upload", &[&past_limit], Duration::ZERO).await?;
+    server.stop().await?;
+
+    assert!(read.starts_with("HTTP/1.1 200 OK"), "{read}");
+    let read = read.to_ascii_lowercase();
+    assert!(read.contains(&format!("x-seen: {}", 5 * MIB)), "{read}");
+    assert!(
+        refused.starts_with("HTTP/1.1 413 Payload Too Large"),
+        "{refused}"
+    );
+    assert!(
+        !refused.to_ascii_lowercase().contains("x-seen"),
+        "{refused}"
+    );
+    assert_eq!(directory.file_count_once_closed().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_read_whole_after_a_rewrite_is_held_to_the_smaller_of_the_two_limits() -> TestResult
+{
+    let directory = UploadDirectory::new();
+    let server = RunningServer::start(rewriting_and_reading_whole(&directory)?).await?;
+    // arriving for the 5 MiB route, the form is read whole, then the 2 MiB route refuses it
+    let lowered_at = padded(note_body(), 2 * MIB);
+    let lowered_past = padded(note_body(), 2 * MIB + 1);
+    // arriving for the 2 MiB route, the read stops there, however much the route it goes to takes
+    let kept_at = padded(upload_body(), 2 * MIB);
+    let kept_past = padded(upload_body(), 2 * MIB + 1);
+
+    let mut answers = Vec::new();
+    for (target, body) in [
+        ("/upload?to=note", &lowered_at),
+        ("/upload?to=note", &lowered_past),
+        ("/note?to=upload", &kept_at),
+        ("/note?to=upload", &kept_past),
+    ] {
+        let answer = send_slowly_to(&server, target, &[body.as_slice()], Duration::ZERO).await?;
+        let answer = answer.to_ascii_lowercase();
+        let seen = answer
+            .lines()
+            .find_map(|line| line.strip_prefix("x-seen: "))
+            .map(str::to_owned);
+        answers.push((answer.lines().next().unwrap_or_default().to_owned(), seen));
+    }
+    server.stop().await?;
+
+    let ok = "http/1.1 200 ok".to_owned();
+    let too_large = "http/1.1 413 payload too large".to_owned();
+    let at = Some((2 * MIB).to_string());
+    assert_eq!(
+        answers,
+        [
+            (ok.clone(), at.clone()),
+            (too_large.clone(), Some((2 * MIB + 1).to_string())),
+            (ok, at),
+            (too_large, None),
+        ]
+    );
+    assert_eq!(directory.file_count_once_closed().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_a_middleware_reads_whole_is_held_to_the_body_read_timeout() -> TestResult {
+    let directory = UploadDirectory::new();
+    let server = RunningServer::start_with(reading_whole(&directory)?, |server: Server| {
+        server.with_body_read_timeout(Duration::from_millis(200))
+    })
+    .await?;
+    let body = note_body();
+    let (first, rest) = body.split_at(20);
+
+    let stalled = send_slowly(&server, &[first, rest], Duration::from_millis(400)).await?;
+    let in_time = send_slowly(&server, &[first, rest], Duration::ZERO).await?;
+    server.stop().await?;
+
+    assert!(
+        stalled.starts_with("HTTP/1.1 408 Request Timeout"),
+        "{stalled}"
+    );
+    assert!(
+        stalled.to_ascii_lowercase().contains("connection: close"),
+        "{stalled}"
+    );
+    assert!(in_time.starts_with("HTTP/1.1 200 OK"), "{in_time}");
+    assert!(
+        in_time
+            .to_ascii_lowercase()
+            .contains(&format!("x-seen: {}", body.len())),
+        "{in_time}"
+    );
     Ok(())
 }

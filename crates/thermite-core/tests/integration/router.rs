@@ -357,6 +357,34 @@ fn answers_the_body_limit_of_the_route_a_head_matches() -> TestResult {
 }
 
 #[test]
+fn answers_the_body_read_timeout_of_the_route_a_head_matches() -> TestResult {
+    let mut router = Router::new();
+    router.route(
+        described(Method::POST, "/slow")
+            .with_body_read_timeout(std::time::Duration::from_secs(600)),
+        answering("slow"),
+    )?;
+    router.route(
+        described(Method::POST, "/off").with_body_read_timeout(None),
+        answering("off"),
+    )?;
+    router.route(described(Method::POST, "/items"), answering("created"))?;
+
+    let reading = |path| -> Result<BodyReading, http::Error> {
+        Ok(router.body_reading(&head(Method::POST, path)?))
+    };
+    let default = BodyReading::default();
+    assert_eq!(
+        reading("/slow")?,
+        default.with_read_timeout(std::time::Duration::from_secs(600))
+    );
+    assert_eq!(reading("/off")?, default.with_read_timeout(None));
+    assert_eq!(reading("/items")?, default);
+    assert_eq!(reading("/missing")?, default);
+    Ok(())
+}
+
+#[test]
 fn a_router_without_route_body_limits_leaves_every_request_to_the_server() -> TestResult {
     let router = one_route(described(Method::POST, "/items"), answering("created"))?;
 

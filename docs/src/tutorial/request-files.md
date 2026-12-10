@@ -80,16 +80,19 @@ The routes are listed in `app()`, `upload_video` among them, shown under [Size l
 
 Two limits bound an upload.
 A file is at most 1 MiB, and a body at most 2 MiB, the server's body limit; past either the request is answered with a 413, a file with `{"detail":"File exceeded maximum size of 1024KB."}`.
-A route that takes larger files raises both for itself: `input_limits` sets the file's limit, and `body_limit` the body's, with room beside the file for the form's other fields:
+A route that takes larger files raises both for itself: `input_limits` sets the file's limit, and `body_limit` the body's, with room beside the file for the form's other fields, and `body_read_timeout` gives the body longer to arrive:
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_files.rs:limits}}
 ```
 
 The server learns which route a request is for before it reads the body, so `body_limit` can be larger than the server's own, and every other route keeps the server's, 2 MiB by default.
-A large limit lets any client that reaches the route send that much, and the body must arrive within the server's [body read timeout](../advanced/server-settings.md#requests), 30 seconds for every route, so a route taking large files may need it raised with `Server::with_body_read_timeout`.
+A large limit lets any client that reaches the route send that much, and the body must arrive within the [body read timeout](../advanced/server-settings.md#requests), 30 seconds unless the server or the route sets another.
+50 MiB in 30 seconds needs a client sending about 14 Mbit/s, so this route gives its body 10 minutes, while every other route keeps the server's 30 seconds and a client trickling a small body still gets its 408 soon.
+A slower body is answered with a 408, and `None` turns the timeout off for the route, leaving the body bounded in size by the body limit but not in time: a client that stalls then holds its connection until the request ends or the server shuts down, and on a form read as it arrives the [request timeout](../advanced/server-settings.md) does not start either, since it waits for the form to end.
+The route attribute checks it when the app is built: a timeout of zero or longer than 365 days fails with `RouteError::BodyReadTimeoutOutOfRange`.
 `input_limits` changes only the limits it sets, here the file size: the route keeps every other limit the app sets with `App::input_limits`, and the default for the rest.
-`Route::body_limit` and `Route::input_limits` do the same for a route built without the attribute, and [`Router`](bigger-applications.md) has both for every route in it.
+`Route::body_limit`, `Route::body_read_timeout` and `Route::input_limits` do the same for a route built without the attribute, and [`Router`](bigger-applications.md) has all three for every route in it, the innermost router's winning.
 `App::input_limits` and `Server::with_body_limit` set them for every route at once.
 
 `InputLimits` also bounds how many files and fields a form holds, 1,000 of each, and how large a text field is, 1 MiB; [Defaults and limits](../advanced/defaults-and-limits.md#forms-and-files) lists them all.

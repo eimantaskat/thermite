@@ -4,7 +4,7 @@ use bytes::Bytes;
 use http::header::{
     AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, TRANSFER_ENCODING,
 };
-use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use serde::Serialize;
 use thermite_core::{BodyError, Request, Response};
 
@@ -12,9 +12,6 @@ use super::TestClient;
 use super::test_multipart::TestMultipart;
 use super::test_response::{TestResponse, TestStreamingResponse};
 use super::test_url::{InvalidBaseUrl, TestUrl};
-
-// httpx's default max_redirects
-const MAX_REDIRECTS: usize = 20;
 
 /// Why a test request could not be sent, or its response not read.
 #[derive(Debug, thiserror::Error)]
@@ -38,14 +35,13 @@ pub enum TestRequestError {
     /// The app's streamed body failed while it was read.
     #[error("the response body failed while it was streamed")]
     ResponseBody(#[from] BodyError),
-    /// The app redirected more than 20 times in a row, as httpx's `TooManyRedirects`.
-    #[error(
-        "the app redirected more than {max} times, the last time to `{location}`",
-        max = MAX_REDIRECTS
-    )]
+    /// The app redirected more times in a row than the client [follows](crate::TestClient::with_max_redirects), as httpx's `TooManyRedirects`.
+    #[error("the app redirected more than {max} times, the last time to `{location}`")]
     TooManyRedirects {
         /// Where the last redirect pointed.
         location: String,
+        /// The most redirects the client follows in a row.
+        max: usize,
     },
 }
 
@@ -62,6 +58,13 @@ pub struct TestRequest<'client> {
     // added at send, so that a content type the test sets is the only one
     body_type: Option<HeaderValue>,
     follow_redirects: bool,
+}
+
+// the last response, the URL it answered and the redirects before it
+struct Answered {
+    response: Response,
+    url: Uri,
+    history: Vec<TestResponse>,
 }
 
 // a request ready to go out, kept so a redirect can be sent from it
@@ -81,7 +84,7 @@ impl<'client> TestRequest<'client> {
             headers: Ok(HeaderMap::new()),
             body: Ok(Bytes::new()),
             body_type: None,
-            follow_redirects: true,
+            follow_redirects: client.redirects.follow,
         }
     }
 
@@ -154,7 +157,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
-    /// Whether a redirect is followed, as it is unless this says `false`, like httpx's `follow_redirects`.
+    /// Whether a redirect is followed, in place of the client's [setting](crate::TestClient::follow_redirects), which follows them unless told not to, like httpx's `follow_redirects`.
     ///
     /// Followed, a `301`, `302`, `303`, `307` or `308` with a `Location` is answered by a request
     /// there, as httpx sends it: a `303`, a `302`, or a `301` to a `POST`, turns into a `GET` without
@@ -170,11 +173,17 @@ impl<'client> TestRequest<'client> {
     ///
     /// # Errors
     ///
-    /// Returns a [`TestRequestError`] when the request is invalid, the app redirects more than
-    /// 20 times, or the app's streamed body fails.
+    /// Returns a [`TestRequestError`] when the request is invalid, the app redirects more times
+    /// in a row than the client [follows](crate::TestClient::with_max_redirects), or the app's
+    /// streamed body fails.
     pub async fn send(self) -> Result<TestResponse, TestRequestError> {
-        let (head, body) = self.respond().await?.into_parts();
-        Ok(TestResponse::new(head, body.into_bytes().await?))
+        let Answered {
+            response,
+            url,
+            history,
+        } = self.respond().await?;
+        let (head, body) = response.into_parts();
+        Ok(TestResponse::new(head, body.into_bytes().await?, url).with_history(history))
     }
 
     /// Sends the request, answering once the response's head is ready, its body left to be read chunk by chunk.
@@ -183,32 +192,45 @@ impl<'client> TestRequest<'client> {
     ///
     /// # Errors
     ///
-    /// Returns a [`TestRequestError`] when the request is invalid, the app redirects more than
-    /// 20 times, or the streamed body of a redirect fails.
+    /// Returns a [`TestRequestError`] when the request is invalid, the app redirects more times
+    /// in a row than the client [follows](crate::TestClient::with_max_redirects), or the
+    /// streamed body of a redirect fails.
     pub async fn stream(self) -> Result<TestStreamingResponse, TestRequestError> {
-        Ok(TestStreamingResponse::new(self.respond().await?))
+        let Answered {
+            response,
+            url,
+            history,
+        } = self.respond().await?;
+        Ok(TestStreamingResponse::new(response, url, history))
     }
 
-    async fn respond(self) -> Result<Response, TestRequestError> {
+    async fn respond(self) -> Result<Answered, TestRequestError> {
         let client = self.client;
         let follow = self.follow_redirects;
         let mut prepared = self.prepare()?;
-        let mut redirects = 0;
+        let mut history = Vec::new();
         loop {
             let request = prepared.to_request(client)?;
+            let url = request.uri().clone();
             let response = client.server.send_streaming(request).await;
             client.store_cookies(&prepared.url, response.headers());
             let Some(next) = follow.then(|| prepared.redirected(&response)).flatten() else {
-                return Ok(response);
+                return Ok(Answered {
+                    response,
+                    url,
+                    history,
+                });
             };
             // read through, so its background tasks run before the next request or the error
-            response.into_body().into_bytes().await?;
-            if redirects == MAX_REDIRECTS {
+            let (head, body) = response.into_parts();
+            let redirect = TestResponse::new(head, body.into_bytes().await?, url);
+            if history.len() == client.redirects.max {
                 return Err(TestRequestError::TooManyRedirects {
                     location: next.url.to_uri_string(),
+                    max: client.redirects.max,
                 });
             }
-            redirects += 1;
+            history.push(redirect);
             prepared = next;
         }
     }

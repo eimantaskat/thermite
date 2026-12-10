@@ -1,7 +1,6 @@
 use std::fmt;
 #[cfg(feature = "static-files")]
 use std::path::PathBuf;
-#[cfg(feature = "websocket")]
 use std::time::Duration;
 
 use http::{Method, StatusCode};
@@ -259,6 +258,31 @@ pub enum RouteError {
     WebSocketBody {
         /// The route's path, prefix included.
         path: String,
+    },
+    /// A WebSocket route given a body read timeout, which a handshake has no body for.
+    #[cfg(feature = "websocket")]
+    #[error(
+        "the WebSocket route `{path}` has a body read timeout, which a handshake has no body for"
+    )]
+    WebSocketBodyReadTimeout {
+        /// The route's path, prefix included.
+        path: String,
+    },
+    /// A route's [body read timeout](crate::RouteDescription::with_body_read_timeout) of zero or longer than 365 days.
+    #[error(
+        "the body read timeout of {timeout:?} for {method} `{path}` is outside the range it takes, {shortest:?} to {longest:?}"
+    )]
+    BodyReadTimeoutOutOfRange {
+        /// The method of the route being added.
+        method: Method,
+        /// The route's path, prefix included.
+        path: String,
+        /// The timeout as given.
+        timeout: Duration,
+        /// The shortest timeout a route takes.
+        shortest: Duration,
+        /// The longest timeout a route takes.
+        longest: Duration,
     },
     /// A WebSocket route given a body limit, which a handshake has no body for.
     #[cfg(feature = "websocket")]

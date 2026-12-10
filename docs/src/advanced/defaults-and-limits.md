@@ -3,9 +3,9 @@
 Every resource a request can make the server spend has a limit: the bytes it reads, the time it waits, the parts it keeps.
 This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
 A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection or background task limit of 0 `ServerError::LimitOutOfRange`.
-`TestClient::with_request_timeout` and `TestClient::with_background_task_timeout` refuse the same timeouts as they are set, returning the same error.
+`TestClient::with_request_timeout`, `TestClient::with_body_read_timeout` and `TestClient::with_background_task_timeout` refuse the same timeouts as they are set, returning the same error.
 The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
-The WebSocket timeouts follow the same rule when a route, router or app is set up, refused with `RouteError::WebSocketTimeoutOutOfRange`.
+The WebSocket timeouts follow the same rule when a route, router or app is set up, refused with `RouteError::WebSocketTimeoutOutOfRange`, and so does a route's or router's body read timeout, refused with `RouteError::BodyReadTimeoutOutOfRange`.
 
 Each exact limit that counts something, bytes or items, is tested at the limit and one past it.
 
@@ -32,15 +32,17 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Name and value pairs in a query string | 1,000 | [`InputLimits::with_query_parameter_limit`](#forms-and-files) | 400 `Too many query parameters. Maximum number of query parameters is 1000.` |
 | Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
 | Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` (with `test-client`); for a route, `body_limit` | 413 `{"detail":"Content Too Large"}` |
-| Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests) | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
+| Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests), `TestClient::with_body_read_timeout` (with `test-client`); for a route, `body_read_timeout` | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
 | Time from the body being in, or a multipart form read as it arrives having ended, to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests), `TestClient::with_request_timeout` (with `test-client`) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
 A route or router can set its own with `body_limit`, larger or smaller than the server's, since the server learns the route before it reads the body; a WebSocket route reads no body, so it takes none.
-The server picks the limit by the path as the request arrived; when a [middleware](middleware.md#what-a-middleware-can-do) changes the path, the route the router then picks holds the body to its own limit too, or to the server's when it has none, so the smaller applies.
+A route or router can set its own body read timeout with `body_read_timeout` too, longer or shorter than the server's, or `None` for none, and a WebSocket route takes none either.
+The server picks the limit and the timeout by the path as the request arrived; when a [middleware](middleware.md#what-a-middleware-can-do) changes the path, the route the router then picks holds the body to its own limit too, or to the server's when it has none, so the smaller applies.
 The query string is counted only by a route that has a query parameter, and before its body is read; an empty pair, as in `a=1&&b=2`, isn't counted.
 An API key in the query is found without the limit, since only its own value is kept.
 The request timeout and the background task timeout hold under the in-process `TestClient` too, set on it as on the server.
+A test request's body is all there at once, so there the body read timeout, the server's or the route's, only marks when the request timeout starts for a multipart form nothing reads.
 The connection, head and background task limits and the other timeouts hold only on a real server: `TestClient` has no connections, answers each request as if on a connection of its own and is handed whole requests.
 
 | Limit | Default | Setting | Past it |
@@ -133,7 +135,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | `Content-Security-Policy` of the docs pages | `default-src 'self'; object-src 'none'; base-uri 'none'`, with `img-src 'self' data:` on Swagger UI and ReDoc; on Swagger UI `connect-src 'self'` and the origins its document names; on ReDoc `style-src 'self'` and the hashes of its two `<style>` contents, and `worker-src 'self' blob:` for its search | Fixed (with `docs-ui`) |
 | `Cache-Control` of the docs pages' files | `public, max-age=31536000, immutable` for a file whose name carries its hash, `no-cache` for the licenses; each has an `ETag` and answers 304 to an `If-None-Match` naming it | Fixed (with `docs-ui`) |
 | Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` (with `test-client`) |
-| Redirects the [test client](../tutorial/testing.md) follows in a row | 20 | Fixed (with `test-client`); past it, `TestRequestError::TooManyRedirects` |
+| Redirects the [test client](../tutorial/testing.md#cookies-and-redirects) follows in a row | 20 | `TestClient::with_max_redirects` (with `test-client`), 0 to 100, a larger count `MaxRedirectsOutOfRange`; past it, `TestRequestError::TooManyRedirects` |
 | Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed (with `test-client` and `websocket`), tungstenite's; past it the connection closes with 1009 |
 
 ## Not bounded yet

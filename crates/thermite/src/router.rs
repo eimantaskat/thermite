@@ -1,6 +1,8 @@
 #[cfg(feature = "static-files")]
 mod mount;
 
+use std::time::Duration;
+
 use http::Method;
 #[cfg(feature = "static-files")]
 use thermite_core::StaticFiles;
@@ -11,7 +13,7 @@ use thermite_core::{IntoWebSocketOrigins, InvalidOrigin, WebSocketLimits, WebSoc
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
 use crate::method_routes::method_routes;
-use crate::route::{Nesting, Route, RouteLimits};
+use crate::route::{BodyReadTimeout, Nesting, Route, RouteLimits};
 #[cfg(feature = "websocket")]
 use crate::websocket::WebSocketHandler;
 #[cfg(feature = "static-files")]
@@ -87,9 +89,8 @@ impl Router {
     ///
     /// It reaches the routers included in this one too, the innermost router's limit winning.
     /// WebSocket routes, which read no body, are left as they are. The body is read whole before
-    /// any dependency or middleware runs, and must arrive within the server's
-    /// [body read timeout](crate::Server::with_body_read_timeout), so a large limit may need
-    /// that raised too.
+    /// any dependency or middleware runs, and must arrive within the
+    /// [body read timeout](Self::body_read_timeout), so a large limit may need that raised too.
     ///
     /// ```
     /// use thermite::{App, RouteError, Router, post, routes};
@@ -109,6 +110,37 @@ impl Router {
     #[must_use]
     pub fn body_limit(mut self, bytes: usize) -> Self {
         self.limits.body = Some(bytes);
+        self
+    }
+
+    /// How long a client may take to send a body to every HTTP route of the router without [its own](Route::body_read_timeout) timeout, in place of the server's.
+    ///
+    /// It reaches the routers included in this one too, the innermost router's timeout winning,
+    /// and `None` turns the timeout off for those routes. WebSocket routes, which read no body,
+    /// are left as they are. Including the router fails with
+    /// [`RouteError::BodyReadTimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, RouteError, Router, post, routes};
+    ///
+    /// #[post("/")]
+    /// async fn upload_video() {}
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     let videos = Router::new()
+    ///         .prefix("/videos")
+    ///         .body_limit(500 * 1024 * 1024)
+    ///         .body_read_timeout(Duration::from_secs(600))
+    ///         .routes(routes![upload_video]);
+    ///     App::new().include_router(videos)
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn body_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.limits.body_read_timeout = Some(BodyReadTimeout(timeout.into()));
         self
     }
 
