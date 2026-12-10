@@ -7,10 +7,7 @@ const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(20);
 const DEFAULT_PING_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 const DEFAULT_UNREAD_TIMEOUT: Duration = Duration::from_mins(5);
-// a zero interval or timeout would fire before anything could happen
-pub(crate) const SHORTEST_TIMEOUT: Duration = Duration::from_nanos(1);
-// a deadline is the current time plus the timeout, which overflows the clock far enough out
-pub(crate) const LONGEST_TIMEOUT: Duration = Duration::from_hours(365 * 24);
+pub(crate) use crate::timeout_range::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 
 /// How large a message a WebSocket reads, how it checks that the client is still there, and how long the client may stay quiet.
 ///

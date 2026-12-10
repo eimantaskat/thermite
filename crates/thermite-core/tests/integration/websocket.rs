@@ -480,7 +480,7 @@ async fn http_and_websocket_routes_share_a_path_but_not_a_table() -> TestResult 
              message_size: None, ping_interval: Unset, ping_timeout: Unset, idle_timeout: Unset, \
              unread_timeout: Unset }}, \
              websocket_origins: WebSocketOrigins(Only {{ same_origin: Allowed, listed: [] }}), \
-             has_body_limits: false{forms} }}"
+             has_body_settings: false{forms} }}"
         )
     );
     let server = InProcessServer::start(router).await?;

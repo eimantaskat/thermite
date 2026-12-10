@@ -35,7 +35,7 @@ use crate::http_error::HttpError;
 use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
 #[cfg(feature = "multipart")]
 use crate::request_body::UnreadBody;
-use crate::request_body::{BodyReading, BodyRefusal, ServerBodyLimit};
+use crate::request_body::{BodyReading, BodyRefusal, ReadTimeout, ServerBodyLimit};
 use crate::response::body_refused;
 use crate::response::internal_server_error;
 use crate::route_error::RouteError;
@@ -45,6 +45,7 @@ use crate::schema::Schema;
 use crate::security::SecuritySchemeDescription;
 #[cfg(feature = "static-files")]
 use crate::static_files::{self, StaticFiles};
+use crate::timeout_range::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 #[cfg(feature = "multipart")]
 use crate::upload::Uploads;
 use crate::validation::validation_failed;
@@ -82,8 +83,8 @@ pub struct Router {
     websocket_limits: WebSocketLimits,
     #[cfg(feature = "websocket")]
     websocket_origins: WebSocketOrigins,
-    // so a router whose routes all keep the server's body limit looks nothing up for it
-    has_body_limits: bool,
+    // so a router whose routes all keep the server's body limit and read timeout looks nothing up for them
+    has_body_settings: bool,
     #[cfg(feature = "multipart")]
     forms: Forms,
 }
@@ -133,6 +134,7 @@ struct Route {
     // shared with the thread that reads a large body
     inputs: Arc<Inputs>,
     body_limit: Option<usize>,
+    body_read_timeout: ReadTimeout,
     input_limits: Resolved<InputLimits>,
     #[cfg(feature = "multipart")]
     form: FormUse,
@@ -225,7 +227,7 @@ impl Default for Router {
             websocket_limits: WebSocketLimits::default(),
             #[cfg(feature = "websocket")]
             websocket_origins: WebSocketOrigins::default(),
-            has_body_limits: false,
+            has_body_settings: false,
             #[cfg(feature = "multipart")]
             forms: Forms::default(),
         }
@@ -259,6 +261,7 @@ impl Router {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the description is invalid, its
+    /// [body read timeout](RouteDescription::with_body_read_timeout) is out of range, its
     /// [name](RouteDescription::with_name) is taken, or the route matches the same requests as
     /// one already added; the router is then left as it was.
     pub fn route(
@@ -274,6 +277,7 @@ impl Router {
         #[cfg(feature = "openapi")]
         let (tags, docs) = (description.tags().to_vec(), description.docs().clone());
         let body_limit = description.body_limit();
+        let body_read_timeout = check_body_read_timeout(&description)?;
         #[cfg(feature = "websocket")]
         websocket::refuse_websocket_settings(&description)?;
         let input_limits = Resolved::new(description.input_limits(), self.limits);
@@ -296,6 +300,7 @@ impl Router {
                 name,
                 inputs: Arc::new(inputs),
                 body_limit,
+                body_read_timeout,
                 input_limits,
                 #[cfg(feature = "multipart")]
                 form,
@@ -311,7 +316,7 @@ impl Router {
             },
         )?;
         self.push_name(named);
-        self.has_body_limits |= body_limit.is_some();
+        self.has_body_settings |= body_limit.is_some() || body_read_timeout != ReadTimeout::Server;
         #[cfg(feature = "multipart")]
         {
             self.forms.read |= form != FormUse::None;
@@ -511,11 +516,12 @@ impl Router {
             .map(|(files, relative)| Dispatch::Files(files, relative))
     }
 
-    /// How the server reads the body of the request with this head: within the limit of the route it matches, when that route has [its own](RouteDescription::with_body_limit), and with the `multipart` feature, a multipart form as it arrives.
+    /// How the server reads the body of the request with this head: within the limit and read timeout of the route it matches, when that route has its own ([limit](RouteDescription::with_body_limit), [timeout](RouteDescription::with_body_read_timeout)), and with the `multipart` feature, a multipart form as it arrives.
     ///
     /// A server asks before it reads the body, so a request matching no such route gets the
-    /// default, which reads the whole body within the server's limit, as does a WebSocket
-    /// handshake. A form read as it arrives reaches the middleware with an empty body.
+    /// default, which reads the whole body within the server's limit and timeout, as does a
+    /// WebSocket handshake. A form read as it arrives reaches the middleware with an empty body,
+    /// unless one [reads it whole](crate::read_whole_body).
     #[must_use]
     pub fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
         #[cfg(feature = "multipart")]
@@ -523,7 +529,8 @@ impl Router {
             self.forms.read && matches!(content(&head.headers), Content::Multipart { .. });
         #[cfg(not(feature = "multipart"))]
         let multipart = false;
-        if !(self.has_body_limits || multipart) || is_handshake_head(&head.method, &head.headers) {
+        if !(self.has_body_settings || multipart) || is_handshake_head(&head.method, &head.headers)
+        {
             return BodyReading::default();
         }
         let Ok(segments) = decode_segments(head.uri.path()) else {
@@ -532,9 +539,10 @@ impl Router {
         let Lookup::Found { value: route, .. } = self.routes.lookup(&head.method, &segments) else {
             return BodyReading::default();
         };
+        let reading = BodyReading::default().with_read_timeout_setting(route.body_read_timeout);
         let reading = match route.body_limit {
-            Some(limit) => BodyReading::default().with_limit(limit),
-            None => BodyReading::default(),
+            Some(limit) => reading.with_limit(limit),
+            None => reading,
         };
         #[cfg(feature = "multipart")]
         if multipart && route.form != FormUse::None {
@@ -655,6 +663,22 @@ fn body_limit(route: &Route, request: &Request) -> Option<usize> {
     })
 }
 
+fn check_body_read_timeout(description: &RouteDescription) -> Result<ReadTimeout, RouteError> {
+    let timeout = description.body_read_timeout();
+    match timeout {
+        ReadTimeout::Set(Some(given)) if !(SHORTEST_TIMEOUT..=LONGEST_TIMEOUT).contains(&given) => {
+            Err(RouteError::BodyReadTimeoutOutOfRange {
+                method: description.method().clone(),
+                path: description.path().to_owned(),
+                timeout: given,
+                shortest: SHORTEST_TIMEOUT,
+                longest: LONGEST_TIMEOUT,
+            })
+        }
+        _ => Ok(timeout),
+    }
+}
+
 fn malformed(error: InputError) -> Response {
     HttpError::new(error.status(), error.to_string()).into_response()
 }
@@ -718,7 +742,7 @@ mod tests {
         };
         format!(
             "Router {{ routes: [{listed}], {websockets}{mounts}names: [], limits: {limits}, \
-             {websocket_settings}has_body_limits: false{forms} }}"
+             {websocket_settings}has_body_settings: false{forms} }}"
         )
     }
 

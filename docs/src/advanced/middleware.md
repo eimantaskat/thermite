@@ -89,7 +89,7 @@ Behind a gateway that ends TLS, the app sees plain HTTP, so `HttpsRedirectMiddle
 - Limit how long the rest takes: `next.run(request)` is a future like any other, so `tokio::time::timeout` can wrap it and answer a 504 when it runs out.
 
 The body has been read whole when a middleware gets the request, so `request.body()` is the bytes the client sent; the [body limit](server-settings.md), the route's own or the server's, has already been applied.
-A multipart form for a route with a form body is the exception: the router reads it as it arrives, after the middleware has run, so its files can go to disk; the middleware sees an empty body, and the body limit and body read timeout are applied inside the router, whose 413, 408 or 400 the middleware sees on the way back, as [Large files](../tutorial/request-files.md#large-files) explains.
+A multipart form for a route with a form body is the exception: the router reads it as it arrives, after the middleware has run, so its files can go to disk; the middleware sees an empty body, unless it [reads the form whole](#reading-a-multipart-form), and the body limit and body read timeout are applied inside the router, whose 413, 408 or 400 the middleware sees on the way back, as [Large files](../tutorial/request-files.md#large-files) explains.
 A response's body may be a [stream](stream-data.md), so a middleware that changes the body has to handle both, as `GZipMiddleware` does.
 
 A middleware may also change the path, through `request.uri_mut()`, so the router picks another route.
@@ -97,6 +97,26 @@ The server chose the body limit by the path as the request arrived, before any m
 A body past the route's limit answers the same 413, which the middleware sees on the way back.
 A multipart form the server left to the router to read as it arrives, sent to a route that doesn't read one that way, is read whole first, so that route gets the body as sent and answers it by its own rules, such as 415 for a route that reads JSON.
 The other input limits, such as the query parameter and form field counts, are always those of the route the router picks.
+
+### Reading a multipart form
+
+A middleware that needs the form itself, such as one checking a signature over the body or recording its size, reads it whole first with `read_whole_body`:
+
+```rust
+{{#include ../../../docs_src/src/bin/middleware_whole_form.rs:middleware}}
+```
+
+`read_whole_body(&mut request)` reads the body the router would have read as it arrives into `request.body()`, then the router reads the form from those bytes, its files going to disk past their memory limit as before.
+The body is read within the same body limit and body read timeout, the route's or the server's, and a body past either is refused with `RequestBodyError`, whose `into_response()` is the 413, 408 or 400 the router would have answered.
+That response is made in the middleware, outside the app's [exception handlers](exception-handlers.md#which-errors-reach-a-handler), so they don't reshape it; a middleware wanting another body builds one from `status()`.
+For any other request, whose body is already whole, it does nothing, and without the `multipart` feature every body is whole, so the middleware works the same in either build.
+
+The cost is memory: the whole form, files included, is held at once, up to the route's body limit, where a form read as it arrives holds at most 1 MiB of its files in memory, so a route taking 50 MiB uploads holds 50 MiB per request in flight.
+A middleware therefore reads a form whole only for the requests that need it, as this one does by path, and leaves the rest to arrive as they are read.
+
+```rust
+{{#include ../../../docs_src/src/bin/middleware_whole_form.rs:test}}
+```
 
 ## What is missing
 

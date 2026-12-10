@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use thermite::http::header::COOKIE;
-use thermite::{App, RequestInfo, ResponseParts, SetCookie, TestClient};
+use thermite::{
+    App, InvalidTestCookie, RequestInfo, ResponseParts, SetCookie, TestClient, TestCookie,
+};
 #[cfg(feature = "websocket")]
 use thermite::{WebSocket, WebSocketDisconnect};
 
@@ -183,8 +185,8 @@ async fn a_cookie_header_the_test_sets_replaces_the_clients_cookies() -> TestRes
 async fn a_cookie_the_test_sets_goes_to_every_host_until_cleared() -> TestResult {
     let client = TestClient::start(app()?).await?;
 
-    client.set_cookie("manual", "m");
-    client.set_cookie("manual", "n");
+    client.set_cookie(TestCookie::new("manual", "m"))?;
+    client.set_cookie(TestCookie::new("manual", "n"))?;
     let here = client.get("/echo").send().await?;
     let elsewhere = client.get("http://other.test/echo").send().await?;
     let held = client.cookie("manual");
@@ -195,6 +197,75 @@ async fn a_cookie_the_test_sets_goes_to_every_host_until_cleared() -> TestResult
     assert_eq!(elsewhere.text()?, "manual=n");
     assert_eq!(held.as_deref(), Some("n"));
     assert_eq!(cleared.text()?, "none");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cookie_the_test_sets_replaces_the_one_a_response_set_with_its_name_and_path()
+-> TestResult {
+    let client = TestClient::start(app()?).await?;
+
+    client.get("/login").send().await?;
+    client.set_cookie(TestCookie::new("session", "bob"))?;
+    let replaced = client.get("/echo").send().await?;
+    client.get("/login").send().await?;
+    let replaced_back = client.get("/echo").send().await?;
+
+    assert_eq!(replaced.status(), 200);
+    assert_eq!(replaced.text()?, "session=bob");
+    assert_eq!(replaced_back.text()?, "session=abc");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cookie_the_test_sets_with_a_domain_and_path_goes_only_where_they_match() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+
+    client.set_cookie(
+        TestCookie::new("admin", "a")
+            .domain("TestServer")
+            .path("/admin"),
+    )?;
+    client.set_cookie(TestCookie::new("api", "b").domain("example.com"))?;
+    let admin = client.get("/admin/echo").send().await?;
+    let root = client.get("/echo").send().await?;
+    let subdomain = client.get("https://api.example.com/echo").send().await?;
+    let other = client.get("https://other.test/admin/echo").send().await?;
+
+    assert_eq!(admin.text()?, "admin=a");
+    assert_eq!(root.text()?, "none");
+    assert_eq!(subdomain.text()?, "api=b");
+    assert_eq!(other.text()?, "none");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_cookie_that_would_not_come_back_as_set_and_keeps_none_of_it() -> TestResult {
+    let client = TestClient::start(app()?).await?;
+
+    let injected = client.set_cookie(TestCookie::new("session", "a; admin=1"));
+    let control = client.set_cookie(TestCookie::new("session", "a\nb"));
+    let named = client.set_cookie(TestCookie::new("a b", "x"));
+    let domain = client.set_cookie(TestCookie::new("session", "x").domain(".testserver"));
+    let path = client.set_cookie(TestCookie::new("session", "x").path("admin"));
+    let quoted = client.set_cookie(TestCookie::new("quoted", "\"a b\""));
+    let sent = client.get("/echo").send().await?;
+
+    assert_eq!(
+        injected,
+        Err(InvalidTestCookie::Value {
+            name: "session".to_owned()
+        })
+    );
+    assert!(matches!(control, Err(InvalidTestCookie::Value { .. })));
+    assert!(matches!(named, Err(InvalidTestCookie::Name { .. })));
+    assert!(matches!(domain, Err(InvalidTestCookie::Domain { .. })));
+    assert!(matches!(path, Err(InvalidTestCookie::Path { .. })));
+    assert_eq!(quoted, Ok(()));
+    assert_eq!(sent.text()?, "quoted=\"a b\"");
     client.stop().await;
     Ok(())
 }

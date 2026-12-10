@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use http::Method;
 use thermite_core::{InputLimits, RouteDescription, RouteError};
@@ -46,6 +47,7 @@ pub struct Route {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct RouteLimits {
     pub(crate) body: Option<usize>,
+    pub(crate) body_read_timeout: Option<BodyReadTimeout>,
     // each input limit merged on its own, as `InputLimits::or` does
     pub(crate) input: InputLimits,
     // set on an HTTP route only by its own call, which the core refuses
@@ -57,6 +59,7 @@ impl RouteLimits {
     fn or(self, outer: Self) -> Self {
         Self {
             body: self.body.or(outer.body),
+            body_read_timeout: self.body_read_timeout.or(outer.body_read_timeout),
             input: self.input.or(outer.input),
             #[cfg(feature = "websocket")]
             websocket: match (self.websocket, outer.websocket) {
@@ -70,6 +73,9 @@ impl RouteLimits {
         if let Some(bytes) = self.body {
             description = description.with_body_limit(bytes);
         }
+        if let Some(BodyReadTimeout(timeout)) = self.body_read_timeout {
+            description = description.with_body_read_timeout(timeout);
+        }
         #[cfg(feature = "websocket")]
         if let Some(limits) = self.websocket {
             description = description.with_websocket_limits(limits);
@@ -77,6 +83,10 @@ impl RouteLimits {
         description.with_input_limits(self.input)
     }
 }
+
+// a body read timeout a route or router set, `None` turning it off
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BodyReadTimeout(pub(crate) Option<Duration>);
 
 // what a router passes on to each of its routes
 pub(crate) struct Nesting<'router> {
@@ -231,8 +241,8 @@ impl Route {
     ///
     /// The server learns the route before it reads the body, so the limit can be larger or
     /// smaller than [`Server::with_body_limit`](crate::Server::with_body_limit); a longer body is
-    /// answered with 413. The body must still arrive within the server's
-    /// [body read timeout](crate::Server::with_body_read_timeout), which holds for every route.
+    /// answered with 413. The body must still arrive within the
+    /// [body read timeout](Self::body_read_timeout), the server's unless the route has its own.
     /// A route attribute takes it as `body_limit = 10 * 1024 * 1024`. It
     /// comes before the limit of a [`Router`](crate::Router) around the route, and a WebSocket
     /// route, which reads no body, fails to be added with one.
@@ -250,6 +260,37 @@ impl Route {
     #[must_use]
     pub fn body_limit(mut self, bytes: usize) -> Self {
         self.limits.body = Some(bytes);
+        self
+    }
+
+    /// How long a client may take to send this route's body once the request's head is in, in place of the server's [body read timeout](crate::Server::with_body_read_timeout), 30 seconds by default.
+    ///
+    /// A route taking large files can wait longer for them, without the server waiting as long
+    /// for every other body; a slower body is answered with 408. `None` turns the timeout off
+    /// for the route. The server learns the route before it reads the body, by the path as the
+    /// request arrives, so a middleware changing the path doesn't change the timeout. A route
+    /// attribute takes it as `body_read_timeout = Duration::from_secs(600)`. It comes before
+    /// the timeout of a [`Router`](crate::Router) around the route. Adding the route fails with
+    /// [`RouteError::BodyReadTimeoutOutOfRange`] for a timeout of zero or longer than 365 days,
+    /// and a WebSocket route, which reads no body, fails to be added with one.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, Method, Route, RouteError};
+    ///
+    /// async fn upload() {}
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes([Route::new(Method::POST, "/upload", upload)
+    ///         .body_limit(500 * 1024 * 1024)
+    ///         .body_read_timeout(Duration::from_secs(600))])
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn body_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.limits.body_read_timeout = Some(BodyReadTimeout(timeout.into()));
         self
     }
 
@@ -360,6 +401,7 @@ impl Route {
                 }
                 RouteLimits {
                     body: None,
+                    body_read_timeout: None,
                     ..router.limits
                 }
             }

@@ -232,7 +232,10 @@ macro_rules! impl_handler {
                                 let outcome = outcome_of(&response);
                                 (response, outcome)
                             }
-                            Err(rejection) => (own_status(rejection), Outcome::Failed),
+                            Err(rejection) => {
+                                let response = send_file(&request, own_status(rejection)).await;
+                                (response, Outcome::Failed)
+                            }
                         }
                     };
                     let (response, outcome) = closing_on_panic(&request, answered).await;
@@ -329,7 +332,10 @@ where
         async move {
             match self.dependencies.resolve(&request, &arguments).await {
                 Ok(()) => self.handler.call(request, arguments).await,
-                Err(rejection) => finish(&request, own_status(rejection), Outcome::Failed).await,
+                Err(rejection) => {
+                    let response = send_file(&request, own_status(rejection)).await;
+                    finish(&request, response, Outcome::Failed).await
+                }
             }
         }
     }

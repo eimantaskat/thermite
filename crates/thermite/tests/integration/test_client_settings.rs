@@ -186,14 +186,28 @@ async fn returns_once_the_background_task_timeout_drops_an_endless_task() -> Tes
 }
 
 #[tokio::test]
-async fn refuses_a_zero_request_or_background_task_timeout() -> TestResult {
+async fn refuses_a_zero_request_body_read_or_background_task_timeout() -> TestResult {
     let request = TestClient::start(App::new())
         .await?
         .with_request_timeout(Duration::ZERO);
     let tasks = TestClient::start(App::new())
         .await?
         .with_background_task_timeout(Duration::ZERO);
+    let body = TestClient::start(App::new())
+        .await?
+        .with_body_read_timeout(Duration::ZERO);
+    let body_off = TestClient::start(App::new())
+        .await?
+        .with_body_read_timeout(None);
 
+    assert!(matches!(
+        body.err(),
+        Some(ServerError::TimeoutOutOfRange {
+            setting: ServerSetting::BodyReadTimeout,
+            ..
+        })
+    ));
+    assert!(body_off.is_ok());
     assert!(matches!(
         request.err(),
         Some(ServerError::TimeoutOutOfRange {

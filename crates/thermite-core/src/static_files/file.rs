@@ -6,7 +6,7 @@ use http::{HeaderValue, StatusCode};
 
 use super::found_file::FoundFile;
 use super::media_type;
-use crate::handler::{Request, Response};
+use crate::handler::Response;
 use crate::parse::percent_encode;
 use crate::response::{attach_error, internal_server_error};
 
@@ -120,8 +120,14 @@ impl FileResponse {
 
     /// Looks the file up and answers `request` with it, a range of it, or for `HEAD` its headers only.
     ///
+    /// Only the request's method and headers are read, so its body may be of any type, such as
+    /// none for a request's head kept apart from its body.
+    ///
     /// A missing file, or a path that is not a file, answers a 500 with a [`FileError`] attached, as Starlette raises a `RuntimeError`.
-    pub async fn respond(self, request: &Request) -> Response {
+    pub async fn respond<RequestBody: Sync>(
+        self,
+        request: &http::Request<RequestBody>,
+    ) -> Response {
         let metadata = match tokio::fs::metadata(&self.path).await {
             Ok(metadata) if metadata.is_file() => metadata,
             Ok(_) => return self.failed(|path| FileError::NotAFile { path }),
@@ -200,6 +206,7 @@ mod tests {
     use http::{Method, Request as HttpRequest};
 
     use super::*;
+    use crate::handler::Request;
     use crate::response::response_error;
 
     struct TemporaryDirectory(PathBuf);

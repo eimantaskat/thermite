@@ -116,3 +116,44 @@ mod settings_tests {
     }
 }
 // ANCHOR_END: settings
+
+// ANCHOR: history
+#[cfg(test)]
+mod history_tests {
+    use thermite::{TestClient, TestCookie};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn follows_the_login_redirect() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?.with_max_redirects(5)?;
+
+        let me = client
+            .post("/login")
+            .form([("username", "alice")])
+            .send()
+            .await?;
+
+        assert_eq!(me.url(), "https://testserver/me");
+        assert_eq!(me.history().len(), 1);
+        assert_eq!(me.history()[0].status(), StatusCode::SEE_OTHER);
+        assert_eq!(me.history()[0].url(), "https://testserver/login");
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_a_session_set_by_the_test() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?).await?.follow_redirects(false);
+        client.set_cookie(TestCookie::new("session", "bob").path("/me"))?;
+
+        let me = client.get("/me").send().await?;
+        let logout = client.post("/logout").send().await?;
+
+        assert_eq!(me.text()?, "Hello bob");
+        assert_eq!(logout.status(), StatusCode::SEE_OTHER);
+        client.stop().await;
+        Ok(())
+    }
+}
+// ANCHOR_END: history

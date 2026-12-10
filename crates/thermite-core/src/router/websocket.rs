@@ -12,6 +12,7 @@ use crate::description::RouteDescription;
 use crate::handler::Request;
 use crate::handshake::refusal;
 use crate::parse::InputLimits;
+use crate::request_body::ReadTimeout;
 use crate::route_error::RouteError;
 use crate::websocket::{
     BoxedWebSocketHandler, IntoWebSocketOrigins, LONGEST_TIMEOUT, SHORTEST_TIMEOUT,
@@ -77,9 +78,9 @@ impl Router {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the description is invalid, its method is not GET, it
-    /// declares a body or a body limit, a timeout of its [`WebSocketLimits`] is out of range, its
-    /// [name](RouteDescription::with_name) is taken, or it matches the same handshakes as a
-    /// WebSocket route already added.
+    /// declares a body, a body limit or a body read timeout, a timeout of its
+    /// [`WebSocketLimits`] is out of range, its [name](RouteDescription::with_name) is taken, or
+    /// it matches the same handshakes as a WebSocket route already added.
     pub fn websocket(
         &mut self,
         mut description: RouteDescription,
@@ -96,6 +97,9 @@ impl Router {
         }
         if description.body_limit().is_some() {
             return Err(RouteError::WebSocketBodyLimit { path });
+        }
+        if description.body_read_timeout() != ReadTimeout::Server {
+            return Err(RouteError::WebSocketBodyReadTimeout { path });
         }
         let input_limits = Resolved::new(description.input_limits(), self.limits);
         let websocket_limits = Resolved::new(

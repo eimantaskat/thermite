@@ -1,6 +1,8 @@
 #[cfg(feature = "multipart")]
 mod chunks;
 
+use std::time::Duration;
+
 #[cfg(feature = "multipart")]
 use tokio::sync::oneshot;
 #[cfg(feature = "multipart")]
@@ -15,21 +17,34 @@ pub(crate) struct ServerBodyLimit(pub(crate) usize);
 
 /// How a server reads the body of a request, as a [`RequestHandler`](crate::RequestHandler) asks for it from the request's head.
 ///
-/// The default reads the whole body within the server's own limit before the handler is
-/// called. A [`Router`](crate::Router) may also have a multipart form read as it arrives,
+/// The default reads the whole body within the server's own limit and body read timeout before
+/// the handler is called. A [`Router`](crate::Router) may also have a multipart form read as it arrives,
 /// which only it can ask for: such a request reaches the middleware with an empty body.
 ///
 /// ```
+/// use std::time::Duration;
+///
 /// use thermite_core::BodyReading;
 ///
-/// let reading = BodyReading::default().with_limit(64 * 1024);
+/// let reading = BodyReading::default()
+///     .with_limit(64 * 1024)
+///     .with_read_timeout(Duration::from_secs(300));
 /// assert_eq!(reading.limit(), Some(64 * 1024));
 /// assert!(!reading.is_streamed());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BodyReading {
     limit: Option<usize>,
+    read_timeout: ReadTimeout,
     delivery: Delivery,
+}
+
+// the server's own body read timeout unless the handler or route set one, which may be none
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum ReadTimeout {
+    #[default]
+    Server,
+    Set(Option<Duration>),
 }
 
 // whether the handler is given the body read whole, or left to read it as it arrives
@@ -53,6 +68,32 @@ impl BodyReading {
     #[must_use]
     pub const fn limit(&self) -> Option<usize> {
         self.limit
+    }
+
+    /// How long the client may take to send this request's body once its head is in, in place of the server's [body read timeout](crate::Server::with_body_read_timeout).
+    ///
+    /// `None` turns it off for this request. A [`Router`](crate::Router) gives the timeout of the
+    /// route the request matches, which it keeps between a nanosecond and 365 days, as the
+    /// server keeps its own. Only the router checks that range: the timeout a custom
+    /// [`RequestHandler`](crate::RequestHandler) gives here is used as it is, so
+    /// `Duration::ZERO` refuses nearly every body with 408.
+    #[must_use]
+    pub fn with_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.read_timeout = ReadTimeout::Set(timeout.into());
+        self
+    }
+
+    pub(crate) const fn with_read_timeout_setting(mut self, timeout: ReadTimeout) -> Self {
+        self.read_timeout = timeout;
+        self
+    }
+
+    // the timeout the body is read within, given the server's own
+    pub(crate) const fn read_timeout_or(&self, server: Option<Duration>) -> Option<Duration> {
+        match self.read_timeout {
+            ReadTimeout::Server => server,
+            ReadTimeout::Set(timeout) => timeout,
+        }
     }
 
     /// Whether the body is handed to the handler as it arrives instead of read whole first.
@@ -131,5 +172,24 @@ mod tests {
         assert_eq!(reading.limit(), None);
         assert!(!reading.is_streamed());
         assert_eq!(reading.with_limit(4).limit(), Some(4));
+        let server = Some(Duration::from_secs(30));
+        assert_eq!(reading.read_timeout_or(server), server);
+    }
+
+    #[test]
+    fn a_read_timeout_of_its_own_replaces_the_servers_even_when_none() {
+        let server = Some(Duration::from_secs(30));
+        let longer = BodyReading::default().with_read_timeout(Duration::from_secs(600));
+
+        assert_eq!(
+            longer.read_timeout_or(server),
+            Some(Duration::from_secs(600))
+        );
+        assert_eq!(
+            BodyReading::default()
+                .with_read_timeout(None)
+                .read_timeout_or(server),
+            None
+        );
     }
 }

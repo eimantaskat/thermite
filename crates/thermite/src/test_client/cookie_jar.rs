@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 use http::HeaderMap;
 use http::header::SET_COOKIE;
 
+use super::test_cookie::CheckedCookie;
 use super::test_url::TestUrl;
 
 // the cookies responses set, sent back as a browser would, following RFC 6265's storage model
@@ -27,7 +28,7 @@ struct StoredCookie {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Domain {
-    // set by the test, sent to every host as httpx sends a cookie without a domain
+    // set by the test without a domain, sent to every host
     Any,
     // no Domain attribute: only the host that set it
     Host(String),
@@ -48,6 +49,17 @@ impl Domain {
         match self {
             Self::Any => None,
             Self::Host(domain) | Self::Suffix(domain) => Some(domain),
+        }
+    }
+
+    // whether some host is sent both, so a cookie of one replaces that of the other
+    fn overlaps(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Any, _) | (_, Self::Any) => true,
+            (Self::Host(host), domain) | (domain, Self::Host(host)) => domain.matches(host),
+            (Self::Suffix(left), Self::Suffix(right)) => {
+                domain_matches(left, right) || domain_matches(right, left)
+            }
         }
     }
 }
@@ -82,13 +94,13 @@ impl CookieJar {
         })
     }
 
-    pub(super) fn set(&mut self, name: String, value: String) {
+    pub(super) fn set(&mut self, cookie: CheckedCookie) {
         self.insert(
             Parsed {
-                name,
-                value,
-                domain: Domain::Any,
-                path: "/".to_owned(),
+                name: cookie.name,
+                value: cookie.value,
+                domain: cookie.domain.map_or(Domain::Any, Domain::Suffix),
+                path: cookie.path,
                 secure: false,
                 expires: None,
             },
@@ -138,15 +150,17 @@ impl CookieJar {
 
     fn insert(&mut self, cookie: Parsed, now: SystemTime) {
         self.stored += 1;
-        let existing = self.cookies.iter().position(|stored| {
-            stored.name == cookie.name
-                && stored.domain == cookie.domain
+        // the core refuses a cookie sent twice, so no host may be sent two with one name and path
+        let mut created = self.stored;
+        self.cookies.retain(|stored| {
+            let replaced = stored.name == cookie.name
                 && stored.path == cookie.path
+                && stored.domain.overlaps(&cookie.domain);
+            if replaced {
+                created = created.min(stored.created);
+            }
+            !replaced
         });
-        let created = match existing {
-            Some(index) => self.cookies.remove(index).created,
-            None => self.stored,
-        };
         let stored = StoredCookie {
             name: cookie.name,
             value: cookie.value,
@@ -282,11 +296,13 @@ fn default_path(request_path: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use http::HeaderValue;
     use proptest::prelude::*;
 
     use super::*;
+    use crate::test_client::test_cookie::TestCookie;
     use crate::test_client::test_url::BaseUrl;
 
     const NOW: Duration = Duration::from_secs(1_600_000_000);
@@ -369,7 +385,7 @@ mod tests {
     #[test]
     fn a_cookie_the_test_sets_neither_shadows_nor_is_shadowed() {
         let mut jar = CookieJar::default();
-        jar.set("session".to_owned(), "set".to_owned());
+        jar.set(checked(TestCookie::new("session", "set")));
         jar.cookies[0].secure = true;
         let from_test = Parsed {
             name: "session".to_owned(),
@@ -536,11 +552,147 @@ mod tests {
     #[test]
     fn get_gives_the_cookie_set_last_of_those_with_the_name() {
         let mut jar = jar_after("/", &["same=1", "same=2; Path=/x"]);
-        jar.set("same".to_owned(), "3".to_owned());
+        jar.set(checked(TestCookie::new("same", "3")));
 
         assert_eq!(jar.get("same", at(0)), Some("3"));
-        assert_eq!(sent(&mut jar, "/x", at(0)), "same=2; same=1; same=3");
+        assert_eq!(sent(&mut jar, "/x", at(0)), "same=2; same=3");
         assert_eq!(jar.get("missing", at(0)), None);
+    }
+
+    fn checked(cookie: TestCookie) -> CheckedCookie {
+        cookie.into_checked().unwrap()
+    }
+
+    #[test]
+    fn a_cookie_the_test_sets_with_a_domain_and_path_goes_only_where_they_match() {
+        let mut jar = CookieJar::default();
+        jar.set(checked(
+            TestCookie::new("admin", "1")
+                .domain("example.com")
+                .path("/admin"),
+        ));
+        jar.set(checked(TestCookie::new("everywhere", "2")));
+
+        for (target, expected) in [
+            (
+                "https://api.example.com/admin/users",
+                "admin=1; everywhere=2",
+            ),
+            ("https://example.com/admin", "admin=1; everywhere=2"),
+            ("https://example.com/administer", "everywhere=2"),
+            ("https://other.com/admin", "everywhere=2"),
+            ("https://notexample.com/admin", "everywhere=2"),
+        ] {
+            assert_eq!(sent(&mut jar, target, at(0)), expected, "{target}");
+        }
+    }
+
+    #[test]
+    fn a_cookie_the_test_sets_replaces_one_a_response_set_for_the_same_domain_and_path() {
+        let mut jar = jar_after("https://example.com/", &["session=old; Domain=example.com"]);
+        jar.set(checked(
+            TestCookie::new("session", "new").domain("example.com"),
+        ));
+
+        assert_eq!(sent(&mut jar, "https://example.com/", at(0)), "session=new");
+    }
+
+    #[test]
+    fn a_cookie_without_a_domain_and_one_a_response_set_replace_each_other() {
+        let mut jar = jar_after("https://example.com/", &["session=alice", "theme=dark"]);
+        jar.set(checked(TestCookie::new("session", "bob")));
+        let by_test = sent(&mut jar, "https://example.com/", at(0));
+        jar.store(
+            &url("https://example.com/"),
+            &HeaderMap::from_iter([(SET_COOKIE, HeaderValue::from_static("session=carol"))]),
+            at(0),
+        );
+
+        assert_eq!(by_test, "session=bob; theme=dark");
+        assert_eq!(
+            sent(&mut jar, "https://example.com/", at(0)),
+            "session=carol; theme=dark"
+        );
+        assert_eq!(sent(&mut jar, "https://other.com/", at(0)), "none");
+    }
+
+    #[test]
+    fn a_cookie_replaces_only_those_sent_to_a_host_it_is_sent_to() {
+        let host = |name: &str| Domain::Host(name.to_owned());
+        let suffix = |name: &str| Domain::Suffix(name.to_owned());
+
+        for (left, right, expected) in [
+            (Domain::Any, host("a.com"), true),
+            (suffix("a.com"), Domain::Any, true),
+            (host("a.com"), host("a.com"), true),
+            (host("a.com"), host("b.com"), false),
+            (host("x.a.com"), suffix("a.com"), true),
+            (suffix("a.com"), host("b.com"), false),
+            (suffix("x.a.com"), suffix("a.com"), true),
+            (suffix("a.com"), suffix("x.a.com"), true),
+            (suffix("a.com"), suffix("b.com"), false),
+        ] {
+            assert_eq!(left.overlaps(&right), expected, "{left:?} {right:?}");
+        }
+    }
+
+    fn domain_strategy() -> impl Strategy<Value = Domain> {
+        let names = prop::sample::select(vec!["a.com", "x.a.com", "b.com"]);
+        prop_oneof![
+            Just(Domain::Any),
+            names.clone().prop_map(|name| Domain::Host(name.to_owned())),
+            names.prop_map(|name| Domain::Suffix(name.to_owned())),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn never_sends_two_cookies_with_one_name_and_path_nor_lets_plain_http_drop_a_secure_one(
+            cookies in prop::collection::vec(
+                (
+                    domain_strategy(),
+                    prop::sample::select(vec!["/", "/x"]),
+                    any::<bool>(),
+                    any::<bool>(),
+                ),
+                0..12,
+            ),
+        ) {
+            let mut jar = CookieJar::default();
+            for (domain, path, secure, over_https) in cookies {
+                // a domain-less cookie is the test's own, which is never Secure and never shadowed
+                let from_response = domain != Domain::Any;
+                let cookie = Parsed {
+                    name: "session".to_owned(),
+                    value: "v".to_owned(),
+                    domain,
+                    path: path.to_owned(),
+                    secure: secure && from_response,
+                    expires: None,
+                };
+                let plain = from_response && !over_https;
+                if plain && (cookie.secure || jar.shadows(&cookie, at(0))) {
+                    continue;
+                }
+                let secure_before = jar.cookies.iter().filter(|stored| stored.secure).count();
+                jar.insert(cookie, at(0));
+                let secure_after = jar.cookies.iter().filter(|stored| stored.secure).count();
+                prop_assert!(!plain || secure_after >= secure_before);
+            }
+
+            for host in ["a.com", "x.a.com", "b.com", "c.com"] {
+                let mut paths: Vec<&str> = jar
+                    .cookies
+                    .iter()
+                    .filter(|cookie| cookie.domain.matches(host))
+                    .map(|cookie| cookie.path.as_str())
+                    .collect();
+                let sent = paths.len();
+                paths.sort_unstable();
+                paths.dedup();
+                prop_assert_eq!(paths.len(), sent, "{}", host);
+            }
+        }
     }
 
     proptest! {

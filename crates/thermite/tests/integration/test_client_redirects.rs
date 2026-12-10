@@ -217,14 +217,7 @@ struct Hops {
 
 #[tokio::test]
 async fn follows_twenty_redirects_and_gives_up_on_the_twenty_first() -> TestResult {
-    let app = App::new().get("/hops/{left}", |Path(hops): Path<Hops>| async move {
-        if hops.left == 0 {
-            Ok("arrived")
-        } else {
-            Err(Redirect::to(format!("/hops/{}", hops.left - 1)))
-        }
-    })?;
-    let client = TestClient::start(app).await?;
+    let client = TestClient::start(hops()?).await?;
 
     let twenty = client.get("/hops/20").send().await?;
     let twenty_one = client.get("/hops/21").send().await.err();
@@ -277,5 +270,143 @@ async fn a_streamed_response_follows_redirects_too() -> TestResult {
     assert_eq!(response.status(), StatusCode::OK);
     assert!(String::from_utf8(body)?.starts_with("GET testserver/echo?x=1"));
     client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_followed_response_gives_its_url_and_the_redirects_before_it() -> TestResult {
+    let app = App::new()
+        .get("/first", || async { Redirect::to("/second") })?
+        .get("/second", || async {
+            Redirect::to("https://other.test/echo").with_status(StatusCode::SEE_OTHER)
+        })?
+        .get("/echo", || async { "arrived" })?;
+    let client = TestClient::start(app).await?;
+
+    let followed = client.get("/first").send().await?;
+    let direct = client.get("/echo?x=1").send().await?;
+    let streamed = client.get("/first").stream().await?;
+
+    assert_eq!(followed.url(), "https://other.test/echo");
+    let history: Vec<_> = followed
+        .history()
+        .iter()
+        .map(|redirect| {
+            format!(
+                "{} {} {}",
+                redirect.status().as_u16(),
+                redirect.url(),
+                redirect.history().len()
+            )
+        })
+        .collect();
+    assert_eq!(
+        history,
+        [
+            "307 https://testserver/first 0",
+            "303 https://testserver/second 0"
+        ]
+    );
+    assert_eq!(direct.url(), "https://testserver/echo?x=1");
+    assert!(direct.history().is_empty());
+    assert_eq!(streamed.url(), "https://other.test/echo");
+    assert_eq!(streamed.history().len(), 2);
+    assert_eq!(
+        streamed.history()[1].headers()[LOCATION],
+        "https://other.test/echo"
+    );
+    client.stop().await;
+    Ok(())
+}
+
+fn hops() -> Result<App, Box<dyn std::error::Error>> {
+    Ok(
+        App::new().get("/hops/{left}", |Path(hops): Path<Hops>| async move {
+            if hops.left == 0 {
+                Ok("arrived")
+            } else {
+                Err(Redirect::to(format!("/hops/{}", hops.left - 1)))
+            }
+        })?,
+    )
+}
+
+#[tokio::test]
+async fn follows_as_many_redirects_as_the_client_allows_and_gives_up_on_one_more() -> TestResult {
+    let client = TestClient::start(hops()?).await?.with_max_redirects(3)?;
+
+    let three = client.get("/hops/3").send().await?;
+    let four = client.get("/hops/4").send().await.err();
+
+    assert_eq!(three.text()?, "arrived");
+    assert_eq!(three.history().len(), 3);
+    let Some(four) = four else {
+        return Err("the fourth redirect was followed".into());
+    };
+    assert_eq!(
+        four.to_string(),
+        "the app redirected more than 3 times, the last time to `https://testserver/hops/0`"
+    );
+    assert!(matches!(
+        four,
+        TestRequestError::TooManyRedirects { max: 3, .. }
+    ));
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn follows_up_to_100_redirects_and_refuses_a_larger_count() -> TestResult {
+    let client = TestClient::start(hops()?).await?.with_max_redirects(100)?;
+    let refused = TestClient::start(hops()?)
+        .await?
+        .with_max_redirects(101)
+        .err();
+
+    let hundred = client.get("/hops/100").send().await?;
+    let past = client.get("/hops/101").send().await.err();
+
+    assert_eq!(hundred.history().len(), 100);
+    assert!(matches!(
+        past,
+        Some(TestRequestError::TooManyRedirects { max: 100, .. })
+    ));
+    let Some(refused) = refused else {
+        return Err("101 redirects were allowed".into());
+    };
+    assert_eq!((refused.max, refused.largest), (101, 100));
+    assert_eq!(
+        refused.to_string(),
+        "the max_redirects of 101 is outside the range it takes, 0 to 100"
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_redirects_allowed_fails_on_the_first_while_not_following_answers_it() -> TestResult {
+    let refusing = TestClient::start(hops()?).await?.with_max_redirects(0)?;
+    let not_following = TestClient::start(hops()?).await?.follow_redirects(false);
+
+    let arrived = refusing.get("/hops/0").send().await?;
+    let refused = refusing.get("/hops/1").send().await.err();
+    let answered = not_following.get("/hops/1").send().await?;
+    let followed = not_following
+        .get("/hops/1")
+        .follow_redirects(true)
+        .send()
+        .await?;
+
+    assert_eq!(arrived.text()?, "arrived");
+    assert!(matches!(
+        refused,
+        Some(TestRequestError::TooManyRedirects { max: 0, .. })
+    ));
+    assert_eq!(answered.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(answered.headers()[LOCATION], "/hops/0");
+    assert!(answered.history().is_empty());
+    assert_eq!(followed.text()?, "arrived");
+    refusing.stop().await;
+    not_following.stop().await;
     Ok(())
 }

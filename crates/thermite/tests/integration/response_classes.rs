@@ -1,4 +1,8 @@
+// a dependency is written the way users write one, as an async fn that may not await
+#![allow(clippy::unused_async_trait_impl)]
+
 use std::fs;
+use std::future::{Future, ready};
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -7,8 +11,9 @@ use thermite::http::header::{
     CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use thermite::{
-    App, FileError, FileResponse, HttpError, Model, NotLocal, Query, Redirect, RequestInfo,
-    StatusCode, TestClient, Value,
+    App, Arguments, Closes, Dependency, FileError, FileResponse, FromRequest, HttpError,
+    IntoResponse, Model, NotLocal, Outcome, Query, Redirect, Request, RequestInfo, StatusCode,
+    TestClient, Value,
 };
 use thermite::{Handler, Html, PlainText};
 
@@ -244,5 +249,142 @@ async fn a_missing_file_answers_a_500_an_exception_handler_can_replace() -> Test
     assert_eq!(replaced.status(), StatusCode::NOT_FOUND);
     plain.stop().await;
     handled.stop().await;
+    Ok(())
+}
+
+fn error_page() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "thermite-response-classes-{}-error-page.html",
+        std::process::id()
+    ))
+}
+
+// refused with an error page, a file only the request's own answer can send
+struct SignedIn;
+
+impl FromRequest for SignedIn {
+    type Rejection = (StatusCode, FileResponse);
+
+    fn from_request(
+        _: &Request,
+        _: &Arguments,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        ready(Err((
+            StatusCode::UNAUTHORIZED,
+            FileResponse::new(error_page()),
+        )))
+    }
+}
+
+#[derive(Clone)]
+struct Member;
+
+impl Dependency for Member {
+    type Needs = ();
+    type Rejection = (StatusCode, FileResponse);
+
+    async fn resolve((): ()) -> Result<Self, Self::Rejection> {
+        Err((StatusCode::FORBIDDEN, FileResponse::new(error_page())))
+    }
+}
+
+// fails to close, as a commit can, with an error page in place of the handler's answer
+#[derive(Clone)]
+struct Commit;
+
+impl Dependency for Commit {
+    type Needs = ();
+    type Rejection = (StatusCode, FileResponse);
+    const CLOSES: Closes = Closes::BeforeResponse;
+
+    async fn resolve((): ()) -> Result<Self, Self::Rejection> {
+        Ok(Self)
+    }
+
+    async fn close(self, _: Outcome) -> Result<(), Self::Rejection> {
+        Err((StatusCode::CONFLICT, FileResponse::new(error_page())))
+    }
+}
+
+#[tokio::test]
+async fn an_exception_handler_or_a_rejection_sends_a_file_as_a_handler_does() -> TestResult {
+    let _page = TemporaryFile::new("error-page.html", "<p>sorry</p>")?;
+    let app = App::new()
+        .get("/missing", || async {
+            Err::<(), _>(HttpError::new(StatusCode::NOT_FOUND, "Not Found"))
+        })?
+        .get("/private", |_: SignedIn| async {})?
+        .get("/members", (|| async {}).dependency::<Member>())?
+        .get("/commit", (|| async { "saved" }).dependency::<Commit>())?
+        .exception_handler(|_: &RequestInfo, error: &HttpError| {
+            (error.status(), FileResponse::new(error_page()))
+        });
+    let client = TestClient::start(app).await?;
+
+    let missing = client.get("/missing").send().await?;
+    let ranged = client
+        .get("/missing")
+        .header(RANGE, "bytes=0-2")
+        .send()
+        .await?;
+    let head = client.head("/missing").send().await?;
+    let private = client.get("/private").send().await?;
+    let members = client.get("/members").send().await?;
+    let commit = client.get("/commit").send().await?;
+
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(missing.text()?, "<p>sorry</p>");
+    // only a 200 answers a range, so an error page is sent whole
+    assert_eq!(ranged.status(), StatusCode::NOT_FOUND);
+    assert_eq!(ranged.text()?, "<p>sorry</p>");
+    assert_eq!(head.headers()[CONTENT_LENGTH], "12");
+    assert!(head.body().is_empty());
+    assert_eq!(private.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(private.text()?, "<p>sorry</p>");
+    assert_eq!(members.status(), StatusCode::FORBIDDEN);
+    assert_eq!(members.text()?, "<p>sorry</p>");
+    assert_eq!(commit.status(), StatusCode::CONFLICT);
+    assert_eq!(commit.text()?, "<p>sorry</p>");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exception_handlers_missing_file_answers_500_without_going_back_to_the_handlers()
+-> TestResult {
+    let missing = std::env::temp_dir().join("thermite-response-classes-no-error-page");
+    let app = App::new()
+        .get("/missing", || async {
+            Err::<(), _>(HttpError::new(StatusCode::NOT_FOUND, "Not Found"))
+        })?
+        .exception_handler(move |_: &RequestInfo, _: &HttpError| FileResponse::new(&missing))
+        .exception_handler(|_: &RequestInfo, _: &FileError| StatusCode::GONE);
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/missing").send().await?;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.text()?, "Internal Server Error");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_from_a_middleware_still_answers_500() -> TestResult {
+    let page = TemporaryFile::new("middleware-page.html", "<p>sorry</p>")?;
+    let path = page.0.clone();
+    let app = App::new()
+        .middleware(move |_: Request, _: thermite::Next| {
+            let path = path.clone();
+            async move { FileResponse::new(path).into_response() }
+        })
+        .get("/", || async {})?;
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/").send().await?;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    client.stop().await;
     Ok(())
 }

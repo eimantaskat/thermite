@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, Take};
 use super::media_type;
 use super::range::{self, RangeRequest};
 use crate::body::Body;
-use crate::handler::{Request, Response};
+use crate::handler::Response;
 use crate::parse::decode_latin1;
 use crate::response::{LATEST_HTTP_DATE, matches_if_none_match, plain_text};
 
@@ -101,7 +101,7 @@ impl FoundFile {
         self
     }
 
-    pub(super) fn respond(self, request: &Request) -> Response {
+    pub(super) fn respond<RequestBody>(self, request: &http::Request<RequestBody>) -> Response {
         let headers = request.headers();
         if self.conditional && self.status == StatusCode::OK && self.is_not_modified(headers) {
             return self.not_modified();

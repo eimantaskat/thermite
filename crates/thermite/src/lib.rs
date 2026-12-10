@@ -126,8 +126,8 @@ pub use state::State;
 pub use streaming::StreamingResponse;
 #[cfg(feature = "test-client")]
 pub use test_client::{
-    InvalidBaseUrl, TestClient, TestMultipart, TestRequest, TestRequestError, TestResponse,
-    TestStreamingResponse,
+    InvalidBaseUrl, InvalidTestCookie, MaxRedirectsOutOfRange, TestClient, TestCookie,
+    TestMultipart, TestRequest, TestRequestError, TestResponse, TestStreamingResponse,
 };
 #[cfg(all(feature = "test-client", feature = "websocket"))]
 pub use test_client::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
@@ -144,11 +144,12 @@ pub use thermite_core::{
     HttpsRedirectMiddleware, InputLimits, InvalidContentSecurityPolicy, InvalidCookie, InvalidCors,
     InvalidCredentials, InvalidHostPattern, InvalidHsts, InvalidProxy, Limit, Middleware, Next,
     NotLocal, OAuth2Flow, Parameter, ParameterLocation, Redirect, ReferrerPolicy, Request,
-    RequestValidationError, Response, ResponseDescription, RouteDescription, RouteError, SameSite,
-    Schema, SchemaLocation, SchemaProblem, SecurityHeadersMiddleware, SecuritySchemeDescription,
-    Server, ServerError, ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies,
-    UnknownFields, UrlForError, Value, read_api_key, read_authorization, read_basic_credentials,
-    read_bearer_credentials, read_bearer_token,
+    RequestBodyError, RequestValidationError, Response, ResponseDescription, RouteDescription,
+    RouteError, SameSite, Schema, SchemaLocation, SchemaProblem, SecurityHeadersMiddleware,
+    SecuritySchemeDescription, Server, ServerError, ServerSetting, SetCookie,
+    TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError, Value, read_api_key,
+    read_authorization, read_basic_credentials, read_bearer_credentials, read_bearer_token,
+    read_whole_body,
 };
 #[cfg(feature = "openapi")]
 pub use thermite_core::{

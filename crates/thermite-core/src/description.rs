@@ -1,5 +1,6 @@
 mod response;
 
+use std::time::Duration;
 use std::{fmt, mem};
 
 use http::{HeaderName, Method, StatusCode};
@@ -7,6 +8,7 @@ use serde_json::Value;
 
 use crate::decoder::{BodyDecoder, Decoder};
 use crate::parse::InputLimits;
+use crate::request_body::ReadTimeout;
 use crate::response::allows_body;
 use crate::schema::{Field, Schema, UnknownFields};
 use crate::security::SecuritySchemeDescription;
@@ -35,6 +37,7 @@ pub struct RouteDescription {
     // outermost first, each once
     scopes: Vec<String>,
     body_limit: Option<usize>,
+    body_read_timeout: ReadTimeout,
     input_limits: InputLimits,
     #[cfg(feature = "websocket")]
     websocket_limits: Option<WebSocketLimits>,
@@ -174,6 +177,7 @@ impl RouteDescription {
             security: Vec::new(),
             scopes: Vec::new(),
             body_limit: None,
+            body_read_timeout: ReadTimeout::Server,
             input_limits: InputLimits::default(),
             #[cfg(feature = "websocket")]
             websocket_limits: None,
@@ -215,8 +219,8 @@ impl RouteDescription {
     /// calling [`Router::handle`](crate::Router::handle) reads every body within the server's
     /// limit. The router also holds the body to the limit of the route it picks, or to the
     /// server's for a route without one, so when a middleware changes the path after the server
-    /// chose a limit by the path as it arrived, the smaller of the two applies. The body must still arrive within the server's
-    /// [body read timeout](crate::Server::with_body_read_timeout). A multipart form for a route
+    /// chose a limit by the path as it arrived, the smaller of the two applies. The body must still arrive within the
+    /// [body read timeout](Self::with_body_read_timeout), the server's unless the route has its own. A multipart form for a route
     /// with a form body is read by the router as it arrives, after the middleware has run, so
     /// its 413, 408 or 400 comes from inside the router and passes back through the middleware.
     /// A WebSocket route, with the `websocket` feature, reads no body, so adding one with a
@@ -224,6 +228,24 @@ impl RouteDescription {
     #[must_use]
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = Some(bytes);
+        self
+    }
+
+    /// How long a client may take to send this route's body once the request's head is in, in place of the server's [body read timeout](crate::Server::with_body_read_timeout).
+    ///
+    /// A route taking large files can wait longer for them without the server waiting as long
+    /// for every other body, and a route taking small ones can wait less; `None` turns the
+    /// timeout off for the route. As with [its body limit](Self::with_body_limit), the server
+    /// asks its handler for the timeout by the path as the request arrives, so it holds only when
+    /// the handler served is the [`Router`](crate::Router) or forwards
+    /// [`RequestHandler::body_reading`](crate::RequestHandler::body_reading) to it, and a
+    /// middleware changing the path doesn't change it. A slower body is answered with 408.
+    /// Adding the route fails with `RouteError::BodyReadTimeoutOutOfRange` for a timeout of zero
+    /// or longer than 365 days, and a WebSocket route, with the `websocket` feature, fails with
+    /// `RouteError::WebSocketBodyReadTimeout`.
+    #[must_use]
+    pub fn with_body_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.body_read_timeout = ReadTimeout::Set(timeout.into());
         self
     }
 
@@ -591,6 +613,10 @@ impl RouteDescription {
 
     pub(crate) fn body_limit(&self) -> Option<usize> {
         self.body_limit
+    }
+
+    pub(crate) fn body_read_timeout(&self) -> ReadTimeout {
+        self.body_read_timeout
     }
 
     pub(crate) fn input_limits(&self) -> InputLimits {

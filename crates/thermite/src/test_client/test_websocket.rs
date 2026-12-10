@@ -60,6 +60,7 @@ impl<'client> TestWebSocketRequest<'client> {
     pub async fn connect(self) -> Result<TestWebSocket, TestWebSocketError> {
         let client = self.request.client();
         let (mut request, url) = self.request.build()?;
+        let uri = request.uri().clone();
         let headers = request.headers_mut();
         for (name, value) in [
             (CONNECTION, "upgrade"),
@@ -81,7 +82,7 @@ impl<'client> TestWebSocketRequest<'client> {
                 let (head, body) = response.into_parts();
                 let body = body.into_bytes().await.map_err(TestRequestError::from)?;
                 Err(TestWebSocketError::Denied(Box::new(TestResponse::new(
-                    head, body,
+                    head, body, uri,
                 ))))
             }
         }

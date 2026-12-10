@@ -75,6 +75,12 @@ pub(crate) fn expand(
                     "a WebSocket route takes no body limit, since a handshake has no body",
                 ));
             }
+            if let Some((setting, _)) = &arguments.limits.body_read_timeout {
+                return Err(Error::new(
+                    setting.span(),
+                    "a WebSocket route takes no body read timeout, since a handshake has no body",
+                ));
+            }
             let handler = guarded(&quote!(::thermite::WebSocketHandler), &arguments, name);
             let limits = limit_settings(&arguments.limits);
             let named = named(&arguments);
@@ -132,6 +138,9 @@ fn limit_settings(settings: &LimitSettings) -> TokenStream {
     let mut calls = TokenStream::new();
     if let Some((_, bytes)) = &settings.body {
         calls.extend(quote!(.body_limit(#bytes)));
+    }
+    if let Some((_, timeout)) = &settings.body_read_timeout {
+        calls.extend(quote!(.body_read_timeout(#timeout)));
     }
     if let Some((_, limits)) = &settings.input {
         calls.extend(quote!(.input_limits(#limits)));
@@ -534,12 +543,14 @@ mod tests {
             "/upload",
             summary = "Upload",
             input_limits = InputLimits::default(),
+            body_read_timeout = Duration::from_secs(600),
             body_limit = 4 * MIB
         );
 
         let expected = quote! {
             ::thermite::Route::new(::thermite::Method::POST, "/upload", upload)
                 .body_limit(4 * MIB)
+                .body_read_timeout(Duration::from_secs(600))
                 .input_limits(InputLimits::default())
                 .summary("Upload")
         };
@@ -577,6 +588,19 @@ mod tests {
         assert_eq!(
             error,
             "a WebSocket route takes no body limit, since a handshake has no body"
+        );
+        let error = expand(
+            RouteKind::WebSocket,
+            quote!("/chat", body_read_timeout = None),
+            quote!(
+                async fn chat(socket: WebSocket) {}
+            ),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            error,
+            "a WebSocket route takes no body read timeout, since a handshake has no body"
         );
     }
 

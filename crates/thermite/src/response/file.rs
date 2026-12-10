@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use http::StatusCode;
-use thermite_core::{FileResponse, Request, Response, attach_error};
+use thermite_core::{FileResponse, Response, attach_error};
 
 use super::{IntoResponse, internal_server_error};
 
@@ -13,14 +13,14 @@ struct PendingFile(FileResponse);
 // what the 500 of a FileResponse no handler sent answers, so the log names the file
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "the FileResponse for {} was not sent: only a handler's return can send a file",
+    "the FileResponse for {} was not sent: only a handler, a rejection or an exception handler can send a file",
     path.display()
 )]
 struct UnsentFile {
     path: PathBuf,
 }
 
-// a 500 wherever no handler sends it, such as from an exception handler, which has no request
+// a 500 wherever nothing sends it, such as from a middleware, which would need the request kept
 impl IntoResponse for FileResponse {
     fn into_response(self) -> Response {
         let mut response = internal_server_error();
@@ -44,7 +44,10 @@ pub(super) fn with_pending_status(response: &mut Response, status: StatusCode) -
     true
 }
 
-pub(crate) async fn send_file(request: &Request, mut response: Response) -> Response {
+pub(crate) async fn send_file<RequestBody: Sync>(
+    request: &http::Request<RequestBody>,
+    mut response: Response,
+) -> Response {
     match response.extensions_mut().remove::<PendingFile>() {
         Some(PendingFile(file)) => file.respond(request).await,
         None => response,
@@ -55,7 +58,7 @@ pub(crate) async fn send_file(request: &Request, mut response: Response) -> Resp
 #[allow(clippy::unwrap_used)]
 mod tests {
     use bytes::Bytes;
-    use thermite_core::response_error;
+    use thermite_core::{Request, response_error};
 
     use super::*;
 

@@ -8,10 +8,10 @@ use http::{HeaderValue, Method, Uri};
 
 use super::panic::call_catching_panics;
 #[cfg(feature = "multipart")]
-use super::settings::DEFAULT_BODY_READ_TIMEOUT;
+use super::read_deadline;
 use super::settings::{
-    DEFAULT_BACKGROUND_TASK_TIMEOUT, DEFAULT_BODY_LIMIT, DEFAULT_REQUEST_TIMEOUT,
-    SHORTEST_REQUEST_TIMEOUT, check_timeout,
+    DEFAULT_BACKGROUND_TASK_TIMEOUT, DEFAULT_BODY_LIMIT, DEFAULT_BODY_READ_TIMEOUT,
+    DEFAULT_REQUEST_TIMEOUT, SHORTEST_TIMEOUT, check_timeout,
 };
 use super::{ServerError, ServerSetting, timed_out};
 use crate::background::take_background_tasks;
@@ -22,8 +22,6 @@ use crate::handler::{Request, RequestHandler, Response};
 use crate::request_body::{BodyChunks, UnreadBody};
 use crate::request_body::{BodyRefusal, ServerBodyLimit};
 use crate::response::{allows_body, body_refused};
-#[cfg(feature = "multipart")]
-use tokio::time::Instant;
 
 mod streamed;
 #[cfg(feature = "websocket")]
@@ -43,12 +41,17 @@ const CHUNK_SIZE: usize = 8 * 1024;
 ///
 /// Each request is answered as if it came on a connection of its own, and the response's
 /// background tasks run before the body ends, so the server's background task limit never
-/// makes a request wait here. The request timeout and the background task timeout hold as on
-/// the server.
+/// makes a request wait here. The request timeout, the background task timeout and the body
+/// read timeout hold as on the server: a body is all there at once, so the body read timeout
+/// only marks when the request timeout starts for a form the router reads as it arrives and
+/// nothing reads.
 #[derive(Debug)]
 pub struct InProcessServer<Handler> {
     handler: Arc<Handler>,
     body_limit: usize,
+    // a whole body is all there at once, so only a body read as it arrives has a deadline
+    #[cfg_attr(not(feature = "multipart"), allow(dead_code))]
+    body_read_timeout: Option<Duration>,
     request_timeout: Option<Duration>,
     background_task_timeout: Option<Duration>,
     panics: Panics,
@@ -73,6 +76,7 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         Ok(Self {
             handler: Arc::new(handler),
             body_limit: DEFAULT_BODY_LIMIT,
+            body_read_timeout: Some(DEFAULT_BODY_READ_TIMEOUT),
             request_timeout: Some(DEFAULT_REQUEST_TIMEOUT),
             background_task_timeout: Some(DEFAULT_BACKGROUND_TASK_TIMEOUT),
             panics: Panics::Reach,
@@ -85,6 +89,21 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
         self
+    }
+
+    /// How long a client may take to send a request's body, 30 seconds by default, as [`Server::with_body_read_timeout`](crate::Server::with_body_read_timeout) sets it, for a request whose handler sets no other timeout.
+    ///
+    /// `None` turns it off.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::TimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    pub fn with_body_read_timeout(
+        mut self,
+        timeout: impl Into<Option<Duration>>,
+    ) -> Result<Self, ServerError> {
+        self.body_read_timeout = checked(ServerSetting::BodyReadTimeout, timeout.into())?;
+        Ok(self)
     }
 
     /// How long the app may take to answer, until its response's head is ready, 60 seconds by default, as [`Server::with_request_timeout`](crate::Server::with_request_timeout) sets it.
@@ -183,9 +202,9 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         #[cfg(feature = "multipart")]
         let (head, body, body_end) = if reading.is_streamed() && !body.is_empty() {
             let mut head = head;
-            let deadline = Instant::now() + DEFAULT_BODY_READ_TIMEOUT;
+            let deadline = read_deadline(reading.read_timeout_or(self.body_read_timeout));
             let (chunks, body_end) =
-                BodyChunks::from_bytes(body, CHUNK_SIZE).limited(usize::MAX, Some(deadline));
+                BodyChunks::from_bytes(body, CHUNK_SIZE).limited(usize::MAX, deadline);
             UnreadBody::add_to(chunks, &mut head.extensions);
             (head, Bytes::new(), Some(body_end))
         } else {
@@ -221,7 +240,7 @@ fn checked(
     timeout: Option<Duration>,
 ) -> Result<Option<Duration>, ServerError> {
     if let Some(timeout) = timeout {
-        check_timeout(setting, timeout, SHORTEST_REQUEST_TIMEOUT)?;
+        check_timeout(setting, timeout, SHORTEST_TIMEOUT)?;
     }
     Ok(timeout)
 }

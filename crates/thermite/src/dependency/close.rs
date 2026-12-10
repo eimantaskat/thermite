@@ -8,7 +8,7 @@ use thermite_core::{Request, Response};
 use tokio::runtime::Handle;
 
 use super::{Closes, Dependency, DependencyCache, Outcome, Slot};
-use crate::response::{IntoResponse, own_status};
+use crate::response::{IntoResponse, own_status, send_file};
 
 type Closing = Pin<Box<dyn Future<Output = Result<(), Response>> + Send>>;
 
@@ -105,7 +105,7 @@ pub(crate) async fn close_before_response(
     while outcome == Outcome::Failed || pending.next_closes_before_response() {
         let Some(close) = pending.next() else { break };
         if let Err(rejection) = (close.close)(outcome).await {
-            response = own_status(rejection);
+            response = send_file(request, own_status(rejection)).await;
             outcome = Outcome::Failed;
         }
     }

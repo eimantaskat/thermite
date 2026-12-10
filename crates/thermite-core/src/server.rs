@@ -767,12 +767,13 @@ async fn handle_request(
     let (mut parts, body) = request.into_parts();
     let reading = handler.body_reading(&parts);
     let limit = reading.limit().unwrap_or(limits.body);
+    let read_timeout = reading.read_timeout_or(limits.body_read_timeout);
     parts.extensions.insert(ServerBodyLimit(limits.body));
     #[cfg(feature = "multipart")]
     if reading.is_streamed() {
-        return answer_streamed(handler, parts, body, limit, limits, phase).await;
+        return answer_streamed(handler, parts, body, limit, read_timeout, limits, phase).await;
     }
-    let body = match read_body(body, limit, limits.body_read_timeout, phase).await {
+    let body = match read_body(body, limit, read_timeout, phase).await {
         Ok(body) => body,
         Err(refusal) => return body_refused(refusal),
     };
@@ -792,6 +793,7 @@ async fn answer_streamed(
     mut parts: http::request::Parts,
     body: Incoming,
     limit: usize,
+    read_timeout: Option<Duration>,
     limits: RequestLimits,
     phase: &ConnectionPhase,
 ) -> Response {
@@ -810,9 +812,7 @@ async fn answer_streamed(
         })
     }));
     // fixed as the head arrives, so the body's time runs whether or not anything reads it
-    let deadline = limits
-        .body_read_timeout
-        .map(|timeout| tokio::time::Instant::now() + timeout);
+    let deadline = read_deadline(read_timeout);
     let (chunks, body_end) = chunks.limited(limit, deadline);
     UnreadBody::add_to(chunks, &mut parts.extensions);
     let answering = call_catching_panics(handler, http::Request::from_parts(parts, Bytes::new()));
@@ -828,6 +828,12 @@ async fn answer_streamed(
         response = answering => response,
         () = timer => timed_out(timeout),
     }
+}
+
+// fixed as the head arrives; one past what the clock can count is never reached
+#[cfg(feature = "multipart")]
+fn read_deadline(timeout: Option<Duration>) -> Option<tokio::time::Instant> {
+    timeout.and_then(|timeout| tokio::time::Instant::now().checked_add(timeout))
 }
 
 fn timed_out(timeout: Duration) -> Response {

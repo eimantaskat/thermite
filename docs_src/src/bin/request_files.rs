@@ -1,5 +1,6 @@
 // ANCHOR: imports
 use std::error::Error;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thermite::{
@@ -81,10 +82,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
 // ANCHOR: limits
 const LARGEST_VIDEO: usize = 50 * 1024 * 1024;
 
-// room for the form's text fields and part headers beside the file
+// room for the form's text fields and part headers beside the file, and the time to send it all
 #[post(
     "/videos",
     body_limit = LARGEST_VIDEO + 64 * 1024,
+    body_read_timeout = Duration::from_secs(600),
     input_limits = InputLimits::default().with_file_size_limit(LARGEST_VIDEO)
 )]
 async fn upload_video(Form(upload): Form<Upload>) -> Json<Uploaded> {

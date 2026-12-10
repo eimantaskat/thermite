@@ -163,7 +163,7 @@ What changes on the way:
 | `TestClient(app)` | `TestClient::start(app).await?` (needs `test-client`), [Testing](../tutorial/testing.md) |
 | `with TestClient(app) as client:` | `TestClient::start(app).await?.run(async \|client\| { ... }).await`, [Testing](../tutorial/testing.md#run) |
 | `TestClient(app, base_url="https://example.com")` | `TestClient::with_base_url("https://example.com")`, [Testing](../tutorial/testing.md#the-base-url-and-redirects-left-as-they-are) |
-| `client.cookies.set(...)`, `client.cookies.get(...)` | `client.set_cookie(...)`, `client.cookie(...)`, [Testing](../tutorial/testing.md#cookies-and-redirects) |
+| `client.cookies.set(...)`, `client.cookies.get(...)` | `client.set_cookie(TestCookie::new(...))?`, `client.cookie(...)`, [Testing](../tutorial/testing.md#cookies-and-redirects) |
 | `client.get(..., follow_redirects=False)` | `client.get(...).follow_redirects(false)` |
 
 ## Habits to change
