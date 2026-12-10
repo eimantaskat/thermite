@@ -6,7 +6,7 @@ use http::header::{ALLOW, LOCATION};
 use http::{HeaderValue, Method, StatusCode};
 
 use super::found_file::FoundFile;
-use super::lookup::{HiddenFiles, Symlinks, lookup};
+use super::lookup::{HiddenFiles, Located, Symlinks, lookup};
 use crate::body::Body;
 use crate::handler::{Request, Response};
 use crate::http_error::HttpError;
@@ -72,9 +72,12 @@ impl StaticFiles {
     ///
     /// Off, such a path answers 404 whatever it holds, so a `.env` or a `.git` directory left in
     /// the served directory stays private, and so does a symbolic link or Windows junction to one
-    /// inside the directory, or a Windows short name for one. A hard link can't be told apart
-    /// from its file, and a link followed out of the directory is checked only by the name asked
-    /// for. `.well-known` at the top of the directory is served either way.
+    /// inside the directory, or a Windows short name for one. A link
+    /// [followed](Self::follow_symlink) out of the directory answers 404 when a name on the real
+    /// path of its target starts with a dot, counting only the names below the deepest directory
+    /// that path shares with the served directory's own; the links it passes through on the way
+    /// are not checked. A hard link can't be told apart from its file.
+    /// `.well-known` at the top of the directory is served either way.
     #[must_use]
     pub fn serve_hidden_files(mut self, serve_hidden_files: bool) -> Self {
         self.hidden_files = HiddenFiles::from_serve(serve_hidden_files);
@@ -98,34 +101,41 @@ impl StaticFiles {
             None => None,
         };
         match found {
-            Some((_, (path, metadata))) if metadata.is_file() => {
-                return Ok(Found::File(FoundFile::new(path, &metadata, StatusCode::OK)));
+            Some((_, located)) if located.metadata.is_file() => {
+                if let Some(file) = opened(&located, StatusCode::OK)? {
+                    return Ok(Found::File(file));
+                }
             }
-            Some((relative, (_, metadata))) if metadata.is_dir() && self.html => {
-                if let Some((path, metadata)) = find(&relative.join("index.html"))?
-                    && metadata.is_file()
+            Some((relative, located)) if located.metadata.is_dir() && self.html => {
+                if let Some(index) = find(&relative.join("index.html"))?
+                    && index.metadata.is_file()
                 {
-                    return Ok(if trailing_slash {
-                        Found::File(FoundFile::new(path, &metadata, StatusCode::OK))
-                    } else {
-                        Found::Directory
-                    });
+                    if !trailing_slash {
+                        return Ok(Found::Directory);
+                    }
+                    if let Some(file) = opened(&index, StatusCode::OK)? {
+                        return Ok(Found::File(file));
+                    }
                 }
             }
             _ => {}
         }
         if self.html
-            && let Some((path, metadata)) = find(Path::new("404.html"))?
-            && metadata.is_file()
+            && let Some(page) = find(Path::new("404.html"))?
+            && page.metadata.is_file()
+            && let Some(file) = opened(&page, StatusCode::NOT_FOUND)?
         {
-            return Ok(Found::File(FoundFile::new(
-                path,
-                &metadata,
-                StatusCode::NOT_FOUND,
-            )));
+            return Ok(Found::File(file));
         }
         Ok(Found::Nothing)
     }
+}
+
+// opened as it was looked up, so whatever takes its place later is never read
+fn opened(located: &Located, status: StatusCode) -> io::Result<Option<FoundFile>> {
+    Ok(located
+        .open()?
+        .map(|file| FoundFile::opened(file, &located.name, &located.metadata, status)))
 }
 
 // `relative` is `None` for a path that names no file inside the directory
@@ -199,5 +209,64 @@ mod tests {
                 .serve_hidden_files(false),
             files
         );
+    }
+
+    #[cfg(unix)]
+    #[allow(clippy::unwrap_used)]
+    mod unix {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        use bytes::Bytes;
+
+        use super::*;
+
+        struct Site(PathBuf);
+
+        impl Site {
+            fn new(name: &str) -> Self {
+                let root = std::env::temp_dir()
+                    .join(format!("thermite-directory-{name}-{}", std::process::id()));
+                let _ = fs::remove_dir_all(&root);
+                fs::create_dir_all(root.join("public")).unwrap();
+                fs::create_dir_all(root.join("outside")).unwrap();
+                Self(root)
+            }
+        }
+
+        impl Drop for Site {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        async fn body(found: Found) -> Bytes {
+            let Found::File(file) = found else {
+                return Bytes::from_static(b"no file found");
+            };
+            let request = http::Request::builder().body(Bytes::new()).unwrap();
+            file.respond(&request)
+                .into_body()
+                .into_bytes()
+                .await
+                .unwrap()
+        }
+
+        #[tokio::test]
+        async fn a_link_repointed_after_it_was_checked_still_serves_what_was_checked() {
+            let site = Site::new("repointed");
+            let outside = site.0.join("outside");
+            fs::write(outside.join("notes.txt"), "notes").unwrap();
+            fs::write(outside.join(".env"), "SECRET=1").unwrap();
+            let link = site.0.join("public/notes.txt");
+            symlink(outside.join("notes.txt"), &link).unwrap();
+            let files = StaticFiles::new(site.0.join("public")).follow_symlink(true);
+
+            let found = files.find(Some(Path::new("notes.txt")), false).unwrap();
+            fs::remove_file(&link).unwrap();
+            symlink(outside.join(".env"), &link).unwrap();
+
+            assert_eq!(body(found).await, "notes");
+        }
     }
 }

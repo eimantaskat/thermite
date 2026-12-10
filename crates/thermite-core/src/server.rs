@@ -3,6 +3,7 @@ mod error;
 mod idle;
 #[cfg(feature = "test-client")]
 mod in_process;
+mod linger;
 mod listener;
 mod panic;
 mod response_body;
@@ -339,6 +340,32 @@ impl Server {
         self
     }
 
+    /// How long a connection the server closes may go on reading what the client still sends, 2 seconds by default.
+    ///
+    /// Closing a connection with part of a request unread, such as the rest of a body answered
+    /// with 413 or 408, would reset it, and a client still sending could lose the answer before
+    /// reading it. So the server stops writing, then reads and discards until the client closes,
+    /// the [linger limit](Self::with_linger_limit) is passed or this timeout passes. A WebSocket
+    /// closes with its own handshake instead. A connection lingering still counts against the
+    /// [connection limit](Self::with_connection_limit), and a graceful shutdown waits for it
+    /// only within the shutdown timeout. `None` turns the timeout off.
+    #[must_use]
+    pub fn with_linger_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.settings.linger.timeout = timeout.into();
+        self
+    }
+
+    /// How many bytes a connection the server closes may read and discard while it lingers, 1 MiB by default; one past it closes the connection.
+    ///
+    /// The [linger timeout](Self::with_linger_timeout) tells why the server lingers. `None`
+    /// turns the limit off. A limit of 0 makes serving fail with
+    /// [`ServerError::LimitOutOfRange`].
+    #[must_use]
+    pub fn with_linger_limit(mut self, bytes: impl Into<Option<usize>>) -> Self {
+        self.settings.linger.bytes = bytes.into();
+        self
+    }
+
     /// Tells the app it is served under `path`, a prefix the proxy in front strips before passing a request on, like uvicorn's `--root-path`.
     ///
     /// Routes still match the path the proxy sends, without the prefix, while the docs pages,
@@ -542,7 +569,12 @@ impl<Handler: RequestHandler> Serving<Handler> {
         #[cfg(feature = "websocket")]
         let session_shutdown = shutdown.clone();
         let phase = ConnectionPhase::new();
-        let stream = TimedStream::new(stream, phase.clone(), self.settings.idle);
+        let stream = TimedStream::new(
+            stream,
+            phase.clone(),
+            self.settings.idle,
+            self.settings.linger,
+        );
         let handler = Arc::clone(&self.handler);
         let settings = Arc::clone(&self.requests);
         let limits = self.settings.requests;

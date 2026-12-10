@@ -195,6 +195,7 @@ mod tests {
     use bytes::Bytes;
     use http::header::{
         CONTENT_DISPOSITION, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE,
+        X_CONTENT_TYPE_OPTIONS,
     };
     use http::{Method, Request as HttpRequest};
 
@@ -275,6 +276,26 @@ mod tests {
         assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(range.headers()[CONTENT_RANGE], "bytes 2-4/10");
         assert_eq!(body(range).await, b"234");
+    }
+
+    #[tokio::test]
+    async fn a_refused_range_is_not_sniffed_either() {
+        let directory = TemporaryDirectory::new("refused-range");
+        let file = FileResponse::new(directory.file());
+
+        let malformed = file
+            .clone()
+            .respond(&request(Method::GET, &[(RANGE, "lines=1-2")]))
+            .await;
+        let past_the_end = file
+            .respond(&request(Method::GET, &[(RANGE, "bytes=10-")]))
+            .await;
+
+        assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(past_the_end.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        for response in [malformed, past_the_end] {
+            assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
+        }
     }
 
     #[tokio::test]

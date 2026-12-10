@@ -29,7 +29,7 @@ const CHUNK_SIZE: usize = 64 * 1024;
 // Starlette's FileResponse for a file StaticFiles or a handler found
 pub(super) struct FoundFile {
     // shared by the parts of a multipart answer, each reading the file on its own
-    path: Arc<Path>,
+    source: Source,
     status: StatusCode,
     size: u64,
     media_type: HeaderValue,
@@ -43,8 +43,30 @@ pub(super) struct FoundFile {
 }
 
 impl FoundFile {
-    // the ETag needs only to change with the file, so it is the time and size in hex, as nginx writes it
     pub(super) fn new(path: PathBuf, metadata: &Metadata, status: StatusCode) -> Self {
+        let media_type = media_type::guess(&path);
+        Self::from_source(Source::Path(Arc::from(path)), media_type, metadata, status)
+    }
+
+    // a file already opened, served with the media type of `name`
+    #[cfg(feature = "static-files")]
+    pub(super) fn opened(
+        file: std::fs::File,
+        name: &Path,
+        metadata: &Metadata,
+        status: StatusCode,
+    ) -> Self {
+        let source = Source::Opened(Arc::new(file));
+        Self::from_source(source, media_type::guess(name), metadata, status)
+    }
+
+    // the ETag needs only to change with the file, so it is the time and size in hex, as nginx writes it
+    fn from_source(
+        source: Source,
+        media_type: HeaderValue,
+        metadata: &Metadata,
+        status: StatusCode,
+    ) -> Self {
         let since_epoch = metadata
             .modified()
             .ok()
@@ -53,8 +75,8 @@ impl FoundFile {
         let modified =
             UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs().min(LATEST_HTTP_DATE));
         Self {
-            media_type: media_type::guess(&path),
-            path: Arc::from(path),
+            media_type,
+            source,
             status,
             size: metadata.len(),
             modified,
@@ -97,9 +119,11 @@ impl FoundFile {
                 [range] => self.single(range.clone(), head),
                 _ => self.multiple(ranges, head),
             },
-            RangeRequest::Malformed(message) => plain_text(StatusCode::BAD_REQUEST, message),
+            RangeRequest::Malformed(message) => {
+                not_sniffed(plain_text(StatusCode::BAD_REQUEST, message))
+            }
             RangeRequest::NotSatisfiable => {
-                let mut response = plain_text(StatusCode::RANGE_NOT_SATISFIABLE, "");
+                let mut response = not_sniffed(plain_text(StatusCode::RANGE_NOT_SATISFIABLE, ""));
                 let size = format!("bytes */{}", self.size);
                 insert_text(response.headers_mut(), CONTENT_RANGE, &size);
                 response
@@ -138,8 +162,7 @@ impl FoundFile {
     fn headers(&self, length: u64) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, self.media_type.clone());
-        // a browser keeps the type sent rather than guessing one from the bytes
-        headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        insert_nosniff(&mut headers);
         headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
         headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
         insert_text(&mut headers, LAST_MODIFIED, &self.last_modified);
@@ -152,7 +175,7 @@ impl FoundFile {
 
     fn whole(&self, head: bool) -> Response {
         let body = unless_head(head, || {
-            Body::from_stream(file_chunks(Arc::clone(&self.path), 0..self.size))
+            Body::from_stream(file_chunks(self.source.clone(), 0..self.size))
         });
         response(self.status, self.headers(self.size), body)
     }
@@ -162,7 +185,7 @@ impl FoundFile {
         let content_range = format!("bytes {}-{}/{}", range.start, range.end - 1, self.size);
         insert_text(&mut headers, CONTENT_RANGE, &content_range);
         let body = unless_head(head, || {
-            Body::from_stream(file_chunks(Arc::clone(&self.path), range))
+            Body::from_stream(file_chunks(self.source.clone(), range))
         });
         response(StatusCode::PARTIAL_CONTENT, headers, body)
     }
@@ -193,11 +216,11 @@ impl FoundFile {
         let mut headers = self.headers(length);
         let multipart = format!("multipart/byteranges; boundary={boundary}");
         insert_text(&mut headers, CONTENT_TYPE, &multipart);
-        let path = Arc::clone(&self.path);
+        let source = self.source.clone();
         let body = unless_head(head, move || {
             let parts = stream::iter(parts).flat_map(move |(head, range)| {
                 stream::once(ready(Ok(head)))
-                    .chain(file_chunks(Arc::clone(&path), range))
+                    .chain(file_chunks(source.clone(), range))
                     .chain(stream::once(ready(Ok(Bytes::from_static(b"\r\n")))))
             });
             Body::from_stream(parts.chain(stream::once(ready(Ok(closing)))))
@@ -218,6 +241,16 @@ fn response(status: StatusCode, headers: HeaderMap, body: Body) -> Response {
     response
 }
 
+fn not_sniffed(mut response: Response) -> Response {
+    insert_nosniff(response.headers_mut());
+    response
+}
+
+// a browser keeps the type sent rather than guessing one from the bytes
+fn insert_nosniff(headers: &mut HeaderMap) {
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+}
+
 // what goes in is ASCII written here, so it is always a valid header value
 fn insert_text(headers: &mut HeaderMap, name: HeaderName, text: &str) {
     if let Ok(value) = HeaderValue::from_str(text) {
@@ -231,18 +264,37 @@ fn boundary() -> String {
     format!("{:016x}{:010x}", random(), random() >> 24)
 }
 
+// a FileResponse opens its path when it is read, StaticFiles reads the file it opened when it looked it up
+#[derive(Debug, Clone)]
+enum Source {
+    Path(Arc<Path>),
+    #[cfg(feature = "static-files")]
+    Opened(Arc<std::fs::File>),
+}
+
+impl Source {
+    // the parts of a multipart answer are read one after another, so their handles may share a position
+    async fn open(self) -> io::Result<File> {
+        match self {
+            Self::Path(path) => File::open(&*path).await,
+            #[cfg(feature = "static-files")]
+            Self::Opened(file) => Ok(File::from_std(file.try_clone()?)),
+        }
+    }
+}
+
 enum Reading {
-    Unopened(Arc<Path>, Range<u64>),
+    Unopened(Source, Range<u64>),
     Open(Take<File>),
 }
 
 // opened when first read, and read in Starlette's 64 KiB chunks
-fn file_chunks(path: Arc<Path>, range: Range<u64>) -> impl Stream<Item = io::Result<Bytes>> + Send {
-    stream::try_unfold(Reading::Unopened(path, range), |reading| async move {
+fn file_chunks(source: Source, range: Range<u64>) -> impl Stream<Item = io::Result<Bytes>> + Send {
+    stream::try_unfold(Reading::Unopened(source, range), |reading| async move {
         let mut file = match reading {
             Reading::Unopened(_, range) if range.is_empty() => return Ok(None),
-            Reading::Unopened(path, range) => {
-                let mut file = File::open(&*path).await?;
+            Reading::Unopened(source, range) => {
+                let mut file = source.open().await?;
                 file.seek(SeekFrom::Start(range.start)).await?;
                 file.take(range.end - range.start)
             }
@@ -283,7 +335,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("thermite-cut-short-{}", boundary()));
         fs::write(&path, "0123456789").unwrap();
 
-        let mut chunks = Box::pin(file_chunks(Arc::from(path.as_path()), 0..20));
+        let mut chunks = Box::pin(file_chunks(Source::Path(Arc::from(path.as_path())), 0..20));
         let first = chunks.next().await.unwrap().unwrap();
         let error = chunks.next().await.unwrap().unwrap_err();
         fs::remove_file(&path).unwrap();

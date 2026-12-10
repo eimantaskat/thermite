@@ -44,11 +44,14 @@ the static files mounted at `/static` come from `no-such-directory`, which is no
 A path with a file or directory whose name starts with a dot answers 404, whatever is there, so a `.env` or a `.git` directory left in the served directory stays private.
 `.well-known` at the top of the directory is served, for files such as `/.well-known/security.txt` when the mount is at `/`, though a name starting with a dot inside it is still hidden.
 The name the file system finds counts too: a symbolic link or Windows junction to `.env` inside the directory answers 404, and so does `ENV~1`, the short name Windows may give `.env`.
-A hard link can't be told apart from its file, and with `.follow_symlink(true)` a link to a file outside the directory is checked only by the name asked for.
+With `.follow_symlink(true)`, a link to a file outside the directory answers 404 when a name on the target's real path starts with a dot, such as `/srv/app/.env` or a file under `/home/me/.config`, since a link is no reason to serve what the directory would hide.
+Only the names below the deepest directory the target shares with the served directory count, so a directory under `/home/me/.local` can still link to a file beside it under `/home/me/.local`, and only the target's real path is checked, not the links on the way to it.
+The file sent is the one opened at the real path that was checked, so a link changed in the meantime doesn't change what is sent, and on Unix a file put in place of the one checked answers 404.
+A hard link can't be told apart from its file.
 The check is on the name as written, so `.WELL-KNOWN` answers 404 even where the file system ignores case.
 `.serve_hidden_files(true)` serves them all.
 
-Every file is sent with `X-Content-Type-Options: nosniff`, so a browser keeps the `Content-Type` sent rather than guessing one from the bytes, which could run an uploaded text file as a script.
+Every file is sent with `X-Content-Type-Options: nosniff`, and so is the 400 or 416 answering a range that can't be read or satisfied, so a browser keeps the `Content-Type` sent rather than guessing one from the bytes, which could run an uploaded text file as a script.
 
 ## Routes and mounts
 

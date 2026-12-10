@@ -96,6 +96,10 @@ pub enum ServerSetting {
     BackgroundTaskTimeout,
     /// [`Server::with_shutdown_timeout`](super::Server::with_shutdown_timeout).
     ShutdownTimeout,
+    /// [`Server::with_linger_timeout`](super::Server::with_linger_timeout).
+    LingerTimeout,
+    /// [`Server::with_linger_limit`](super::Server::with_linger_limit).
+    LingerLimit,
 }
 
 impl ServerSetting {
@@ -112,6 +116,8 @@ impl ServerSetting {
             Self::BackgroundTaskLimit => "background_task_limit",
             Self::BackgroundTaskTimeout => "background_task_timeout",
             Self::ShutdownTimeout => "shutdown_timeout",
+            Self::LingerTimeout => "linger_timeout",
+            Self::LingerLimit => "linger_limit",
         }
     }
 }
@@ -138,6 +144,8 @@ mod tests {
             ServerSetting::BackgroundTaskLimit,
             ServerSetting::BackgroundTaskTimeout,
             ServerSetting::ShutdownTimeout,
+            ServerSetting::LingerTimeout,
+            ServerSetting::LingerLimit,
         ]
         .map(|setting| setting.to_string());
 
@@ -153,6 +161,8 @@ mod tests {
                 "background_task_limit",
                 "background_task_timeout",
                 "shutdown_timeout",
+                "linger_timeout",
+                "linger_limit",
             ]
         );
     }

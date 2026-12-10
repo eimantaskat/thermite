@@ -4,6 +4,7 @@ use tokio::sync::Semaphore;
 
 use super::error::{ServerError, ServerSetting};
 use super::idle::IdleTimeouts;
+use super::linger::LingerLimits;
 
 pub(super) const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -15,6 +16,8 @@ const DEFAULT_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_BACKGROUND_TASK_LIMIT: usize = 16;
 const DEFAULT_BACKGROUND_TASK_TIMEOUT: Duration = Duration::from_mins(5);
+const DEFAULT_LINGER_TIMEOUT: Duration = Duration::from_secs(2);
+const DEFAULT_LINGER_LIMIT: usize = 1024 * 1024;
 // hyper asserts its read buffer holds at least this much
 pub(super) const SMALLEST_HEAD_SIZE_LIMIT: usize = 8 * 1024;
 // a deadline is the current time plus the timeout, which overflows the clock far enough out
@@ -38,6 +41,7 @@ pub(super) struct Settings {
     pub(super) idle: IdleTimeouts,
     pub(super) requests: RequestLimits,
     pub(super) background_tasks: BackgroundTaskLimits,
+    pub(super) linger: LingerLimits,
 }
 
 // what each connection holds the background tasks of its responses to
@@ -66,6 +70,10 @@ impl Default for Settings {
                 limit: Some(DEFAULT_BACKGROUND_TASK_LIMIT),
                 timeout: Some(DEFAULT_BACKGROUND_TASK_TIMEOUT),
             },
+            linger: LingerLimits {
+                timeout: Some(DEFAULT_LINGER_TIMEOUT),
+                bytes: Some(DEFAULT_LINGER_LIMIT),
+            },
         }
     }
 }
@@ -83,6 +91,9 @@ impl Settings {
             if let Some(limit) = limit {
                 check_limit(setting, limit, 1, Semaphore::MAX_PERMITS)?;
             }
+        }
+        if let Some(limit) = self.linger.bytes {
+            check_limit(ServerSetting::LingerLimit, limit, 1, usize::MAX)?;
         }
         check_limit(
             ServerSetting::HeadSizeLimit,
@@ -102,6 +113,7 @@ impl Settings {
                 ServerSetting::BackgroundTaskTimeout,
                 self.background_tasks.timeout,
             ),
+            (ServerSetting::LingerTimeout, self.linger.timeout),
         ];
         for (setting, timeout) in timeouts {
             if let Some(timeout) = timeout {

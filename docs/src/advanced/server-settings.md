@@ -26,10 +26,12 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_request_timeout(duration)` | 60 s | An app that takes longer to answer is stopped, and the client gets a 503 |
 | `with_background_task_limit(responses)` | 16 | With this many responses' background tasks running on a connection, its next request waits before the app sees it |
 | `with_background_task_timeout(duration)` | 5 min | A response's background tasks that run longer are dropped |
+| `with_linger_timeout(duration)` | 2 s | How long a connection the server closes goes on reading what the client still sends |
+| `with_linger_limit(bytes)` | 1 MiB | How much a connection the server closes reads and discards before closing at once |
 | `with_shutdown_timeout(duration)` | 30 s | How long a shutdown waits for requests and background tasks to finish |
 
 Each method takes the server and gives it back, so they chain, and a later call replaces an earlier one.
-The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size limits always hold.
+The connection, background task and linger limits and the timeouts but the shutdown's take `None` to turn them off; the other size limits always hold.
 [Defaults and limits](defaults-and-limits.md) lists these with every other limit, and what a client gets past each.
 
 ### Connections
@@ -54,7 +56,7 @@ The limit takes at least 8 KiB, the smallest buffer hyper reads with, and a smal
 The body limit counts the bytes as they arrive, so a client sending a larger body without a `Content-Length` is cut off as well.
 The answer is `{"detail":"Content Too Large"}`, which the docs list for every route that reads a body.
 This limit also bounds a file a client can [send](../tutorial/request-files.md), beside the app's own file size limit, 1 MiB unless `App::input_limits`, or `input_limits` on a route or router, sets it; a file past the memory its form may hold goes to disk, as [Large files](../tutorial/request-files.md#large-files) explains.
-A `Content-Length` past the limit is answered with a 413 before any of the body is read, and the connection is closed rather than the body read and dropped.
+A `Content-Length` past the limit is answered with a 413 before any of the body is read, and the connection is [closed](#closing-a-connection) rather than the body read whole and dropped.
 
 The body read timeout runs from when the headers are in until the whole body is, and a client that is slower gets `{"detail":"Request Timeout"}` with `connection: close`, before the app sees the request.
 The request timeout starts after that, so a slow client gets a 408 and a slow app a 503, never one for the other.
@@ -62,6 +64,15 @@ A multipart form for a route with a form body is the exception: the router reads
 The request timeout starts once such a form has ended, or once the body read timeout has passed if nothing has read it by then, so a request is answered within the two timeouts together, 90 seconds by default; a route taking [large files](../tutorial/request-files.md#large-files) may need the body read timeout raised, as it holds for every route.
 It ends once the app's response has its status and headers, so a [streamed body](stream-data.md), server-sent events and a WebSocket are not cut once they have started.
 Past it, what the app was doing is dropped, as when a client goes away, and the client gets `{"detail":"Service Unavailable"}`.
+
+### Closing a connection
+
+A connection closed with part of a request still unread, such as the rest of a body answered with a 413 or a 408, would be reset, and a client still sending could lose the answer before reading it.
+So when the server closes a connection, it first stops writing, then reads and discards what the client still sends, until the client closes its side, more than the linger limit has come, or the linger timeout has passed, and only then closes.
+The client then reads the whole refusal instead of a reset.
+A client that closes once it has its answer ends this at once; a WebSocket closes with a handshake of its own instead.
+A connection lingering still counts against the connection limit, and a graceful shutdown waits for it only within the shutdown timeout.
+A linger limit of 0 makes `serve` return `ServerError::LimitOutOfRange`, and a linger timeout of zero `ServerError::TimeoutOutOfRange`, before the app starts.
 
 ### Background tasks
 

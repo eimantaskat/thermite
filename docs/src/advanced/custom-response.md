@@ -73,7 +73,7 @@ Here a refused target sends the user to `/`; answering 400 is the other choice.
 ```
 
 `FileResponse::new(path)` sends a file from disk, read in chunks as it is sent, so a large file is never in memory whole.
-Like `StaticFiles`, it sends `ETag`, `Last-Modified`, `Accept-Ranges` and `X-Content-Type-Options: nosniff`, answers a `Range` request with the part asked for, and a `HEAD` request with the headers only.
+Like `StaticFiles`, it sends `ETag`, `Last-Modified`, `Accept-Ranges` and `X-Content-Type-Options: nosniff`, the last also on a 400 or 416 refusing its `Range`, answers a `Range` request with the part asked for, and a `HEAD` request with the headers only.
 As in Starlette, it never answers `304 Not Modified`: that is for `StaticFiles`.
 
 The media type is guessed from the file name, `text/plain; charset=utf-8` for `hello.txt`, and `.media_type(...)` sets one instead.

@@ -433,25 +433,28 @@ fn with_timeout(setting: ServerSetting, timeout: Duration) -> impl FnOnce(Server
         ServerSetting::BodyReadTimeout => server.with_body_read_timeout(timeout),
         ServerSetting::RequestTimeout => server.with_request_timeout(timeout),
         ServerSetting::BackgroundTaskTimeout => server.with_background_task_timeout(timeout),
+        ServerSetting::LingerTimeout => server.with_linger_timeout(timeout),
         _ => server.with_shutdown_timeout(timeout),
     }
 }
 
-// each refuses zero, which would refuse every request or drop every task
-const REQUEST_TIMEOUTS: [ServerSetting; 5] = [
+// each refuses zero, which would refuse every request, drop every task or never linger
+const REQUEST_TIMEOUTS: [ServerSetting; 6] = [
     ServerSetting::HeaderReadTimeout,
     ServerSetting::KeepAliveTimeout,
     ServerSetting::BodyReadTimeout,
     ServerSetting::RequestTimeout,
     ServerSetting::BackgroundTaskTimeout,
+    ServerSetting::LingerTimeout,
 ];
 
-const TIMEOUTS: [ServerSetting; 6] = [
+const TIMEOUTS: [ServerSetting; 7] = [
     ServerSetting::HeaderReadTimeout,
     ServerSetting::KeepAliveTimeout,
     ServerSetting::BodyReadTimeout,
     ServerSetting::RequestTimeout,
     ServerSetting::BackgroundTaskTimeout,
+    ServerSetting::LingerTimeout,
     ServerSetting::ShutdownTimeout,
 ];
 
