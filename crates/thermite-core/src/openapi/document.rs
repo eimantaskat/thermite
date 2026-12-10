@@ -572,8 +572,10 @@ mod tests {
     #[test]
     fn lists_the_tags_last_in_the_order_added() {
         let openapi = OpenApi::new()
-            .tag(Tag::new("users").description("Operations with users"))
-            .tag(Tag::new("items").external_docs(ExternalDocs::new("https://example.com/")));
+            .tag_metadata(Tag::new("users").description("Operations with users"))
+            .tag_metadata(
+                Tag::new("items").external_docs(ExternalDocs::new("https://example.com/")),
+            );
         let routes = router([items().body(Schema::model("Item", []))]);
 
         let document = build(&openapi, &routes).unwrap();

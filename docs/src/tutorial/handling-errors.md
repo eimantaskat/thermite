@@ -72,6 +72,42 @@ It borrows both (`&`), which Thermite still owns and lends to it, and returns an
 {"message":"Oops! yolo did something. There goes a rainbow..."}
 ```
 
+## Errors with their statuses
+
+An error type of your own can also say which status each of its cases answers, by deriving `IntoResponse`:
+
+```rust
+{{#include ../../../docs_src/src/bin/handling_errors_statuses.rs:imports}}
+
+{{#include ../../../docs_src/src/bin/handling_errors_statuses.rs:error}}
+```
+
+`#[response(status = 404)]` on a variant answers it with that status, and the body is `{"detail": ...}` holding the error's `Display` text, as for an `HttpError`.
+A status of 500 or more sends only its name, such as `{"detail":"Service Unavailable"}`, or `Internal Server Error` for a status without one: the message of a failure on the server's side, such as a database's, may hold what the client shouldn't see.
+The response still carries the error, so an exception handler, or a log written from one, sees the whole message.
+Every variant needs one, and the status is from 400 to 599, so a type that says nothing, or names a success, doesn't compile.
+`description = "..."` describes the response in the docs, which otherwise use the status's name, such as `Not Found`.
+A struct takes the attribute on the type instead.
+A crate such as `thiserror` can derive `Display` and `Error` too, from an `#[error("...")]` on each variant.
+
+```rust
+{{#include ../../../docs_src/src/bin/handling_errors_statuses.rs:handler}}
+```
+
+`/items/bar` answers 409 with:
+
+```json
+{"detail":"bar is taken"}
+```
+
+Since the handler returns `Result<String, ItemError>`, the docs know every status it can answer, and list the 404 and the 409 with a `{"detail": string}` body, beside the 200 and the 422.
+An exception handler for `ItemError` can still replace the answer, since the response carries the error, but not what the docs list.
+
+The handler has to return `ItemError` itself.
+`?` into a `thermite::Error` takes any error at all, so it can't know the error's statuses: an `ItemError` returned that way answers 500, and the docs list none of its statuses.
+
+`cargo run -p docs_src --bin handling_errors_statuses` runs this example.
+
 ## The 422 body
 
 A request that doesn't fit what the handler asks for never reaches the handler, and is answered with 422, such as this one from the [Path parameters](path-params.md) app for `/items/foo`:

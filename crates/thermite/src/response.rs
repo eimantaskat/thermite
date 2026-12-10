@@ -34,7 +34,9 @@ pub(crate) fn own_status(mut response: Response) -> Response {
 /// It is implemented for [`Json`](crate::Json), text, [`Html`], a [`StatusCode`], `()`, a
 /// [`Response`] built by hand, a [`Redirect`] or a [`FileResponse`](crate::FileResponse),
 /// `(StatusCode, T)` to change the status, `Result` of two of them, and errors such as
-/// [`HttpError`](crate::HttpError).
+/// [`HttpError`](crate::HttpError). An error type of the app's own derives it with
+/// [`#[derive(IntoResponse)]`](derive@crate::IntoResponse), which answers each variant with its
+/// status and lists the statuses in the docs.
 pub trait IntoResponse {
     /// What the docs list for this type, left empty when its status or body is chosen at runtime.
     #[must_use]

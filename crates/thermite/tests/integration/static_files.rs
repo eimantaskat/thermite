@@ -1077,3 +1077,86 @@ mod unix {
         Ok(())
     }
 }
+
+async fn file_link(request: RequestInfo) -> Result<String, thermite::Error> {
+    let file = request.url_for("static", [("path", "css/site.css")])?;
+    let spaced = request.url_path_for("static", [("path", "a b.txt")])?;
+    Ok(format!("{file} {spaced}"))
+}
+
+#[tokio::test]
+async fn a_named_mount_builds_the_url_of_a_file() -> TestResult {
+    let site = Site::new()?;
+    let router = Router::new()
+        .prefix("/assets")
+        .mount("/static", site.files().name("static"));
+    let app = App::new().include_router(router)?.get("/link", file_link)?;
+    let client = TestClient::start(app).await?;
+
+    let link = client.get("/link").send().await?;
+    let path = link
+        .text()?
+        .split(' ')
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let file = client.get(&path).send().await?;
+    client.stop().await;
+
+    assert_eq!(
+        link.text()?,
+        "https://testserver/assets/static/css/site.css /assets/static/a%20b.txt"
+    );
+    assert_eq!(file.text()?, "spaced");
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_file_path_that_is_not_relative() -> TestResult {
+    let site = Site::new()?;
+    let app = App::new()
+        .mount("/static", site.files().name("static"))?
+        .get("/link", |request: RequestInfo| async move {
+            format!(
+                "{:?}",
+                request.url_path_for("static", [("path", "/css/site.css")])
+            )
+        })?;
+    let client = TestClient::start(app).await?;
+
+    let link = client.get("/link").send().await?;
+    client.stop().await;
+
+    assert!(
+        link.text()?.starts_with("Err(InvalidFilePath"),
+        "{}",
+        link.text()?
+    );
+    Ok(())
+}
+
+#[test]
+fn refuses_a_mount_name_taken_by_another_path() -> TestResult {
+    let site = Site::new()?;
+
+    let twice = App::new()
+        .mount("/static", site.files().name("files"))?
+        .mount("/other", site.files().name("files"));
+    let empty = App::new().mount("/static", site.files().name(""));
+
+    assert_eq!(
+        twice.err(),
+        Some(RouteError::DuplicateRouteName {
+            name: "files".to_owned(),
+            path: "/other".to_owned(),
+            other: "/static".to_owned()
+        })
+    );
+    assert_eq!(
+        empty.err(),
+        Some(RouteError::EmptyRouteName {
+            path: "/static".to_owned()
+        })
+    );
+    Ok(())
+}

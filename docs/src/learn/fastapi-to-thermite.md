@@ -67,7 +67,7 @@ What changes on the way:
 | `FastAPI(title=..., version=...)` | `App::new().title(...).version(...)`, [Metadata and docs URLs](../tutorial/metadata.md) (needs `openapi`) |
 | `summary=`, `description=`, `terms_of_service=` | `.summary(...)`, `.description(...)`, `.terms_of_service(...)` (needs `openapi`) |
 | `contact={...}`, `license_info={...}` | `.contact(Contact::new().name(...))`, `.license(License::spdx(name, identifier))` (needs `openapi`) |
-| `openapi_tags=[{"name": ..., "description": ...}]` | `.tag(Tag::new(name).description(...))`, once per tag (needs `openapi`) |
+| `openapi_tags=[{"name": ..., "description": ...}]` | `.tag_metadata(Tag::new(name).description(...))`, once per tag (needs `openapi`) |
 | `docs_url=`, `redoc_url=`, `openapi_url=` | `.docs(DocsPaths::new().openapi(...).swagger_ui(...).redoc(...))`, [Docs URLs](../tutorial/metadata.md#docs-urls); `None` is leaving the page out, and leaving out `.docs` serves none (needs `openapi`, and `docs-ui` for the pages) |
 | `APIRouter(prefix=..., tags=[...])` | `Router::new().prefix(...).tag(...)`, [Bigger applications](../tutorial/bigger-applications.md) |
 | `app.include_router(router)` | `App::include_router(router)?` |

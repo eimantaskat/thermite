@@ -56,8 +56,8 @@ impl App {
     ///
     /// A tag added again under the same name replaces the first, keeping its place.
     #[must_use]
-    pub fn tag(mut self, tag: Tag) -> Self {
-        self.openapi = self.openapi.tag(tag);
+    pub fn tag_metadata(mut self, tag: Tag) -> Self {
+        self.openapi = self.openapi.tag_metadata(tag);
         self
     }
 

@@ -30,6 +30,11 @@ pub(crate) fn relative_path<'path>(
     Some(path)
 }
 
+// a segment of a URL path the mount reads as one plain name, neither split nor refused
+pub(crate) fn is_file_name(segment: &str) -> bool {
+    !segment.contains(SEPARATORS) && is_plain_name(segment)
+}
+
 // on Windows, a colon names a drive or a data stream, and trailing dots and spaces are dropped
 fn is_plain_name(piece: &str) -> bool {
     !piece.contains('\0')

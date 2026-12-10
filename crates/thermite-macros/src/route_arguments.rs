@@ -7,12 +7,13 @@ use syn::{
     token,
 };
 
-pub(crate) const EXPECTED_SETTING: &str = "expected `status`, `responses`, `dependencies`, `scopes`, `body_limit`, `input_limits`, `websocket_limits`, `websocket_origins`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
+pub(crate) const EXPECTED_SETTING: &str = "expected `name`, `status`, `responses`, `dependencies`, `scopes`, `body_limit`, `input_limits`, `websocket_limits`, `websocket_origins`, `tags`, `summary`, `description`, `response_description`, `operation_id` or `include_in_schema`";
 const EXPECTED_STATUS: &str = "a status is a number from 100 to 999";
 
 // what a route attribute takes: `"/items", status = 201, responses(404 = "Item not found"), dependencies(Key), scopes("items"), summary = "..."`
 pub(crate) struct RouteArguments {
     pub(crate) path: LitStr,
+    pub(crate) name: Option<LitStr>,
     pub(crate) status: Option<Status>,
     pub(crate) responses: Vec<ListedResponse>,
     pub(crate) dependencies: Vec<Type>,
@@ -61,6 +62,7 @@ impl Parse for RouteArguments {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut arguments = Self {
             path: input.parse()?,
+            name: None,
             status: None,
             responses: Vec::new(),
             dependencies: Vec::new(),
@@ -77,6 +79,18 @@ impl Parse for RouteArguments {
             let name: Ident = input
                 .parse()
                 .map_err(|error| Error::new(error.span(), EXPECTED_SETTING))?;
+            if name == "name" {
+                if arguments.name.is_some() {
+                    return Err(Error::new(name.span(), "the name is already set"));
+                }
+                input.parse::<Token![=]>()?;
+                let given: LitStr = input.parse()?;
+                if given.value().is_empty() {
+                    return Err(Error::new(given.span(), "a route's name can't be empty"));
+                }
+                arguments.name = Some(given);
+                continue;
+            }
             if name == "dependencies" {
                 if !arguments.dependencies.is_empty() {
                     return Err(Error::new(
@@ -396,6 +410,23 @@ mod tests {
         assert!(!docs.include_in_schema.as_ref().unwrap().value);
         assert!(docs.first.is_some());
         assert!(arguments.first_response_setting.is_none());
+    }
+
+    #[test]
+    fn reads_the_name_without_counting_it_as_a_docs_or_response_setting() {
+        let arguments = arguments(quote!("/", name = "home"));
+
+        assert_eq!(arguments.name.as_ref().unwrap().value(), "home");
+        assert!(arguments.docs.first.is_none());
+        assert!(arguments.first_response_setting.is_none());
+        assert_eq!(
+            error(quote!("/", name = "a", name = "b")),
+            "the name is already set"
+        );
+        assert_eq!(
+            error(quote!("/", name = "")),
+            "a route's name can't be empty"
+        );
     }
 
     #[test]

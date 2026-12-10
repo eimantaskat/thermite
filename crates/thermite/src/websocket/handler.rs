@@ -128,7 +128,7 @@ macro_rules! impl_websocket_handler {
             // named after the function, as an HTTP handler is, so url_for finds it
             fn describe(&self, description: RouteDescription) -> RouteDescription {
                 let description = match handler_name::<Function>() {
-                    Some(name) => description.with_name(name),
+                    Some(name) => description.with_function_name(name),
                     None => description,
                 };
                 <($($extractor,)*) as FromRequest>::describe(description)

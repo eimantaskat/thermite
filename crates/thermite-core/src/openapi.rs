@@ -211,7 +211,7 @@ impl OpenApi {
     ///
     /// A tag added again under the same name replaces the first, keeping its place.
     #[must_use]
-    pub fn tag(mut self, tag: Tag) -> Self {
+    pub fn tag_metadata(mut self, tag: Tag) -> Self {
         match self
             .tags
             .iter_mut()
@@ -299,9 +299,9 @@ mod tests {
     #[test]
     fn a_tag_added_again_replaces_the_first_in_its_place() {
         let openapi = OpenApi::new()
-            .tag(Tag::new("users"))
-            .tag(Tag::new("items"))
-            .tag(Tag::new("users").description("People"));
+            .tag_metadata(Tag::new("users"))
+            .tag_metadata(Tag::new("items"))
+            .tag_metadata(Tag::new("users").description("People"));
 
         assert_eq!(
             openapi.tags,

@@ -1,0 +1,5 @@
+error: the variant `Taken` needs `#[response(status = ...)]` to say what it answers
+ --> tests/derive_errors/into_response_without_status.rs:9:5
+  |
+9 |     Taken,
+  |     ^^^^^

@@ -24,7 +24,7 @@ pub(crate) use response::SUCCESSFUL_RESPONSE;
 pub struct RouteDescription {
     method: Method,
     path: String,
-    name: Option<String>,
+    name: Option<RouteName>,
     tags: Vec<String>,
     docs: OperationDocs,
     // kept so that registering the route can report it, like a second body
@@ -182,10 +182,26 @@ impl RouteDescription {
         }
     }
 
-    /// Names the route, which like a FastAPI route name gives the operation its summary and id in the docs.
+    /// Names the route by hand, for [`RouteUrls`](crate::RouteUrls) to find it, which also gives the operation its summary and id in the docs.
+    ///
+    /// Adding the route fails when the name is empty, or when another route with the same
+    /// path parameters but another path already goes by it. Routes at the same path, such as
+    /// a GET and a POST, may share it, since they have the same URL. It replaces a
+    /// [function name](Self::with_function_name).
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
+        self.name = Some(RouteName::Given(name.into()));
+        self
+    }
+
+    /// Names the route after the function that handles it, as [`with_name`](Self::with_name) does, except that several routes may share it.
+    ///
+    /// Functions in different modules can share a name, so adding the route never fails for it:
+    /// [`RouteUrls`](crate::RouteUrls) instead refuses to build a URL from a name that routes at
+    /// different paths share. It replaces a name given by hand.
+    #[must_use]
+    pub fn with_function_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(RouteName::Function(name.into()));
         self
     }
 
@@ -559,8 +575,8 @@ impl RouteDescription {
         &self.path
     }
 
-    pub(crate) fn name(&self) -> Option<&str> {
-        self.name.as_deref()
+    pub(crate) fn name(&self) -> Option<&RouteName> {
+        self.name.as_ref()
     }
 
     #[cfg(feature = "openapi")]
@@ -744,5 +760,20 @@ impl Parameter {
         self.location == other.location
             && self.declared_name() == other.declared_name()
             && self.field.matches_ignoring_name(&other.field)
+    }
+}
+
+// how a route got its name, which decides whether another route may share it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RouteName {
+    Given(String),
+    Function(String),
+}
+
+impl RouteName {
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Given(name) | Self::Function(name) => name,
+        }
     }
 }

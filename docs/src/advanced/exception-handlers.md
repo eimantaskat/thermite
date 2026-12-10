@@ -26,7 +26,8 @@ The detail is a JSON `Value`, so a text detail is taken as it is with `as_str()`
 
 `exception_handler` takes any function from `&RequestInfo` and `&E` to a response, a named `fn` as here or a closure as in the tutorial.
 The type of `E` comes from the function's second argument, so this one handles `HttpError` and nothing else.
-FastAPI's handlers are `async`; these are plain functions, so a handler that has to wait on something, such as a database, can't yet.
+A closure writes out the types of both arguments, `|request: &RequestInfo, error: &HttpError|`, since the compiler can't tell them from anything else.
+A handler can also be `async`, as the next section shows.
 
 `/items/3` now answers a 418 in plain text:
 
@@ -39,6 +40,23 @@ Nope! I don't like 3.
 Without the handler it would answer `{"detail":"Nope! I don't like 3."}`.
 
 `cargo run -p docs_src --bin exception_handlers` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
+
+## Async handlers
+
+A handler that has to wait on something, such as a database or a queue, is an `async fn`, or an `async` closure:
+
+```rust
+{{#include ../../../docs_src/src/bin/exception_handlers_async.rs:imports}}
+
+{{#include ../../../docs_src/src/bin/exception_handlers_async.rs:handler}}
+```
+
+`recorded_http_error` writes each failure down before answering as the app does by default, which the next section explains.
+`FAILURES` stands for what a real app would await, such as a database: a list shared by every request, behind `tokio::sync::Mutex`, whose `lock().await` waits for its turn without blocking the thread.
+Its future borrows the request and the error, and it holds no lock of the standard library's across an `.await`, so it is `Send`, which a handler's future has to be, since the next request may run it on another thread.
+
+`/items/3` answers `{"detail":"Nope! I don't like 3."}` as before, and `FAILURES` holds `/items/3 418 I'm a teapot`.
+`cargo run -p docs_src --bin exception_handlers_async` runs this app.
 
 ## Reusing the default handlers
 
@@ -60,7 +78,7 @@ This app serves the same `read_item`; `cargo run -p docs_src --bin exception_han
 
 A handler sees an error that ends up in a response:
 
-- an `Err` a route handler returns, as an `HttpError` or a `thermite::Error` wrapping any error;
+- an `Err` a route handler returns, as an `HttpError`, an error type deriving `IntoResponse`, or a `thermite::Error` wrapping any error;
 - a rejection from an extractor or a dependency, such as the `RequestValidationError` of a 422, or the 401 of a [security scheme](../tutorial/security.md), which is an `HttpError`;
 - the router's 400 and 413 for a query string, form or file past [its limits](defaults-and-limits.md#forms-and-files), which are `HttpError`s;
 - the router's 404 for an unknown path and 405 for a known path with another method, which are `HttpError`s, so `/users` answers `Not Found` and `DELETE /items/1` answers `Method Not Allowed` here, both in plain text;
@@ -81,6 +99,7 @@ An error no handler takes keeps its own answer: its status and detail for an `Ht
 The docs list the errors a route's types declare, such as the 422, with their default bodies.
 Only a handler for `RequestValidationError` changes what the docs show, as the tutorial explains, since it is the one error every route that reads input can raise.
 A handler for `HttpError` leaves the docs as they were, so here they still describe a 422 as JSON, which this handler doesn't change, and list no 418.
+So does a handler for an error type deriving [`IntoResponse`](../tutorial/handling-errors.md#errors-with-their-statuses): the docs keep listing its statuses with a `{"detail": ...}` body.
 
 ## Testing it
 

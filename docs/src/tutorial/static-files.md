@@ -39,6 +39,24 @@ the static files mounted at `/static` come from `no-such-directory`, which is no
 
 `.check_dir(false)` turns that check off, for a directory created after the app is built.
 
+## Linking to a file
+
+`.name("static")` names the mount, so a handler can build the URL of one of its files, as it can a route's on [Using the request directly](../advanced/using-request-directly.md#the-url-of-a-route):
+
+```rust
+{{#include ../../../docs_src/src/bin/static_files.rs:named}}
+```
+
+`/stylesheet` answers `/static/css/site.css`.
+A mount takes one parameter, `path`, the file's path below the mount.
+A file's path has one rule: it is relative, and each of its segments is one plain file name.
+A leading `/`, an empty path, a segment that is empty, `.` or `..`, or one holding a NUL fails with a `UrlForError`, and so, on Windows, does a segment holding a backslash or a colon, such as `C:`, or ending in a dot or a space, which the mount refuses or reads as something else there.
+A URL then names its file one way only, rather than through `./` or `//`, which the mount would also follow.
+Each segment is percent-encoded, so `a b.txt` becomes `a%20b.txt`, and `url_for` puts the app's URL in front.
+The file needn't exist: the URL is built from the name alone.
+
+A mount's name is given by hand, so another mount or a route with a single parameter named `path` can't go by it: `mount` fails with `RouteError::DuplicateRouteName`.
+
 ## Hidden files
 
 A path with a file or directory whose name starts with a dot answers 404, whatever is there, so a `.env` or a `.git` directory left in the served directory stays private.

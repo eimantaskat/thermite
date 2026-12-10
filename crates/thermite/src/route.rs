@@ -151,6 +151,29 @@ impl Route {
         }
     }
 
+    /// Names the route, in place of its handler's name, so [`RequestInfo::url_for`](crate::RequestInfo::url_for) can build its URL; a closure has no name of its own.
+    ///
+    /// The name also gives the operation its summary and id in the docs. A route attribute takes
+    /// it as `name = "read_item"`. Adding the route fails with
+    /// [`RouteError::DuplicateRouteName`] when a route or mount at another path, with the same
+    /// parameters, already goes by it, and with [`RouteError::EmptyRouteName`] when it is
+    /// empty. Routes at the same path, such as a GET and a POST, may share a name, since they
+    /// have the same URL.
+    ///
+    /// ```
+    /// use thermite::{App, Method, Route, RouteError};
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes([Route::new(Method::GET, "/", || async { "home" }).name("home")])
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.description = self.description.with_name(name);
+        self
+    }
+
     /// Adds a tag, listed after those of the routers around the route, like FastAPI's `tags=[...]` on a route.
     ///
     /// This and the other docs settings below are what the route attributes take, such as

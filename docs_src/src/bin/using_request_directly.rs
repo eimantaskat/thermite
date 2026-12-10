@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde::{Deserialize, Serialize};
 use thermite::http::header::USER_AGENT;
 use thermite::{
-    App, Arguments, Extension, FromRequest, Json, Model, Next, Path, Request, RequestInfo,
-    RouteError, Server, get, routes,
+    App, Arguments, Extension, FromRequest, Json, Method, Model, Next, Path, Request, RequestInfo,
+    Route, RouteError, Server, get, routes,
 };
 // ANCHOR_END: imports
 
@@ -63,6 +63,17 @@ async fn latest_item(request: RequestInfo) -> Result<Json<Link>, thermite::Error
 }
 // ANCHOR_END: url_for
 
+// ANCHOR: named
+fn home() -> Route {
+    Route::new(Method::GET, "/", || async { "Welcome" }).name("home")
+}
+
+#[get("/back")]
+async fn back_home(request: RequestInfo) -> Result<String, thermite::Error> {
+    Ok(request.url_path_for::<&str>("home", [])?)
+}
+// ANCHOR_END: named
+
 // ANCHOR: extractor
 struct UserAgent(Option<String>);
 
@@ -94,7 +105,14 @@ fn app() -> Result<App, RouteError> {
             request.extensions_mut().insert(RequestId(id));
             next.run(request)
         })
-        .routes(routes![read_item, read_request_id, latest_item, read_agent])
+        .routes(routes![
+            read_item,
+            read_request_id,
+            latest_item,
+            read_agent,
+            back_home
+        ])?
+        .routes([home()])
 }
 // ANCHOR_END: app
 
@@ -146,6 +164,7 @@ mod shown_tests {
 
         let item = client.get("/items/foo").send().await?;
         let latest = client.get("/latest").send().await?;
+        let back = client.get("/back").send().await?;
 
         assert_eq!(
             item.text()?,
@@ -155,6 +174,7 @@ mod shown_tests {
             latest.text()?,
             r#"{"href":"https://testserver/items/new%20arrivals"}"#
         );
+        assert_eq!(back.text()?, "/");
         client.stop().await;
         Ok(())
     }

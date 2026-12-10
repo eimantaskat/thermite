@@ -13,4 +13,4 @@ pub use directory::StaticFiles;
 pub(crate) use directory::respond;
 pub use file::{FileError, FileResponse};
 #[cfg(feature = "static-files")]
-pub(crate) use lookup::relative_path;
+pub(crate) use lookup::{is_file_name, relative_path};

@@ -1,0 +1,5 @@
+error: `#[response(...)]` goes on a variant or the struct, not on a field
+ --> tests/derive_errors/into_response_on_a_field.rs:7:5
+  |
+7 |     #[response(status = 410)]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^

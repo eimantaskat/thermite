@@ -7,6 +7,7 @@ use super::check::{Checked, Inputs, check_description};
 use super::extract::{ReadBody, extract_arguments, read_query};
 use super::table::Lookup;
 use super::{Dispatch, Limits, Resolved, Router, parse_path};
+use crate::connection::Protocol;
 use crate::description::RouteDescription;
 use crate::handler::Request;
 use crate::handshake::refusal;
@@ -24,7 +25,6 @@ impl Limits for WebSocketLimits {
 }
 
 pub(super) struct WebSocketRoute {
-    pub(super) name: Option<String>,
     inputs: Inputs,
     pub(super) input_limits: Resolved<InputLimits>,
     websocket_limits: Resolved<WebSocketLimits>,
@@ -77,8 +77,9 @@ impl Router {
     /// # Errors
     ///
     /// Returns a [`RouteError`] when the description is invalid, its method is not GET, it
-    /// declares a body or a body limit, a timeout of its [`WebSocketLimits`] is out of range, or
-    /// it matches the same handshakes as a WebSocket route already added.
+    /// declares a body or a body limit, a timeout of its [`WebSocketLimits`] is out of range, its
+    /// [name](RouteDescription::with_name) is taken, or it matches the same handshakes as a
+    /// WebSocket route already added.
     pub fn websocket(
         &mut self,
         mut description: RouteDescription,
@@ -86,7 +87,7 @@ impl Router {
     ) -> Result<(), RouteError> {
         let pattern = parse_path(&description)?;
         let path = description.path().to_owned();
-        let name = description.name().map(str::to_owned);
+        let named = self.check_name(description.name(), &pattern, Protocol::WebSocket)?;
         if description.method() != Method::GET {
             return Err(RouteError::WebSocketMethod {
                 method: description.method().clone(),
@@ -118,14 +119,15 @@ impl Router {
             Method::GET,
             pattern,
             WebSocketRoute {
-                name,
                 inputs,
                 input_limits,
                 websocket_limits,
                 websocket_origins,
                 handler: Arc::new(handler),
             },
-        )
+        )?;
+        self.push_name(named);
+        Ok(())
     }
 
     // whatever keeps a routed WebSocket from being accepted answers 403, as uvicorn does

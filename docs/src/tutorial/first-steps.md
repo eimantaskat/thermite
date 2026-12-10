@@ -81,6 +81,8 @@ A model only ever sent has no fields of a client's to refuse; one a request is r
 ```
 
 `#[get("/")]` is the counterpart of `@app.get("/")`: this function answers `GET` requests for `/`.
+`#[post]`, `#[put]`, `#[patch]`, `#[delete]`, `#[head]` and `#[options]` do the same for the other methods.
+TRACE has no attribute, since a `trace` one would clash with `tracing::trace!`, which an app often imports; `App::trace` adds a TRACE route.
 Wrapping the value in `Json` says how to send it, with `Content-Type: application/json`.
 
 A Rust string literal like `"Hello World"` is a `&str`, borrowed text that lives in the program itself; `.to_owned()` makes the `String` the struct owns.

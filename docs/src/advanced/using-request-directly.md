@@ -81,8 +81,27 @@ The value is percent-encoded, so the space becomes `%20`; Starlette puts it in a
 `url_path_for` gives only the path, `/items/new%20arrivals`, like Starlette's `app.url_path_for`.
 
 It fails with a `UrlForError` when no route has that name and exactly those parameters, or when a value is empty, `.`, `..` or holds a `/`, which would change the path's segments.
+It also fails, with `UrlForError::Ambiguous`, when routes at different paths share the name and the parameters, as handlers of the same name in two modules do, such as `v1::read_items` and `v2::read_items`: the name can't tell which URL is meant, and naming one of them by hand settles it.
 With `?`, the error answers a 500, as Starlette's `NoMatchFound` does, since a wrong name is a mistake in the app.
 The app builds the table of names when it starts, so it holds every route, whenever it was added.
+
+### Naming a route by hand
+
+A closure has no name, so a route made from one has no URL until it is given a name:
+
+```rust
+{{#include ../../../docs_src/src/bin/using_request_directly.rs:named}}
+```
+
+`.name("home")` names the route, and `/back` answers `/`.
+A route attribute takes it as `#[get("/items/{item_id}", name = "item")]`, in place of the handler's name.
+The name also gives the route its summary and operation id in the docs, as a handler's name does.
+
+A name given by hand is meant to find one URL, so adding a second route at another path with the same name and the same parameters fails with `RouteError::DuplicateRouteName`, rather than leaving `url_for` to pick one.
+Routes at the same path, such as a GET and a POST, may share a name, since they have the same URL.
+A router included under two prefixes puts each of its routes at two paths, so a name given by hand to one of them is refused when the router is included the second time.
+Name the route once per prefix instead, from a function that takes the name, or leave it unnamed when no URL is built for it, since its handler's name, shared by both paths, is ambiguous.
+A static files mount can be named too, which [Static files](../tutorial/static-files.md#linking-to-a-file) shows.
 
 ## An extractor of your own
 

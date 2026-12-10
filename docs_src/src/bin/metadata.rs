@@ -50,11 +50,11 @@ async fn read_items() -> &'static str {
 
 fn tagged() -> App {
     metadata()
-        .tag(
+        .tag_metadata(
             Tag::new("users")
                 .description("Operations with users. The **login** logic is also here."),
         )
-        .tag(
+        .tag_metadata(
             Tag::new("items")
                 .description("Manage items. So _fancy_ they have their own docs.")
                 .external_docs(
