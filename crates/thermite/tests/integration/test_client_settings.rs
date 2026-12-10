@@ -2,9 +2,14 @@
 #![allow(clippy::unused_async_trait_impl)]
 
 use std::convert::Infallible;
+use std::future::pending;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use thermite::{App, RequestInfo, Resource, State, StatusCode, TestClient, TestRequestError};
+use thermite::{
+    App, BackgroundTasks, RequestInfo, Resource, ServerError, ServerSetting, State, StatusCode,
+    TestClient, TestRequestError,
+};
 
 use crate::support::TestResult;
 
@@ -138,5 +143,70 @@ async fn run_stops_the_app_when_the_test_panics_then_panics_with_it() -> TestRes
         Some(&"assertion failed")
     );
     assert_eq!(events.recorded(), ["start", "stop"]);
+    Ok(())
+}
+
+async fn never_answers() -> &'static str {
+    pending().await
+}
+
+#[tokio::test]
+async fn answers_503_for_a_handler_past_the_request_timeout() -> TestResult {
+    let app = App::new().get("/never", never_answers)?;
+    let client = TestClient::start(app)
+        .await?
+        .with_request_timeout(Duration::from_millis(50))?;
+
+    let response = client.get("/never").send().await?;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.text()?, r#"{"detail":"Service Unavailable"}"#);
+    client.stop().await;
+    Ok(())
+}
+
+async fn adds_an_endless_task(tasks: BackgroundTasks) -> &'static str {
+    tasks.add(pending());
+    "ok"
+}
+
+#[tokio::test]
+async fn returns_once_the_background_task_timeout_drops_an_endless_task() -> TestResult {
+    let app = App::new().get("/task", adds_an_endless_task)?;
+    let client = TestClient::start(app)
+        .await?
+        .with_background_task_timeout(Duration::from_millis(50))?;
+
+    let response =
+        tokio::time::timeout(Duration::from_secs(5), client.get("/task").send()).await??;
+
+    assert_eq!(response.text()?, "ok");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_zero_request_or_background_task_timeout() -> TestResult {
+    let request = TestClient::start(App::new())
+        .await?
+        .with_request_timeout(Duration::ZERO);
+    let tasks = TestClient::start(App::new())
+        .await?
+        .with_background_task_timeout(Duration::ZERO);
+
+    assert!(matches!(
+        request.err(),
+        Some(ServerError::TimeoutOutOfRange {
+            setting: ServerSetting::RequestTimeout,
+            ..
+        })
+    ));
+    assert!(matches!(
+        tasks.err(),
+        Some(ServerError::TimeoutOutOfRange {
+            setting: ServerSetting::BackgroundTaskTimeout,
+            ..
+        })
+    ));
     Ok(())
 }

@@ -3,6 +3,7 @@
 Every resource a request can make the server spend has a limit: the bytes it reads, the time it waits, the parts it keeps.
 This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
 A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection or background task limit of 0 `ServerError::LimitOutOfRange`.
+`TestClient::with_request_timeout` and `TestClient::with_background_task_timeout` refuse the same timeouts as they are set, returning the same error.
 The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
 The WebSocket timeouts follow the same rule when a route, router or app is set up, refused with `RouteError::WebSocketTimeoutOutOfRange`.
 
@@ -15,8 +16,9 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Connections served at once, with their background tasks and WebSockets | 10,000 | [`Server::with_connection_limit`](server-settings.md#connections) | No more are accepted until one closes |
 | Time from a connection opening, or a later request's first byte, to its headers being in | 30 s | [`Server::with_header_read_timeout`](server-settings.md#connections) | The connection is closed |
 | Time a keep-alive connection waits for its next request | 5 s | [`Server::with_keep_alive_timeout`](server-settings.md#connections) | The connection is closed |
+| Time a response waits for the client to take any of it | 30 s | [`Server::with_write_timeout`](server-settings.md#connections) | The connection is closed and the response cut short |
 | Responses whose [background tasks](../tutorial/background-tasks.md) run at once on a connection | 16 | [`Server::with_background_task_limit`](server-settings.md#background-tasks) | The next request on the connection waits, before its body is read, until one of them has ended |
-| Time a response's background tasks run, in all | 5 min | [`Server::with_background_task_timeout`](server-settings.md#background-tasks) | The task running is dropped and those after it skipped, with a warning |
+| Time a response's background tasks run, in all | 5 min | [`Server::with_background_task_timeout`](server-settings.md#background-tasks), `TestClient::with_background_task_timeout` (with `test-client`) | The task running is dropped and those after it skipped, with a warning |
 | Time a connection the server closes goes on reading what the client still sends | 2 s | [`Server::with_linger_timeout`](server-settings.md#closing-a-connection) | The connection is closed, which resets it if the client is still sending |
 | Bytes a connection the server closes reads and discards meanwhile | 1 MiB | [`Server::with_linger_limit`](server-settings.md#closing-a-connection) | The connection is closed, which resets it if the client is still sending |
 | Time a graceful shutdown waits | 30 s | [`Server::with_shutdown_timeout`](server-settings.md) | What hasn't finished is dropped |
@@ -31,13 +33,14 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
 | Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` (with `test-client`); for a route, `body_limit` | 413 `{"detail":"Content Too Large"}` |
 | Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests) | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
-| Time from the body being in, or a multipart form read as it arrives having ended, to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
+| Time from the body being in, or a multipart form read as it arrives having ended, to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests), `TestClient::with_request_timeout` (with `test-client`) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
 A route or router can set its own with `body_limit`, larger or smaller than the server's, since the server learns the route before it reads the body; a WebSocket route reads no body, so it takes none.
 The query string is counted only by a route that has a query parameter, and before its body is read; an empty pair, as in `a=1&&b=2`, isn't counted.
 An API key in the query is found without the limit, since only its own value is kept.
-The connection, head and background task limits and the timeouts other than the shutdown's hold on a real server and not under the in-process `TestClient`, which has no connections and is handed whole requests.
+The request timeout and the background task timeout hold under the in-process `TestClient` too, set on it as on the server.
+The connection, head and background task limits and the other timeouts hold only on a real server: `TestClient` has no connections, answers each request as if on a connection of its own and is handed whole requests.
 
 | Limit | Default | Setting | Past it |
 | --- | --- | --- | --- |
@@ -134,7 +137,7 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 
 These have no limit of their own yet:
 
-- the time a client takes to read a response, once the app has given it;
+- the time a client takes to read a response, as long as it keeps taking some of it within the write timeout: a client reading a byte at a time keeps its connection, bounded only by the connection limit;
 - the head of a request sent in the same packet as the one before it, or while that one was answered, which waits on the keep-alive timeout rather than the header read timeout.
 
 ## One answer for each kind of refusal
@@ -157,6 +160,7 @@ The same kind of refusal answers the same status wherever it happens:
 | 503 | The app is slower to answer than the request timeout, or an upload would take the uploads on disk past their limit, or the disk is full |
 
 An empty body is no body whatever its `Content-Type`: a JSON body is missing (422), and a form is empty.
+A body cut short by the client closing its side of the connection normally is malformed, and answered 400. One cut short by the client resetting the connection, including while the request waits for a background task place, is answered with nothing, and the access log shows the request without a status.
 
 ## A value given twice
 

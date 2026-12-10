@@ -9,6 +9,8 @@ mod openapi;
 mod router;
 mod server;
 mod server_limits;
+mod slow_readers;
+mod slow_startup;
 mod support;
 #[cfg(unix)]
 mod unix_socket;

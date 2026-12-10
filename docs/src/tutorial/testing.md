@@ -46,6 +46,7 @@ Those can't reach the items of a binary, so the app is then built in `src/lib.rs
 `#[tokio::test]` runs the test on a tokio runtime, as `#[tokio::main]` runs `main`.
 `TestClient::start` starts the app, running its startup as the server would, and fails if the startup does, such as when a route needs state the app was never given.
 `client.stop()` stops it again, like leaving FastAPI's `with TestClient(app) as client:` block.
+It holds the app to the server's request timeout, 60 seconds, and background task timeout, 5 minutes, which `with_request_timeout` and `with_background_task_timeout` change, refusing a zero timeout as the server does.
 
 Each test returns a `Result`, so `?` can be used on anything that may fail, and an `Err` fails the test with its message.
 

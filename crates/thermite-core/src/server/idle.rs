@@ -24,6 +24,8 @@ enum Phase {
     Finishing,
     // a WebSocket, which has timeouts of its own
     Upgraded,
+    // the client left while a request was read, so nothing more is written
+    Gone,
 }
 
 impl Phase {
@@ -33,7 +35,8 @@ impl Phase {
             1 => Self::Idle,
             2 => Self::Busy,
             3 => Self::Finishing,
-            _ => Self::Upgraded,
+            4 => Self::Upgraded,
+            _ => Self::Gone,
         }
     }
 }
@@ -71,22 +74,34 @@ impl ConnectionPhase {
     pub(super) fn upgraded(&self) {
         self.0.store(Phase::Upgraded as u8, Ordering::Relaxed);
     }
+
+    // so the answer to a request whose client has left is neither written nor logged
+    pub(super) fn client_left(&self) {
+        self.0.store(Phase::Gone as u8, Ordering::Relaxed);
+    }
+
+    pub(super) fn has_client_left(&self) -> bool {
+        self.get() == Phase::Gone
+    }
 }
 
-// how long a connection may wait for a request's head, and for the next request after a response
+// how long a connection may wait for a request's head, for the next request after a response, and for the client to take what it is sent
 #[derive(Debug, Clone, Copy)]
-pub(super) struct IdleTimeouts {
+pub(super) struct StreamTimeouts {
     pub(super) header_read: Option<Duration>,
     pub(super) keep_alive: Option<Duration>,
+    pub(super) write: Option<Duration>,
 }
 
-// a socket whose reads fail with TimedOut once the timeout of the connection's phase passes, which makes hyper close it
+// a socket whose reads fail with TimedOut once the timeout of the connection's phase passes, and whose writes once the client has taken nothing for the write timeout, which makes hyper close it
 pub(super) struct TimedStream<Stream> {
     stream: Stream,
     phase: ConnectionPhase,
-    timeouts: IdleTimeouts,
+    timeouts: StreamTimeouts,
     timer: Option<Pin<Box<Sleep>>>,
     armed_for: Option<Phase>,
+    write_timer: Option<Pin<Box<Sleep>>>,
+    write_armed: bool,
     linger: LingerLimits,
     lingering: Option<Lingering>,
 }
@@ -95,7 +110,7 @@ impl<Stream> TimedStream<Stream> {
     pub(super) fn new(
         stream: Stream,
         phase: ConnectionPhase,
-        timeouts: IdleTimeouts,
+        timeouts: StreamTimeouts,
         linger: LingerLimits,
     ) -> Self {
         Self {
@@ -104,6 +119,8 @@ impl<Stream> TimedStream<Stream> {
             timeouts,
             timer: None,
             armed_for: None,
+            write_timer: None,
+            write_armed: false,
             linger,
             lingering: None,
         }
@@ -115,7 +132,7 @@ impl<Stream> TimedStream<Stream> {
         let timeout = match phase {
             Phase::Head => self.timeouts.header_read,
             Phase::Idle => self.timeouts.keep_alive,
-            Phase::Busy | Phase::Finishing | Phase::Upgraded => None,
+            Phase::Busy | Phase::Finishing | Phase::Upgraded | Phase::Gone => None,
         };
         let Some(timeout) = timeout else {
             self.armed_for = None;
@@ -135,6 +152,50 @@ impl<Stream> TimedStream<Stream> {
             .is_some_and(|timer| timer.as_mut().poll(cx).is_ready());
         if passed {
             Poll::Ready(Err(timed_out(phase)))
+        } else {
+            Poll::Pending
+        }
+    }
+
+    // a write that goes through stops the timer, and one that has to wait starts it unless it runs already
+    fn timed_write<Output>(
+        &mut self,
+        cx: &mut Context<'_>,
+        write: impl FnOnce(Pin<&mut Stream>, &mut Context<'_>) -> Poll<io::Result<Output>>,
+    ) -> Poll<io::Result<Output>>
+    where
+        Stream: Unpin,
+    {
+        let phase = self.phase.get();
+        if phase == Phase::Gone {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+        }
+        let written = write(Pin::new(&mut self.stream), cx);
+        let timeout = match (phase, self.timeouts.write) {
+            (Phase::Upgraded, _) | (_, None) => None,
+            (_, Some(timeout)) => Some(timeout),
+        };
+        let Some(timeout) = timeout.filter(|_| written.is_pending()) else {
+            self.write_armed = false;
+            return written;
+        };
+        if !self.write_armed {
+            let deadline = Instant::now() + timeout;
+            match &mut self.write_timer {
+                Some(timer) => timer.as_mut().reset(deadline),
+                None => self.write_timer = Some(Box::pin(sleep_until(deadline))),
+            }
+            self.write_armed = true;
+        }
+        let passed = self
+            .write_timer
+            .as_mut()
+            .is_some_and(|timer| timer.as_mut().poll(cx).is_ready());
+        if passed {
+            Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the client took nothing of the response within the write timeout",
+            )))
         } else {
             Poll::Pending
         }
@@ -177,7 +238,8 @@ impl<Stream: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TimedStream<Stream> 
         cx: &mut Context<'_>,
         buffer: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().stream).poll_write(cx, buffer)
+        self.get_mut()
+            .timed_write(cx, |stream, cx| stream.poll_write(cx, buffer))
     }
 
     fn poll_write_vectored(
@@ -185,7 +247,8 @@ impl<Stream: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TimedStream<Stream> 
         cx: &mut Context<'_>,
         buffers: &[IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().stream).poll_write_vectored(cx, buffers)
+        self.get_mut()
+            .timed_write(cx, |stream, cx| stream.poll_write_vectored(cx, buffers))
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -195,7 +258,7 @@ impl<Stream: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TimedStream<Stream> 
     // hyper flushes once its buffer is written, after the end of the body was queued
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        let flushed = Pin::new(&mut this.stream).poll_flush(cx);
+        let flushed = this.timed_write(cx, AsyncWrite::poll_flush);
         if matches!(flushed, Poll::Ready(Ok(())))
             && this.phase.change(Phase::Finishing, Phase::Idle)
         {
@@ -231,9 +294,10 @@ mod tests {
 
     use super::*;
 
-    const NO_IDLE_TIMEOUTS: IdleTimeouts = IdleTimeouts {
+    const NO_TIMEOUTS: StreamTimeouts = StreamTimeouts {
         header_read: None,
         keep_alive: None,
+        write: None,
     };
 
     fn connection(
@@ -242,7 +306,7 @@ mod tests {
         let (server, client) = duplex(64 * 1024);
         let phase = ConnectionPhase::new();
         phase.request_started();
-        let stream = TimedStream::new(server, phase.clone(), NO_IDLE_TIMEOUTS, linger);
+        let stream = TimedStream::new(server, phase.clone(), NO_TIMEOUTS, linger);
         (stream, phase, client)
     }
 
@@ -324,6 +388,89 @@ mod tests {
 
         assert!(first.unwrap().is_ok());
         assert!(second.unwrap().is_ok());
+    }
+
+    const WRITE_TIMEOUT: Duration = Duration::from_millis(100);
+
+    // a client whose connection holds 4 bytes, already taken
+    async fn writing_to_a_full_connection(
+        phase: ConnectionPhase,
+        write: Option<Duration>,
+    ) -> (TimedStream<DuplexStream>, DuplexStream) {
+        let (server, client) = duplex(4);
+        let timeouts = StreamTimeouts {
+            write,
+            ..NO_TIMEOUTS
+        };
+        let mut stream = TimedStream::new(server, phase, timeouts, limits(None, None));
+        stream.write_all(b"1234").await.unwrap();
+        (stream, client)
+    }
+
+    fn busy() -> ConnectionPhase {
+        let phase = ConnectionPhase::new();
+        phase.request_started();
+        phase
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_the_client_takes_nothing_of_fails_at_the_write_timeout_and_not_before() {
+        let (mut stream, _client) = writing_to_a_full_connection(busy(), Some(WRITE_TIMEOUT)).await;
+        let mut writing = std::pin::pin!(stream.write_all(b"5"));
+
+        let before = timeout(Duration::from_millis(99), &mut writing).await;
+        let at = timeout(Duration::from_millis(1), &mut writing).await;
+
+        assert!(before.is_err());
+        assert_eq!(at.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_write_timeout_starts_again_once_the_client_takes_some() {
+        let (mut stream, mut client) =
+            writing_to_a_full_connection(busy(), Some(WRITE_TIMEOUT)).await;
+        let mut writing = std::pin::pin!(stream.write_all(b"5678"));
+
+        assert!(
+            timeout(Duration::from_millis(60), &mut writing)
+                .await
+                .is_err()
+        );
+        let mut taken = [0; 2];
+        client.read_exact(&mut taken).await.unwrap();
+        let after_progress = timeout(Duration::from_millis(99), &mut writing).await;
+        let past = timeout(Duration::from_millis(1), &mut writing).await;
+
+        assert!(after_progress.is_err());
+        assert_eq!(past.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_waits_without_limit_when_the_write_timeout_is_off_or_on_a_websocket() {
+        let upgraded = busy();
+        upgraded.0.store(Phase::Upgraded as u8, Ordering::Relaxed);
+        for (phase, write) in [(busy(), None), (upgraded, Some(WRITE_TIMEOUT))] {
+            let (mut stream, _client) = writing_to_a_full_connection(phase, write).await;
+
+            let waited = timeout(Duration::from_secs(60), stream.write_all(b"5")).await;
+
+            assert!(waited.is_err());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn writes_nothing_once_the_client_has_left() {
+        let phase = busy();
+        let (mut stream, _client) =
+            writing_to_a_full_connection(phase.clone(), Some(WRITE_TIMEOUT)).await;
+
+        phase.client_left();
+        let written = stream.write(b"5").await;
+        let flushed = stream.flush().await;
+
+        assert!(phase.has_client_left());
+        assert_eq!(written.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(flushed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 
     #[tokio::test(start_paused = true)]

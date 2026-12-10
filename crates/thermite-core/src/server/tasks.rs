@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::time::Duration;
 
 use super::panic::run_catching_panics;
@@ -27,15 +28,18 @@ impl ResponseTasks {
             slot: _slot,
             timeout,
         } = self;
-        let running = run_catching_panics(tasks);
-        let Some(timeout) = timeout else {
-            return running.await;
-        };
-        if tokio::time::timeout(timeout, running).await.is_err() {
-            tracing::warn!(
-                ?timeout,
-                "a response's background tasks ran past the background task timeout, dropping the rest"
-            );
-        }
+        within_timeout(run_catching_panics(tasks), timeout).await;
+    }
+}
+
+pub(super) async fn within_timeout(running: impl Future<Output = ()>, timeout: Option<Duration>) {
+    let Some(timeout) = timeout else {
+        return running.await;
+    };
+    if tokio::time::timeout(timeout, running).await.is_err() {
+        tracing::warn!(
+            ?timeout,
+            "a response's background tasks ran past the background task timeout, dropping the rest"
+        );
     }
 }

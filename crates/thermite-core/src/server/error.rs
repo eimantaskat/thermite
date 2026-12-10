@@ -90,6 +90,8 @@ pub enum ServerSetting {
     BodyReadTimeout,
     /// [`Server::with_request_timeout`](super::Server::with_request_timeout).
     RequestTimeout,
+    /// [`Server::with_write_timeout`](super::Server::with_write_timeout).
+    WriteTimeout,
     /// [`Server::with_background_task_limit`](super::Server::with_background_task_limit).
     BackgroundTaskLimit,
     /// [`Server::with_background_task_timeout`](super::Server::with_background_task_timeout).
@@ -113,6 +115,7 @@ impl ServerSetting {
             Self::KeepAliveTimeout => "keep_alive_timeout",
             Self::BodyReadTimeout => "body_read_timeout",
             Self::RequestTimeout => "request_timeout",
+            Self::WriteTimeout => "write_timeout",
             Self::BackgroundTaskLimit => "background_task_limit",
             Self::BackgroundTaskTimeout => "background_task_timeout",
             Self::ShutdownTimeout => "shutdown_timeout",
@@ -141,6 +144,7 @@ mod tests {
             ServerSetting::KeepAliveTimeout,
             ServerSetting::BodyReadTimeout,
             ServerSetting::RequestTimeout,
+            ServerSetting::WriteTimeout,
             ServerSetting::BackgroundTaskLimit,
             ServerSetting::BackgroundTaskTimeout,
             ServerSetting::ShutdownTimeout,
@@ -158,6 +162,7 @@ mod tests {
                 "keep_alive_timeout",
                 "body_read_timeout",
                 "request_timeout",
+                "write_timeout",
                 "background_task_limit",
                 "background_task_timeout",
                 "shutdown_timeout",

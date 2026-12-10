@@ -1,17 +1,19 @@
 use std::convert::Infallible;
 use std::error::Error;
-use std::future::{Future, ready};
+use std::future::{Future, pending, ready};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::stream;
 use http::header::{DATE, TRANSFER_ENCODING};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use thermite_core::{
-    Body, BodyReading, InProcessServer, Request, RequestHandler, Response, ServerError,
+    BackgroundTasks, Body, BodyReading, InProcessServer, Request, RequestHandler, Response,
+    ServerError, ServerSetting, attach_background_tasks,
 };
 
-use crate::support::{Events, RunningServer, TestResult, text_response};
+use crate::support::{Events, RunningServer, TEST_TIMEOUT, TestResult, text_response};
 
 // what the wire shows of a response, apart from the date hyper adds
 #[derive(Debug, PartialEq)]
@@ -74,11 +76,21 @@ fn chunked(mut response: Response) -> Response {
     response
 }
 
+// long enough for a handler that never answers to be cut off, short enough to keep the test quick
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(50);
+
 struct AnsweringByPath;
 
 impl RequestHandler for AnsweringByPath {
     fn call(self: &Arc<Self>, request: Request) -> impl Future<Output = Response> + Send + 'static {
-        ready(respond(request.uri().path()))
+        let path = request.uri().path();
+        let response = (path != "/never").then(|| respond(path));
+        async move {
+            match response {
+                Some(response) => response,
+                None => pending().await,
+            }
+        }
     }
 
     fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
@@ -93,9 +105,15 @@ impl RequestHandler for AnsweringByPath {
 async fn over_the_wire(
     requests: &[(Method, &str, &'static str)],
 ) -> Result<Vec<Seen>, Box<dyn Error>> {
-    let server =
-        RunningServer::start_configured(|server| server.with_body_limit(4), AnsweringByPath)
-            .await?;
+    let server = RunningServer::start_configured(
+        |server| {
+            server
+                .with_body_limit(4)
+                .with_request_timeout(REQUEST_TIMEOUT)
+        },
+        AnsweringByPath,
+    )
+    .await?;
     let client = reqwest::Client::new();
     let mut seen = Vec::new();
     for (method, path, body) in requests {
@@ -118,6 +136,7 @@ async fn in_process(
     let server = InProcessServer::start(AnsweringByPath)
         .await?
         .with_body_limit(4)
+        .with_request_timeout(REQUEST_TIMEOUT)?
         .catch_panics();
     let mut seen = Vec::new();
     for (method, path, body) in requests {
@@ -154,6 +173,8 @@ async fn answers_in_process_as_the_server_does_over_the_wire() -> TestResult {
         (Method::HEAD, "/chunked-whole", ""),
         (Method::GET, "/chunked-stream", ""),
         (Method::HEAD, "/chunked-stream", ""),
+        (Method::GET, "/never", ""),
+        (Method::POST, "/never", "abc"),
     ];
 
     assert_eq!(
@@ -284,5 +305,85 @@ async fn reads_an_absolute_uri_as_the_scheme_host_and_path_a_proxy_passes_on() -
             "http://127.0.0.1/items /items http://127.0.0.1/",
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn answers_with_the_app_however_long_it_takes_when_the_request_timeout_is_off() -> TestResult
+{
+    let slow = |_request: Request| async {
+        tokio::time::sleep(REQUEST_TIMEOUT * 3).await;
+        Response::new(Body::from("answered"))
+    };
+    let server = InProcessServer::start(slow)
+        .await?
+        .with_request_timeout(None)?;
+
+    let response = server.send(Request::default()).await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.body(), "answered");
+    Ok(())
+}
+
+// the second task runs only if the first, which never ends, is not dropped
+fn adding_an_endless_task(
+    events: &Events,
+) -> impl Fn(Request) -> std::future::Ready<Response> + Send + Sync + 'static {
+    let events = events.clone();
+    move |_request: Request| {
+        let tasks = BackgroundTasks::new();
+        let after = events.clone();
+        tasks.add(pending());
+        tasks.add(async move { after.record("after the endless task") });
+        let mut response = Response::new(Body::from("ok"));
+        attach_background_tasks(&mut response, tasks);
+        ready(response)
+    }
+}
+
+#[tokio::test]
+async fn drops_the_tasks_left_past_the_background_task_timeout() -> TestResult {
+    let events = Events::default();
+    let server = InProcessServer::start(adding_an_endless_task(&events))
+        .await?
+        .with_background_task_timeout(Duration::from_millis(100))?;
+
+    let sent = tokio::time::timeout(TEST_TIMEOUT, server.send(Request::default())).await??;
+
+    assert_eq!(sent.body(), "ok");
+    assert_eq!(events.recorded(), Vec::<&str>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_zero_timeout_or_one_past_the_longest() -> TestResult {
+    let longest = Duration::from_hours(365 * 24);
+    for refused in [Duration::ZERO, longest + Duration::from_nanos(1)] {
+        let request = InProcessServer::start(AnsweringByPath)
+            .await?
+            .with_request_timeout(refused);
+        let tasks = InProcessServer::start(AnsweringByPath)
+            .await?
+            .with_background_task_timeout(refused);
+
+        for (outcome, named) in [
+            (request.err(), ServerSetting::RequestTimeout),
+            (tasks.err(), ServerSetting::BackgroundTaskTimeout),
+        ] {
+            assert!(
+                matches!(
+                    outcome,
+                    Some(ServerError::TimeoutOutOfRange { setting, timeout, .. })
+                        if setting == named && timeout == refused
+                ),
+                "{outcome:?}"
+            );
+        }
+    }
+    InProcessServer::start(AnsweringByPath)
+        .await?
+        .with_request_timeout(longest)?
+        .with_background_task_timeout(longest)?;
     Ok(())
 }
