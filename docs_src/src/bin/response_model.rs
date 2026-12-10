@@ -18,7 +18,6 @@ struct UserIn {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct UserOut {
     username: String,
     email: String,
@@ -57,7 +56,6 @@ async fn create_item(Json(item): Json<Item>) -> Json<Item> {
 
 // ANCHOR: responses
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

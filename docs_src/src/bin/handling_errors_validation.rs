@@ -15,7 +15,6 @@ struct ItemPath {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Item {
     item_id: i64,
 }

@@ -33,7 +33,7 @@ use crate::security::SecurityScopes;
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot handle a route",
     label = "not a handler",
-    note = "a handler is an async fn whose arguments implement `FromRequest` and whose output implements `IntoResponse`",
+    note = "a handler is an async fn whose arguments implement `FromRequest`, whose output implements `IntoResponse`, and whose future is `Send`",
     note = "a `Json<T>` output also needs `T: ToSchema`, which `#[derive(Model)]` provides"
 )]
 /// An async function that can answer a route: its arguments are extractors and its output a response.

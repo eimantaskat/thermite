@@ -156,7 +156,11 @@ impl Requirements {
             location,
             ParameterLocation::Header | ParameterLocation::Cookie
         );
-        if ignores_unknown && T::unknown_fields() != UnknownFields::Ignore {
+        let forbids_unknown = matches!(
+            T::unknown_fields(),
+            UnknownFields::Forbid | UnknownFields::DecoderForbids
+        );
+        if ignores_unknown && forbids_unknown {
             self.header_or_cookie_models_forbidding_unknown
                 .push(ParameterModel {
                     model: type_name::<T>(),

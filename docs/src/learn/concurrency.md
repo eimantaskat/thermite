@@ -82,7 +82,7 @@ Here it lives in a block of its own, `{ ... }`, which ends before the `.await`, 
 Kept until the end of the function instead, the guard would be held across the `.await`.
 Every other request for `/visit` would then wait for the lock while this one sleeps, and the guard isn't `Send`, so the compiler refuses the handler.
 `drop(count)` before the `.await` doesn't satisfy the compiler either, which still counts the guard as held; only a block that ends first does.
-The message says the function "cannot handle a route" and is "not a handler", without naming the guard, so when a handler that looks right is refused, a guard or another value that isn't `Send` living across an `.await` is the first thing to look for.
+The message says the function "cannot handle a route" and is "not a handler", with a note that a handler's future must be `Send`, but without naming the guard, so when a handler that looks right is refused, a guard or another value that isn't `Send` living across an `.await` is the first thing to look for.
 
 When a lock truly has to be held across an `.await`, `tokio::sync::Mutex` allows it, at the cost of a slower lock; most code keeps the lock short instead.
 

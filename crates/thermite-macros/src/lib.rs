@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+mod doc_comment;
 mod enumeration;
 mod model;
 mod model_attributes;
@@ -29,19 +30,25 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
 /// with type parameters that implement `ToSchema`.
 ///
-/// A struct says what happens to a key none of its fields has, and one that says nothing does
-/// not compile. With serde's `#[serde(deny_unknown_fields)]` each such key in a body or query
-/// fails with `extra_forbidden`, like pydantic's `extra="forbid"`, and serde refuses it too, so
-/// a JSON body is still read by serde without validation when it has no constraints. With
-/// `#[model(unknown_fields = "ignore")]` such keys are dropped, like pydantic's default; a
-/// model read from headers or cookies takes this one, since requests carry many that no route
-/// declares.
+/// A struct read from a body, a form or a query says what happens to a key none of its fields
+/// has. With serde's `#[serde(deny_unknown_fields)]` each such key fails with
+/// `extra_forbidden`, and serde refuses it too, so a JSON body is still read by serde without
+/// validation when it has no constraints. With `#[model(unknown_fields = "ignore")]` such keys
+/// are dropped. A
+/// struct that says neither is one only sent, or read from a path, headers or cookies, which
+/// never refuse such keys: reading it from a body, a form or a query, even inside another
+/// model, makes adding the route fail, so dropping a client's misspelt field is always a choice
+/// written down.
 ///
 /// `#[model(...)]` also takes pydantic's `Field` constraints: `gt`, `ge`, `lt`, `le` and
 /// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,
 /// and `pattern` for strings, which needs thermite's `regex` feature. On an `Option` field they
 /// apply to the value inside it. A constraint on a type it does not apply to fails when the
 /// route is added.
+///
+/// `#[model(password)]` marks a string field as a password: the docs show it with
+/// `"format": "password"`, so Swagger UI hides what is typed, and a 422 echoes it as
+/// `"**********"`. On a field whose type is not a string it fails when the route is added.
 ///
 /// On an enum of unit variants it implements `ToSchema` instead, as a string enum like
 /// pydantic's `class Color(str, Enum)`: a value must be one of the variants' names, renamed by
@@ -192,7 +199,9 @@ method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head
 /// timeout, in place of its router's or the app's, as
 /// [`Route::websocket_limits`](../thermite/struct.Route.html#method.websocket_limits) does, and
 /// `websocket_origins = ...` the pages a browser may open it from, as
-/// [`Route::websocket_origins`](../thermite/struct.Route.html#method.websocket_origins) does.
+/// [`Route::websocket_origins`](../thermite/struct.Route.html#method.websocket_origins) does,
+/// taking `WebSocketOrigins::listed([...])` as it is, since an origin that is not one makes
+/// adding the route fail.
 ///
 /// ```
 /// use thermite::{WebSocket, WebSocketDisconnect, websocket};

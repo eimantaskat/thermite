@@ -84,7 +84,8 @@ pub use upload::{UploadReader, UploadedFile, UploadedFiles};
 pub use validation::RequestValidationError;
 #[cfg(feature = "websocket")]
 pub use websocket::{
-    CloseCode, InvalidAcceptHeader, InvalidOrigin, Message, WebSocket, WebSocketAccept,
-    WebSocketConnection, WebSocketDisconnect, WebSocketException, WebSocketHandler,
-    WebSocketLimits, WebSocketOrigins, WebSocketReceiver, WebSocketSender, WebSocketSetting,
+    CloseCode, IntoWebSocketOrigins, InvalidAcceptHeader, InvalidOrigin, Message, WebSocket,
+    WebSocketAccept, WebSocketConnection, WebSocketDisconnect, WebSocketException,
+    WebSocketHandler, WebSocketLimits, WebSocketOrigins, WebSocketReceiver, WebSocketSender,
+    WebSocketSetting,
 };

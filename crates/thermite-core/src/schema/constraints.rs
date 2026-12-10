@@ -122,6 +122,8 @@ pub(super) struct Constraints {
     pub(super) max_length: Option<usize>,
     pub(super) pattern: Option<Pattern>,
     pub(super) unknown_fields: Option<UnknownFields>,
+    // `into_password` called on a schema that is not a string, refused when the route is added
+    pub(super) misplaced_password: bool,
 }
 
 impl Constraints {
@@ -137,6 +139,7 @@ impl Constraints {
             max_length,
             pattern,
             unknown_fields,
+            misplaced_password: _,
         } = self;
         greater_than.is_some()
             || greater_than_or_equal.is_some()
@@ -263,6 +266,12 @@ impl Constraints {
                 "applies only to objects and models",
             ));
         }
+        if self.misplaced_password {
+            return Some(ConstraintProblem::new(
+                "password",
+                "applies only to strings",
+            ));
+        }
         match &self.pattern {
             Some(_) if !matches!(kind, Kind::String(_)) => {
                 Some(ConstraintProblem::new("pattern", "applies only to strings"))
@@ -285,6 +294,7 @@ impl Constraints {
             max_length,
             pattern,
             unknown_fields,
+            misplaced_password,
         } = self;
         [
             ("gt", greater_than.is_some()),
@@ -296,6 +306,7 @@ impl Constraints {
             ("max_length", max_length.is_some()),
             ("pattern", pattern.is_some()),
             ("unknown_fields", unknown_fields.is_some()),
+            ("password", *misplaced_password),
         ]
         .into_iter()
         .find_map(|(name, set)| set.then_some(name))
@@ -677,6 +688,37 @@ mod tests {
                 .as_deref(),
             Some("`pattern` applies only to strings")
         );
+    }
+
+    #[test]
+    fn a_string_becomes_a_password_with_its_constraints_and_nothing_else_does() {
+        let secret = Schema::string().min_length(8).into_password();
+
+        assert_eq!(secret, Schema::password().min_length(8));
+        assert_eq!(Schema::password().into_password(), Schema::password());
+        assert_eq!(
+            Schema::nullable(Schema::string()).into_password(),
+            Schema::nullable(Schema::password())
+        );
+        assert_eq!(secret.invalid_constraint(None), None);
+        assert!(check(&secret, json!("short")).is_err());
+        assert_eq!(
+            check(&secret, json!("long enough")),
+            Ok(json!("long enough"))
+        );
+        for other in [
+            Schema::integer(),
+            Schema::array(Schema::string()),
+            Schema::model("Login", []),
+        ] {
+            assert_eq!(
+                other
+                    .into_password()
+                    .invalid_constraint(Some("secret"))
+                    .as_deref(),
+                Some("`password` of `secret` applies only to strings")
+            );
+        }
     }
 
     #[test]

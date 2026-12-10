@@ -10,7 +10,6 @@ use thermite::{
 
 // ANCHOR: app
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
     root_path: String,
@@ -27,7 +26,6 @@ async fn read_main(request: RequestInfo) -> Json<Message> {
 
 // ANCHOR: client
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct ForwardedClient {
     client: Option<String>,
     scheme: String,

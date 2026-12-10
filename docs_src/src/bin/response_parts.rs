@@ -16,7 +16,6 @@ use thermite::{
 
 // ANCHOR: cookies
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

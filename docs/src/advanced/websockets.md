@@ -181,6 +181,8 @@ A route that sends public prices to any page that asks:
 ```
 
 `websocket_origins = ...` on the attribute is `Route::websocket_origins`, a `Router` takes `.websocket_origins(...)` for its WebSocket routes, and `App::websocket_origins` sets them for every WebSocket route.
+Each of them also takes the `Result` of `listed` or `with` as it is, as in `websocket_origins = WebSocketOrigins::listed(["https://app.example.com"])`, since an attribute has no place for `?`.
+An origin that isn't one fails with `RouteError::InvalidWebSocketOrigin`: at once from `App::websocket_origins`, which returns a `Result`, and when the route is added or the router included otherwise; a later call doesn't replace the error.
 Unlike the limits, they are taken whole: a route's own, else the innermost router's that sets them, else the app's.
 An HTTP route given them is refused when the route, router or app is set up, with `RouteError::WebSocketOriginsOnHttpRoute`.
 

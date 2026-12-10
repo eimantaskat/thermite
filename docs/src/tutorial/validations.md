@@ -137,6 +137,22 @@ A set counts each item once, after its items are validated, so `["a", "a"]` is o
 
 The default is checked against the limits too, and a default outside them makes `app()` return an error, where Pydantic only checks a default when asked to.
 
+### Passwords
+
+`password` marks a string field as one, beside its limits:
+
+```rust
+{{#include ../../../docs_src/src/bin/validations.rs:password}}
+```
+
+The docs show the field with `"format": "password"`, so Swagger UI hides what is typed, and an error echoes it as `"**********"`, so a password sent with a mistake doesn't end up in a client's logs:
+
+```json
+{"detail": [{"type": "string_too_short", "loc": ["body", "password"], "msg": "String should have at least 8 characters", "input": "**********", "ctx": {"min_length": 8}}]}
+```
+
+It is checked as any other string; on a field that isn't a string, such as an `i64`, `app()` returns a `RouteError::InvalidConstraint`.
+
 `cargo run -p docs_src --bin validations` runs this page's app.
 
 ## Where a limit doesn't fit

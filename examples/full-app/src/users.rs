@@ -7,7 +7,6 @@ use crate::error::AppError;
 use crate::password;
 
 #[derive(Clone, Serialize, Model, sqlx::FromRow)]
-#[model(unknown_fields = "ignore")]
 pub struct User {
     id: i64,
     email: String,

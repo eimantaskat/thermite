@@ -7,7 +7,7 @@ error[E0277]: `fn(i64) -> impl Future<Output = std::string::String> {count}` can
   |          ^^^^^ not a handler
   |
   = help: the trait `Handler<_>` is not implemented for fn item `fn(i64) -> impl Future<Output = std::string::String> {count}`
-  = note: a handler is an async fn whose arguments implement `FromRequest` and whose output implements `IntoResponse`
+  = note: a handler is an async fn whose arguments implement `FromRequest`, whose output implements `IntoResponse`, and whose future is `Send`
   = note: a `Json<T>` output also needs `T: ToSchema`, which `#[derive(Model)]` provides
 note: required by a bound in `Route::new`
  --> src/route.rs

@@ -63,7 +63,6 @@ impl Dependency for VerifiedKey {
 
 // ANCHOR: app
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct User {
     username: String,
 }

@@ -19,10 +19,6 @@ const OPTION_DEFAULTS_TO_NONE: &str = "an `Option` field already defaults to `No
      `default = value` gives it another default, which a missing field takes while `null` \
      stays `None`";
 
-pub(crate) const CHOOSE_UNKNOWN_FIELDS: &str = "a model refuses or accepts fields it does not \
-     have: add `#[serde(deny_unknown_fields)]` to refuse them, or \
-     `#[model(unknown_fields = \"ignore\")]` to accept them";
-
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let container = serde_attributes::container(&input.attrs)?;
     let named = match &input.data {
@@ -47,7 +43,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         .map(|field| declare(field, &container))
         .collect::<syn::Result<Vec<_>>>()?;
     let model = model_attributes::container(&input.attrs)?;
-    let unknown_fields = unknown_fields(input, &container, &model)?;
+    let unknown_fields = unknown_fields(&container, &model)?;
     // a bound on each type parameter, as serde does, so private field types stay out of the impl
     let mut generics = input.generics.clone();
     for parameter in generics.type_params_mut() {
@@ -66,9 +62,8 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-// serde and validation agree on each struct, so a body serde decodes needs no validation for unknown fields
+// serde and validation agree on each struct, so a body serde decodes needs no validation for unknown fields; one choosing neither may only be sent or read where they are never refused
 fn unknown_fields(
-    input: &DeriveInput,
     serde: &SerdeContainer,
     model: &ModelContainer,
 ) -> syn::Result<Option<TokenStream>> {
@@ -83,7 +78,11 @@ fn unknown_fields(
             span,
             "`unknown_fields = \"ignore\"` contradicts `#[serde(deny_unknown_fields)]`",
         )),
-        (false, None) => Err(Error::new(input.ident.span(), CHOOSE_UNKNOWN_FIELDS)),
+        (false, None) => Ok(Some(quote! {
+            fn unknown_fields() -> ::thermite::UnknownFields {
+                ::thermite::UnknownFields::NotChosen
+            }
+        })),
     }
 }
 
@@ -129,8 +128,11 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
         let (method, value) = (&constraint.method, &constraint.value);
         quote!(.#method(#value))
     });
-    let schema =
+    let mut schema =
         quote_spanned!(schema_type.span()=> <#schema_type as ::thermite::ToSchema>::schema());
+    if model.password {
+        schema.extend(quote!(.into_password()));
+    }
     Ok(quote!(::thermite::Field::new(#name, #schema #(#constraints)*) #presence))
 }
 
@@ -245,12 +247,24 @@ mod tests {
     }
 
     #[test]
-    fn a_struct_must_refuse_or_accept_unknown_fields() {
+    fn a_struct_choosing_neither_leaves_unknown_fields_not_chosen() {
         let neither = parse_quote! {
-            struct Login {
-                username: String,
+            struct Item {
+                name: String,
             }
         };
+        let not_chosen = "fn unknown_fields () -> :: thermite :: UnknownFields { \
+             :: thermite :: UnknownFields :: NotChosen }";
+
+        assert!(
+            expanded(&neither).contains(not_chosen),
+            "{}",
+            expanded(&neither)
+        );
+    }
+
+    #[test]
+    fn a_struct_cannot_both_refuse_and_ignore_unknown_fields() {
         let both = parse_quote! {
             #[serde(deny_unknown_fields)]
             #[model(unknown_fields = "ignore")]
@@ -259,7 +273,6 @@ mod tests {
             }
         };
 
-        assert_eq!(error(&neither), CHOOSE_UNKNOWN_FIELDS);
         assert_eq!(
             error(&both),
             "`unknown_fields = \"ignore\"` contradicts `#[serde(deny_unknown_fields)]`"
@@ -407,6 +420,36 @@ mod tests {
         assert!(
             expanded.contains(
                 "< i64 as :: thermite :: ToSchema > :: schema () . greater_than_or_equal (1i64)) . optional () . with_default (5)"
+            ),
+            "{expanded}"
+        );
+    }
+
+    #[test]
+    fn marks_a_password_field_before_its_constraints_inside_an_option() {
+        let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct Login {
+                #[model(min_length = 8, password)]
+                password: String,
+                #[model(password)]
+                client_secret: Option<String>,
+            }
+        };
+
+        let expanded = expanded(&input);
+
+        assert!(
+            expanded.contains(
+                "Field :: new (\"password\" , < String as :: thermite :: ToSchema > :: schema () \
+                 . into_password () . min_length (8))"
+            ),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains(
+                "Field :: new (\"client_secret\" , < String as :: thermite :: ToSchema > :: schema () \
+                 . into_password ()) . optional ()"
             ),
             "{expanded}"
         );

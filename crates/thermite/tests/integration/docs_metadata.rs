@@ -6,7 +6,7 @@ use thermite::http::header::CONTENT_TYPE;
 use thermite::websocket;
 use thermite::{
     App, Contact, ExternalDocs, Json, License, Method, Model, Route, Router, Tag, TestClient,
-    Value, get, post, routes,
+    Value, delete, get, post, routes,
 };
 #[cfg(feature = "docs-ui")]
 use thermite::{DocsPaths, StatusCode};
@@ -34,6 +34,15 @@ async fn create_item() -> Json<Item> {
         name: "Foo".to_owned(),
     })
 }
+
+/**
+ * Delete an item.
+ *
+ * - **name**: the item's name
+ *     - as it was created
+ */
+#[delete("/items")]
+async fn delete_item() {}
 
 /// Kept for rustdoc
 #[get(
@@ -140,6 +149,17 @@ async fn describes_a_route_with_its_doc_comment_and_response_description() -> Te
     assert_eq!(
         operation["responses"]["201"]["description"],
         "The created item"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn describes_a_route_with_its_block_doc_comment_without_its_stars() -> TestResult {
+    let openapi = openapi(app().routes(routes![delete_item])?).await?;
+
+    assert_eq!(
+        openapi["paths"]["/items"]["delete"]["description"],
+        "Delete an item.\n\n- **name**: the item's name\n    - as it was created"
     );
     Ok(())
 }

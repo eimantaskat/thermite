@@ -24,7 +24,6 @@ struct PageQuery {
 }
 
 #[derive(Clone, Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Pagination {
     skip: i64,
     limit: i64,
@@ -99,7 +98,6 @@ impl Dependency for TermOrCookie {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Searched {
     q_or_cookie: Option<String>,
 }

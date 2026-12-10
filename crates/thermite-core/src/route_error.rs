@@ -8,7 +8,7 @@ use http::{Method, StatusCode};
 
 use crate::description::ParameterLocation;
 #[cfg(feature = "websocket")]
-use crate::websocket::WebSocketSetting;
+use crate::websocket::{InvalidOrigin, WebSocketSetting};
 
 /// Why a route, router or mount could not be added.
 ///
@@ -207,6 +207,23 @@ pub enum RouteError {
         /// What is wrong, naming the constraint and the field holding it.
         reason: String,
     },
+    /// A model read from a body, a form or a query, or one inside it, that doesn't say what it does with fields it doesn't have.
+    ///
+    /// Such fields are refused or dropped only by a choice written down, so a model read where a
+    /// client can send them makes the choice; one only sent, or read from the path, headers or
+    /// cookies, need not.
+    #[error(
+        "{location} of `{path}` reads {}, which must choose whether fields it doesn't have are refused or ignored",
+        described_model(model.as_deref())
+    )]
+    UnknownFieldsNotChosen {
+        /// The route's path, prefix included.
+        path: String,
+        /// Where the model is read.
+        location: SchemaLocation,
+        /// The model's name, or `None` for an object without one.
+        model: Option<String>,
+    },
     /// A reference to a model that no schema of the route defines.
     #[error("{location} of `{path}` refers to the model `{name}` outside any model of that name")]
     UnresolvedReference {
@@ -267,6 +284,15 @@ pub enum RouteError {
         method: Method,
         /// The route's path, prefix included.
         path: String,
+    },
+    /// WebSocket origins that could not be built, such as one listed with a path, given to a route, a router or the app.
+    #[cfg(feature = "websocket")]
+    #[error("invalid WebSocket origins{}: {error}", for_route(path.as_deref()))]
+    InvalidWebSocketOrigin {
+        /// The route given them, prefix included, or `None` when they were set for every route.
+        path: Option<String>,
+        /// Why the origins could not be built.
+        error: InvalidOrigin,
     },
     /// A WebSocket timeout outside the range it takes, given to a route, a router or the app.
     #[cfg(feature = "websocket")]
@@ -417,6 +443,13 @@ impl fmt::Display for SchemaLocation {
             Self::Response(status) => write!(formatter, "response {}", status.as_str()),
         }
     }
+}
+
+fn described_model(model: Option<&str>) -> String {
+    model.map_or_else(
+        || "an unnamed object".to_owned(),
+        |model| format!("the model `{model}`"),
+    )
 }
 
 #[cfg(feature = "websocket")]

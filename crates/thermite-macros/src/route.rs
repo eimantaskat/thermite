@@ -1,8 +1,9 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use syn::{Attribute, Error, Expr, ExprLit, ItemFn, Lit, Meta, MetaNameValue};
+use syn::{Attribute, Error, ItemFn};
 
 use crate::attributes_named;
+use crate::doc_comment::doc_comment;
 use crate::route_arguments::{DocsSettings, LimitSettings, RouteArguments};
 
 #[derive(Debug, Clone, Copy)]
@@ -165,37 +166,6 @@ fn docs_settings(settings: &DocsSettings, attributes: &[Attribute]) -> TokenStre
         calls.extend(quote!(.excluded_from_schema()));
     }
     calls
-}
-
-// the text of the `///` lines, unindented as rustdoc does, without the blank lines around it
-fn doc_comment(attributes: &[Attribute]) -> Option<String> {
-    let texts: Vec<String> = attributes_named(attributes, "doc")
-        .filter_map(|attribute| match &attribute.meta {
-            Meta::NameValue(MetaNameValue {
-                value:
-                    Expr::Lit(ExprLit {
-                        lit: Lit::Str(text),
-                        ..
-                    }),
-                ..
-            }) => Some(text.value()),
-            _ => None,
-        })
-        .collect();
-    // split rather than lines, so the empty text of a blank `///` line stays a line
-    let lines: Vec<&str> = texts.iter().flat_map(|text| text.split('\n')).collect();
-    let indent = |line: &str| line.len() - line.trim_start().len();
-    let common = lines
-        .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| indent(line))
-        .min()?;
-    let unindented: Vec<&str> = lines
-        .iter()
-        .map(|line| line.get(common..).unwrap_or_else(|| line.trim_start()))
-        .skip_while(|line| line.trim().is_empty())
-        .collect();
-    Some(unindented.join("\n").trim_end().to_owned())
 }
 
 // the handler with the dependencies and scopes of its route

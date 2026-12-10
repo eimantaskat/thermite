@@ -7,7 +7,7 @@ error[E0277]: `fn(Option<Depends<Session>>) -> impl Future<Output = ()> {read_it
    |                        required by a bound introduced by this call
    |
    = help: the trait `Handler<_>` is not implemented for fn item `fn(Option<Depends<Session>>) -> impl Future<Output = ()> {read_items}`
-   = note: a handler is an async fn whose arguments implement `FromRequest` and whose output implements `IntoResponse`
+   = note: a handler is an async fn whose arguments implement `FromRequest`, whose output implements `IntoResponse`, and whose future is `Send`
    = note: a `Json<T>` output also needs `T: ToSchema`, which `#[derive(Model)]` provides
 note: required by a bound in `App::get`
   --> src/method_routes.rs

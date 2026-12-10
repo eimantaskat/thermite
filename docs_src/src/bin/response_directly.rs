@@ -29,7 +29,6 @@ async fn get_legacy_data() -> Response {
 
 // ANCHOR: headers
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

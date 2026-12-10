@@ -17,7 +17,6 @@ struct Upload {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Uploaded {
     filename: String,
     content_type: Option<String>,
@@ -51,7 +50,6 @@ struct Report {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Received {
     title: String,
     attachments: Vec<Uploaded>,

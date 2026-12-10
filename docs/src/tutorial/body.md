@@ -23,8 +23,8 @@ class Item(BaseModel):
 `#[model(default = 5)]` on an `Option<i64>` field is Pydantic's `x: int | None = 5`: a missing field takes the default, while `null` is `None`, and the docs show the field as an `anyOf` of its type and `null`, with its `default`.
 
 `#[serde(deny_unknown_fields)]` refuses a field the model doesn't have, like Pydantic's `extra="forbid"`.
-Every model says what it does with such fields: this attribute refuses them, and `#[model(unknown_fields = "ignore")]` drops them, Pydantic's default.
-A model that says neither doesn't compile.
+Every model read from a body, a form or a query says what it does with such fields: this attribute refuses them, and `#[model(unknown_fields = "ignore")]` drops them.
+A model that says neither, even one inside another, makes adding a route that reads it fail with `RouteError::UnknownFieldsNotChosen`; a model only ever sent needs neither.
 Refusing is the closed choice, so a misspelt field answers 422 instead of being dropped without a word, and serde refuses the field too, so the body is still read straight into the struct.
 
 The handler asks for it wrapped in `Json`:

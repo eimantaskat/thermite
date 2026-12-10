@@ -6,7 +6,7 @@ use serde::de::value::MapDeserializer;
 use serde::de::{self, DeserializeOwned, Deserializer, Visitor};
 use serde::forward_to_deserialize_any;
 use thermite_core::{
-    Arguments, Field, Parameter, ParameterLocation, Request, RouteDescription, UnknownFields, Value,
+    Arguments, Field, Parameter, ParameterLocation, Request, RouteDescription, Value,
 };
 
 use crate::extract::FromRequest;
@@ -66,7 +66,9 @@ parameter_extractors!(
     ///
     /// A field that is an `Option` is optional, and `#[model(default = ...)]` gives a default.
     /// A model with `#[serde(deny_unknown_fields)]` refuses a query parameter nothing the route
-    /// reads declares, as [`RouteDescription::forbid_unknown_query_parameters`] describes.
+    /// reads declares, as [`RouteDescription::forbid_unknown_query_parameters`] describes, and
+    /// one with `#[model(unknown_fields = "ignore")]` drops it; a model with neither makes adding
+    /// the route fail with [`RouteError::UnknownFieldsNotChosen`](crate::RouteError::UnknownFieldsNotChosen).
     ///
     /// ```
     /// use serde::Deserialize;
@@ -89,13 +91,15 @@ parameter_extractors!(
     /// The extractor of header parameters, a model whose fields are the headers.
     ///
     /// As in FastAPI, an underscore in a field's name reads a hyphen, so `user_agent` reads
-    /// `User-Agent`, and names match without regard to case. The model takes
-    /// `#[model(unknown_fields = "ignore")]`, since requests carry headers no route declares.
+    /// `User-Agent`, and names match without regard to case. Headers the model doesn't have are
+    /// dropped, since requests carry many no route declares, so the model needs no
+    /// `#[model(unknown_fields = "ignore")]`, and one forbidding them stops the app starting.
     Header,
     /// The extractor of cookie parameters, a model whose fields are the cookies.
     ///
-    /// The model takes `#[model(unknown_fields = "ignore")]`, since browsers send cookies no
-    /// route declares.
+    /// Cookies the model doesn't have are dropped, since browsers send many no route declares,
+    /// so the model needs no `#[model(unknown_fields = "ignore")]`, and one forbidding them stops
+    /// the app starting.
     Cookie
 );
 
@@ -117,8 +121,8 @@ fn describe_fields<T: Model>(
             let name = name_in_request(location, field.name()).into_owned();
             description.parameter(Parameter::new(location, field.with_name(name)))
         });
-    if location == ParameterLocation::Query && T::unknown_fields() != UnknownFields::Ignore {
-        description.forbid_unknown_query_parameters()
+    if location == ParameterLocation::Query {
+        description.query_model(T::name(), T::unknown_fields())
     } else {
         description
     }

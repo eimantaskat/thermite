@@ -16,7 +16,6 @@ struct Login {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Welcome {
     username: String,
     remember: bool,

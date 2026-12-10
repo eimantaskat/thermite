@@ -65,7 +65,6 @@ impl Dependency for VerifiedKey {
 
 // ANCHOR: route
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Item {
     item: String,
 }

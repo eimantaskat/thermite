@@ -13,7 +13,6 @@ struct ItemPath {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Item {
     item_id: i64,
 }
@@ -32,7 +31,6 @@ struct UserPath {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct User {
     user_id: String,
 }
@@ -66,7 +64,6 @@ struct ModelPath {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct ModelMessage {
     model_name: ModelName,
     message: String,
