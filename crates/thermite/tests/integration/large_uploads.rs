@@ -56,6 +56,15 @@ impl UploadDirectory {
     fn file_count(&self) -> usize {
         std::fs::read_dir(&self.0).map_or(0, Iterator::count)
     }
+
+    // a refused file can outlive the answer for a moment, while a write on a blocking thread still holds it and Windows deletes it only once closed
+    async fn file_count_once_closed(&self) -> usize {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while self.file_count() > 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.file_count()
+    }
 }
 
 impl Drop for UploadDirectory {
@@ -162,7 +171,7 @@ async fn a_file_is_refused_one_byte_past_its_limit_while_it_arrives() -> TestRes
         past_limit.json::<Value>()?,
         json!({"detail": "File exceeded maximum size of 4096KB."})
     );
-    assert_eq!(directory.file_count(), 0);
+    assert_eq!(directory.file_count_once_closed().await, 0);
     client.stop().await;
     Ok(())
 }
@@ -300,7 +309,7 @@ async fn an_upload_past_the_disk_limit_answers_503() -> TestResult {
         json!({"detail": "Service Unavailable"})
     );
     assert_eq!(large.json::<Value>()?["intact"], true);
-    assert_eq!(directory.file_count(), 0);
+    assert_eq!(directory.file_count_once_closed().await, 0);
     client.stop().await;
     unlimited.stop().await;
     Ok(())
@@ -452,7 +461,7 @@ async fn the_test_client_answers_a_form_read_as_it_arrives_as_the_server_does() 
     }
     client.stop().await;
     server.stop().await?;
-    assert_eq!(directory.file_count(), 0);
+    assert_eq!(directory.file_count_once_closed().await, 0);
     Ok(())
 }
 
@@ -612,5 +621,73 @@ async fn a_form_read_as_it_arrives_is_answered_without_a_request_timeout() -> Te
     server.stop().await?;
 
     assert_eq!(text, "slow");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_read_as_it_arrives_answers_400_when_the_client_closes_its_side_before_it_ends()
+-> TestResult {
+    let server = RunningServer::start(App::new().post("/note", note)?).await?;
+    let address = server.url("").trim_start_matches("http://").to_owned();
+    let mut stream = TcpStream::connect(address).await?;
+    let body = note_body();
+    let head = format!(
+        "POST /note HTTP/1.1\r\nHost: localhost\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
+        content_type(),
+        body.len()
+    );
+
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(&body[..20]).await?;
+    stream.shutdown().await?;
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response)).await??;
+    server.stop().await?;
+
+    let response = String::from_utf8_lossy(&response);
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_test_client_times_a_form_read_as_it_arrives_from_its_end_as_the_server_does()
+-> TestResult {
+    let timeout = Duration::from_millis(100);
+    // the form is read only after this, as it is only once it has all arrived from a slow client
+    let app = || {
+        App::new()
+            .middleware(move |request: Request, next: Next| async move {
+                tokio::time::sleep(timeout * 2).await;
+                next.run(request).await
+            })
+            .post("/note", note)
+    };
+    let server = RunningServer::start_with(app()?, |server: Server| {
+        server.with_request_timeout(timeout)
+    })
+    .await?;
+    let client = TestClient::start(app()?)
+        .await?
+        .with_request_timeout(timeout)?;
+    let body = note_body();
+    let pieces: Vec<&[u8]> = body.chunks(body.len() / 4 + 1).collect();
+
+    let over_the_wire = send_slowly(&server, &pieces, timeout / 2).await?;
+    let in_process = client
+        .post("/note")
+        .header(CONTENT_TYPE, content_type())
+        .body(body.clone())
+        .send()
+        .await?;
+    server.stop().await?;
+    client.stop().await;
+
+    assert!(
+        over_the_wire.starts_with("HTTP/1.1 200 OK"),
+        "{over_the_wire}"
+    );
+    assert!(over_the_wire.ends_with("slow"), "{over_the_wire}");
+    assert_eq!(in_process.status(), StatusCode::OK);
+    assert_eq!(in_process.text()?, "slow");
     Ok(())
 }

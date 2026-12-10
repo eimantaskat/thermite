@@ -1,5 +1,6 @@
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::Stream;
@@ -9,6 +10,7 @@ use crate::background::{Task, run_in_order};
 use crate::body::{Body, BoxError};
 use crate::server::panic::{poll_catching_panics, run_catching_panics};
 use crate::server::response_body::warn_skipped_tasks;
+use crate::server::tasks::within_timeout;
 
 // a response body that runs the background tasks once it has been read, as the server runs them once it has sent it
 pub(super) struct Streamed {
@@ -19,11 +21,19 @@ pub(super) struct Streamed {
 }
 
 impl Streamed {
-    pub(super) fn new(body: Body, tasks: Vec<Task>, panics: Panics) -> Self {
+    pub(super) fn new(
+        body: Body,
+        tasks: Vec<Task>,
+        timeout: Option<Duration>,
+        panics: Panics,
+    ) -> Self {
         let tasks: Option<Task> = match (tasks.is_empty(), panics) {
             (true, _) => None,
-            (false, Panics::Reach) => Some(Box::pin(run_in_order(tasks))),
-            (false, Panics::Answer500) => Some(Box::pin(run_catching_panics(tasks))),
+            (false, Panics::Reach) => Some(Box::pin(within_timeout(run_in_order(tasks), timeout))),
+            (false, Panics::Answer500) => Some(Box::pin(within_timeout(
+                run_catching_panics(tasks),
+                timeout,
+            ))),
         };
         Self {
             body: Some(body),

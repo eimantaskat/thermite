@@ -21,6 +21,7 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_head_size_limit(bytes)` | 64 KiB | A request whose request line and headers are larger is answered with a 431 |
 | `with_header_read_timeout(duration)` | 30 s | A connection that takes longer to send a request's headers is closed |
 | `with_keep_alive_timeout(duration)` | 5 s | A keep-alive connection that waits longer for its next request is closed |
+| `with_write_timeout(duration)` | 30 s | A connection whose client takes none of its response for longer is closed |
 | `with_body_limit(bytes)` | 2 MiB | A request whose body is larger is answered with a 413 before the app sees it, unless its route sets [its own](../tutorial/request-files.md#size-limit) |
 | `with_body_read_timeout(duration)` | 30 s | A request whose body takes longer to arrive is answered with a 408 |
 | `with_request_timeout(duration)` | 60 s | An app that takes longer to answer is stopped, and the client gets a 503 |
@@ -44,6 +45,11 @@ The header read timeout runs from when a connection opens until its first reques
 The wait between requests on a keep-alive connection is the keep-alive timeout's, 5 seconds as in uvicorn.
 A gateway that keeps a pool of connections to the app needs a keep-alive timeout longer than its own idle timeout, or it may send a request on a connection as the app closes it, as [HTTPS](../deployment/https.md#idle-connections) explains.
 Neither runs once a connection has become a WebSocket, which has [pings and an idle timeout](websockets.md#message-size-pings-and-idle-clients) of its own.
+
+The write timeout counts how long a response waits for the client to take any of it, from a write its connection can't take until the client takes some.
+A client that stops reading has its connection closed, the response cut short; the access log shows `complete=false` unless the whole response had already gone into the connection's buffers, which it can't tell from one the client read.
+It counts the time without progress rather than the whole response, so a large download read at any pace isn't cut; a client that keeps taking a little at a time is bounded only by the connection limit.
+A WebSocket isn't timed by it, since its pings drop a client that doesn't take a message.
 
 Each timeout takes at most 365 days, and all but the shutdown's take more than zero, which would refuse every request; a timeout outside that makes `serve` return `ServerError::TimeoutOutOfRange` before the app starts, rather than be read as no timeout.
 
@@ -88,7 +94,7 @@ The background task timeout gives a response's tasks 5 minutes in all.
 Past it the task running is dropped, as a request is past the request timeout, and those after it are skipped, with a warning in the log, as after a task that panics.
 Work that takes longer belongs in a job queue rather than in a background task.
 
-Under `TestClient`, a response's tasks run before `send` returns, so neither applies.
+Under `TestClient`, each request is answered as if on a connection of its own and its response's tasks run before `send` returns, so the limit never makes a request wait; the timeout holds, set with `TestClient::with_background_task_timeout`.
 
 ## Stopping gracefully
 
@@ -102,6 +108,10 @@ Under `TestClient`, a response's tasks run before `send` returns, so neither app
 A graceful shutdown stops accepting connections and closes WebSockets with 1012 (with the `websocket` feature), lets every request in progress finish and runs the background tasks that are left, and then stops the app's [resources](events.md).
 What hasn't finished when the shutdown timeout passes is dropped.
 The function is called a second time while shutting down, so a second Ctrl+C skips what is left of it, as in uvicorn.
+
+The function is first called before the app's [resources](events.md) start, so a Ctrl+C while they start stops the server before it serves anything.
+The startup is let finish, within the shutdown timeout, so the resources it started are stopped again; a second Ctrl+C, or the timeout passing, drops it instead, and resources that had started are then dropped without their stop running.
+A startup that fails meanwhile still makes `serve_with_shutdown` return `ServerError::Startup`.
 
 `tokio::signal::ctrl_c`, which needs tokio's `signal` feature, fails only when the program can't listen for the signal; it then waits forever with `pending()`, since ending would stop the server at once.
 In a container, `docker stop` sends `SIGTERM` rather than Ctrl+C's `SIGINT`; `tokio::signal::unix::signal(SignalKind::terminate())` waits for it on Linux.
@@ -141,7 +151,7 @@ The server logs one event for each request once it is done with: the client's ad
 `duration_ms` runs from when the request was read until the response's last chunk was handed to the connection, in milliseconds to the microsecond; a streamed response is timed to its end, since its head says nothing about how long it ran.
 `complete` is `true` once the whole response was handed to the connection, which doesn't mean the client received it: the last bytes may still be in the buffers between them.
 It is `false` when the response was cut short, by a client that left, a stream that failed or a shutdown that ran out of time, and the status is then the one already sent.
-A request cut off before its response was ready, by a client that left while the handler ran or a shutdown that ran out of time, is logged with `complete=false` and no `status` field.
+A request cut off before its response was ready, by a client that left while its body was read or the handler ran, or a shutdown that ran out of time, is logged with `complete=false` and no `status` field; nothing is sent to a client that resets the connection before its body is in. A client that closes its side normally before its body is complete sent a malformed request, which is answered and logged 400.
 It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under the target `thermite::access`, and stays silent until the program installs a subscriber, such as `tracing_subscriber::fmt::init()` from the [`tracing-subscriber`](https://crates.io/crates/tracing-subscriber) crate.
 
 ## What is missing
@@ -156,7 +166,7 @@ It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under t
 {{#include ../../../docs_src/src/bin/server_settings.rs:test}}
 ```
 
-`TestClient::with_body_limit` can test the limit alone, but the timeouts and the shutdown need a real server, here on port `0`, with [`reqwest`](https://crates.io/crates/reqwest) as a dev-dependency for the client.
+`TestClient::with_body_limit` can test the limit alone, and `TestClient::with_request_timeout` the request timeout, but the other timeouts and the shutdown need a real server, here on port `0`, with [`reqwest`](https://crates.io/crates/reqwest) as a dev-dependency for the client.
 `tokio::spawn` runs the server in the background, and `Notify`, from tokio's `sync` feature, is a signal one task sends another.
 
 The test adds a middleware that tells it when a request reaches the app, so it asks the server to stop only once `/slow` is running, however slow the machine.

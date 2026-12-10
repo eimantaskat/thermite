@@ -14,7 +14,12 @@ use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use http::header::CONTENT_LENGTH;
 use http::{HeaderValue, StatusCode};
-use thermite_core::{Body, BoxError, Request, Response, Server};
+#[cfg(feature = "multipart")]
+use thermite_core::{Arguments, RouteDescription, Router, Schema};
+use thermite_core::{
+    BackgroundTasks, Body, BodyReading, BoxError, Request, RequestHandler, Response, Server,
+    attach_background_tasks,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
@@ -621,5 +626,117 @@ async fn logs_a_unix_socket_peer_as_unix() -> TestResult {
         .map(|fields| fields["client"].as_str())
         .collect();
     assert_eq!(clients, ["unix"]);
+    Ok(())
+}
+
+// /task answers with a task that holds the connection's only task place until `release`; anything else reaches `handler`
+async fn reset_while_waiting_for_a_task_place(
+    handler: impl RequestHandler,
+    waiting: &[u8],
+) -> Result<Vec<Fields>, Box<dyn Error>> {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0")
+        .await?
+        .with_background_task_limit(1);
+    let address = server.local_address()?;
+    let release = Arc::new(Notify::new());
+    let task = tokio::spawn(server.serve(HoldingTheTaskPlace {
+        release: Arc::clone(&release),
+        handler: Arc::new(handler),
+    }));
+
+    let mut stream = TcpStream::connect(address).await?;
+    // sent together, so the second head is in the server's buffer once the first is answered, and is read though the connection is reset
+    let requests = [b"GET /task HTTP/1.1\r\nhost: x\r\n\r\n".as_slice(), waiting].concat();
+    stream.write_all(&requests).await?;
+    tokio::time::timeout(TEST_TIMEOUT, read_until(&mut stream, b"\r\n\r\nok")).await??;
+    stream.set_zero_linger()?;
+    drop(stream);
+    release.notify_one();
+    let recorded = events.wait_for(2).await?;
+    task.abort();
+    Ok(recorded)
+}
+
+struct HoldingTheTaskPlace<Handler> {
+    release: Arc<Notify>,
+    handler: Arc<Handler>,
+}
+
+impl<Handler: RequestHandler> RequestHandler for HoldingTheTaskPlace<Handler> {
+    fn call(
+        self: &Arc<Self>,
+        request: Request,
+    ) -> impl std::future::Future<Output = Response> + Send + 'static {
+        let release = Arc::clone(&self.release);
+        let answering = (request.uri().path() != "/task").then(|| self.handler.call(request));
+        async move {
+            if let Some(answering) = answering {
+                return answering.await;
+            }
+            let tasks = BackgroundTasks::new();
+            tasks.add(async move { release.notified().await });
+            let mut response = Response::new(Body::from("ok"));
+            attach_background_tasks(&mut response, tasks);
+            response
+        }
+    }
+
+    fn body_reading(&self, head: &http::request::Parts) -> BodyReading {
+        self.handler.body_reading(head)
+    }
+
+    fn startup(
+        &self,
+    ) -> impl std::future::Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send {
+        self.handler.startup()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_client_that_resets_while_its_request_waits_for_a_task_place_without_a_status()
+-> TestResult {
+    let recorded = reset_while_waiting_for_a_task_place(
+        |_request: Request| ready(Response::default()),
+        b"POST /upload HTTP/1.1\r\nhost: x\r\ncontent-length: 10\r\n\r\nabc",
+    )
+    .await?;
+
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [
+            ["/task", "200", "true"].map(String::from),
+            ["/upload", "", "false"].map(String::from),
+        ]
+    );
+    Ok(())
+}
+
+#[cfg(feature = "multipart")]
+#[tokio::test(flavor = "current_thread")]
+async fn logs_a_client_that_resets_during_a_form_read_as_it_arrives_without_a_status() -> TestResult
+{
+    let mut router = Router::new();
+    router.route(
+        RouteDescription::new(http::Method::POST, "/note").form_body(Schema::object([
+            thermite_core::Field::new("title", Schema::string()),
+        ])),
+        |_request: Request, _arguments: Arguments| ready(Response::default()),
+    )?;
+
+    let recorded = reset_while_waiting_for_a_task_place(
+        router,
+        b"POST /note HTTP/1.1\r\nhost: x\r\ncontent-type: multipart/form-data; boundary=b\r\ncontent-length: 100\r\n\r\n--b\r\n",
+    )
+    .await?;
+
+    assert_eq!(
+        shown(&recorded, ["path", "status", "complete"]),
+        [
+            ["/task", "200", "true"].map(String::from),
+            ["/note", "", "false"].map(String::from),
+        ]
+    );
     Ok(())
 }

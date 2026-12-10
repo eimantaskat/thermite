@@ -102,6 +102,25 @@ async fn returns_400_when_the_request_body_ends_early() -> TestResult {
 }
 
 #[tokio::test]
+async fn returns_400_when_the_request_body_is_malformed() -> TestResult {
+    let server =
+        RunningServer::start(|_request: Request| async { text_response(StatusCode::OK, "") })
+            .await?;
+
+    let response = send_raw(
+        server.address,
+        b"POST / HTTP/1.1\r\nhost: localhost\r\ntransfer-encoding: chunked\r\n\r\nzz\r\n",
+    )
+    .await?;
+
+    assert!(
+        response.starts_with("HTTP/1.1 400"),
+        "unexpected response: {response}"
+    );
+    server.stop().await
+}
+
+#[tokio::test]
 async fn returns_400_when_the_request_is_not_http() -> TestResult {
     let server =
         RunningServer::start(|_request: Request| async { text_response(StatusCode::OK, "") })
@@ -432,6 +451,7 @@ fn with_timeout(setting: ServerSetting, timeout: Duration) -> impl FnOnce(Server
         ServerSetting::KeepAliveTimeout => server.with_keep_alive_timeout(timeout),
         ServerSetting::BodyReadTimeout => server.with_body_read_timeout(timeout),
         ServerSetting::RequestTimeout => server.with_request_timeout(timeout),
+        ServerSetting::WriteTimeout => server.with_write_timeout(timeout),
         ServerSetting::BackgroundTaskTimeout => server.with_background_task_timeout(timeout),
         ServerSetting::LingerTimeout => server.with_linger_timeout(timeout),
         _ => server.with_shutdown_timeout(timeout),
@@ -439,20 +459,22 @@ fn with_timeout(setting: ServerSetting, timeout: Duration) -> impl FnOnce(Server
 }
 
 // each refuses zero, which would refuse every request, drop every task or never linger
-const REQUEST_TIMEOUTS: [ServerSetting; 6] = [
+const REQUEST_TIMEOUTS: [ServerSetting; 7] = [
     ServerSetting::HeaderReadTimeout,
     ServerSetting::KeepAliveTimeout,
     ServerSetting::BodyReadTimeout,
     ServerSetting::RequestTimeout,
+    ServerSetting::WriteTimeout,
     ServerSetting::BackgroundTaskTimeout,
     ServerSetting::LingerTimeout,
 ];
 
-const TIMEOUTS: [ServerSetting; 7] = [
+const TIMEOUTS: [ServerSetting; 8] = [
     ServerSetting::HeaderReadTimeout,
     ServerSetting::KeepAliveTimeout,
     ServerSetting::BodyReadTimeout,
     ServerSetting::RequestTimeout,
+    ServerSetting::WriteTimeout,
     ServerSetting::BackgroundTaskTimeout,
     ServerSetting::LingerTimeout,
     ServerSetting::ShutdownTimeout,

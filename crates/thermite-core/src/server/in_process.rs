@@ -1,13 +1,19 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
 use http::uri::{Parts, PathAndQuery, Scheme as UriScheme};
 use http::{HeaderValue, Method, Uri};
 
-use super::ServerError;
 use super::panic::call_catching_panics;
-use super::settings::DEFAULT_BODY_LIMIT;
+#[cfg(feature = "multipart")]
+use super::settings::DEFAULT_BODY_READ_TIMEOUT;
+use super::settings::{
+    DEFAULT_BACKGROUND_TASK_TIMEOUT, DEFAULT_BODY_LIMIT, DEFAULT_REQUEST_TIMEOUT,
+    SHORTEST_REQUEST_TIMEOUT, check_timeout,
+};
+use super::{ServerError, ServerSetting, timed_out};
 use crate::background::take_background_tasks;
 use crate::body::{Body, BodyError};
 use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath, Scheme};
@@ -16,6 +22,8 @@ use crate::request_body::BodyRefusal;
 #[cfg(feature = "multipart")]
 use crate::request_body::{BodyChunks, UnreadBody};
 use crate::response::{allows_body, body_refused};
+#[cfg(feature = "multipart")]
+use tokio::time::Instant;
 
 mod streamed;
 #[cfg(feature = "websocket")]
@@ -32,10 +40,17 @@ const CHUNK_SIZE: usize = 8 * 1024;
 /// Answers requests as the [`Server`](crate::Server) does, without a socket, so tests can call a handler directly.
 ///
 /// Like FastAPI's `TestClient`, a panic in the handler reaches the test by default.
+///
+/// Each request is answered as if it came on a connection of its own, and the response's
+/// background tasks run before the body ends, so the server's background task limit never
+/// makes a request wait here. The request timeout and the background task timeout hold as on
+/// the server.
 #[derive(Debug)]
 pub struct InProcessServer<Handler> {
     handler: Arc<Handler>,
     body_limit: usize,
+    request_timeout: Option<Duration>,
+    background_task_timeout: Option<Duration>,
     panics: Panics,
     root_path: Option<RootPath>,
 }
@@ -58,6 +73,8 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         Ok(Self {
             handler: Arc::new(handler),
             body_limit: DEFAULT_BODY_LIMIT,
+            request_timeout: Some(DEFAULT_REQUEST_TIMEOUT),
+            background_task_timeout: Some(DEFAULT_BACKGROUND_TASK_TIMEOUT),
             panics: Panics::Reach,
             root_path: None,
         })
@@ -68,6 +85,39 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
         self
+    }
+
+    /// How long the app may take to answer, until its response's head is ready, 60 seconds by default, as [`Server::with_request_timeout`](crate::Server::with_request_timeout) sets it.
+    ///
+    /// A slower answer is dropped and replaced by 503 `{"detail":"Service Unavailable"}`.
+    /// `None` turns it off.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::TimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    pub fn with_request_timeout(
+        mut self,
+        timeout: impl Into<Option<Duration>>,
+    ) -> Result<Self, ServerError> {
+        self.request_timeout = checked(ServerSetting::RequestTimeout, timeout.into())?;
+        Ok(self)
+    }
+
+    /// How long a response's background tasks may run in all, 5 minutes by default, as [`Server::with_background_task_timeout`](crate::Server::with_background_task_timeout) sets it.
+    ///
+    /// Past it the task running is dropped and those after it are skipped, with a warning.
+    /// `None` turns it off.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::TimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    pub fn with_background_task_timeout(
+        mut self,
+        timeout: impl Into<Option<Duration>>,
+    ) -> Result<Self, ServerError> {
+        self.background_task_timeout =
+            checked(ServerSetting::BackgroundTaskTimeout, timeout.into())?;
+        Ok(self)
     }
 
     /// Tells the app it is served under `path`, as [`Server::with_root_path`](crate::Server::with_root_path) does.
@@ -107,7 +157,8 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         frame_like_hyper(&mut response, head);
         let tasks = take_background_tasks(&mut response);
         let panics = self.panics;
-        response.map(|body| Body::from_stream(Streamed::new(body, tasks, panics)))
+        let timeout = self.background_task_timeout;
+        response.map(|body| Body::from_stream(Streamed::new(body, tasks, timeout, panics)))
     }
 
     /// Runs the handler's shutdown.
@@ -127,24 +178,51 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         if body.len() > reading.limit().unwrap_or(self.body_limit) {
             return body_refused(BodyRefusal::TooLarge);
         }
-        // handed out in small pieces, as a body arrives from a socket
+        // handed out in small pieces, as a body arrives from a socket, and timed from its end as the server times it
         #[cfg(feature = "multipart")]
-        let (head, body) = if reading.is_streamed() && !body.is_empty() {
+        let (head, body, body_end) = if reading.is_streamed() && !body.is_empty() {
             let mut head = head;
-            UnreadBody::add_to(
-                BodyChunks::from_bytes(body, CHUNK_SIZE),
-                &mut head.extensions,
-            );
-            (head, Bytes::new())
+            let deadline = Instant::now() + DEFAULT_BODY_READ_TIMEOUT;
+            let (chunks, body_end) =
+                BodyChunks::from_bytes(body, CHUNK_SIZE).limited(usize::MAX, Some(deadline));
+            UnreadBody::add_to(chunks, &mut head.extensions);
+            (head, Bytes::new(), Some(body_end))
         } else {
-            (head, body)
+            (head, body, None)
         };
         let request = Request::from_parts(head, body);
-        match self.panics {
-            Panics::Reach => self.handler.call(request).await,
-            Panics::Answer500 => call_catching_panics(&self.handler, request).await,
+        let answering = async {
+            match self.panics {
+                Panics::Reach => self.handler.call(request).await,
+                Panics::Answer500 => call_catching_panics(&self.handler, request).await,
+            }
+        };
+        let Some(timeout) = self.request_timeout else {
+            return answering.await;
+        };
+        let timer = async {
+            #[cfg(feature = "multipart")]
+            if let Some(body_end) = body_end {
+                body_end.wait().await;
+            }
+            tokio::time::sleep(timeout).await;
+        };
+        tokio::select! {
+            biased;
+            response = answering => response,
+            () = timer => timed_out(timeout),
         }
     }
+}
+
+fn checked(
+    setting: ServerSetting,
+    timeout: Option<Duration>,
+) -> Result<Option<Duration>, ServerError> {
+    if let Some(timeout) = timeout {
+        check_timeout(setting, timeout, SHORTEST_REQUEST_TIMEOUT)?;
+    }
+    Ok(timeout)
 }
 
 // a client sends a proxy the absolute form, which the proxy passes on as a path, a Host header and the connection's scheme

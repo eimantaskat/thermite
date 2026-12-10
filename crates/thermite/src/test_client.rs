@@ -11,7 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::pin::pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use http::{HeaderMap, Method};
 use thermite_core::{InProcessServer, ServerError};
@@ -39,6 +39,12 @@ pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest
 /// would in production. The client keeps the cookies responses set and sends them back, as
 /// httpx's cookie jar does, and follows redirects unless a request
 /// [says not to](TestRequest::follow_redirects).
+///
+/// The [request timeout](Self::with_request_timeout) and the
+/// [background task timeout](Self::with_background_task_timeout) hold as on the server. Each
+/// request is answered as if it came on a connection of its own, and its response's background
+/// tasks run before `send` returns, so the server's background task limit never makes a
+/// request wait here.
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -146,6 +152,66 @@ impl TestClient {
     pub fn with_body_limit(mut self, bytes: usize) -> Self {
         self.server = self.server.with_body_limit(bytes);
         self
+    }
+
+    /// How long a handler may take to answer, 60 seconds by default, as [`Server::with_request_timeout`](crate::Server::with_request_timeout) sets it; a slower one is answered with 503.
+    ///
+    /// `None` turns it off.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, RouteError, StatusCode, TestClient, get, routes};
+    ///
+    /// #[get("/slow")]
+    /// async fn slow() -> &'static str {
+    ///     tokio::time::sleep(Duration::from_secs(1)).await;
+    ///     "done"
+    /// }
+    ///
+    /// fn app() -> Result<App, RouteError> {
+    ///     App::new().routes(routes![slow])
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = TestClient::start(app()?)
+    ///     .await?
+    ///     .with_request_timeout(Duration::from_millis(10))?;
+    ///
+    /// let response = client.get("/slow").send().await?;
+    /// assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    ///
+    /// client.stop().await;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::TimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    pub fn with_request_timeout(
+        mut self,
+        timeout: impl Into<Option<Duration>>,
+    ) -> Result<Self, ServerError> {
+        self.server = self.server.with_request_timeout(timeout)?;
+        Ok(self)
+    }
+
+    /// How long a response's background tasks may run in all, 5 minutes by default, as [`Server::with_background_task_timeout`](crate::Server::with_background_task_timeout) sets it.
+    ///
+    /// Past it the task running is dropped and those after it are skipped, with a warning, and
+    /// `send` returns. `None` turns it off.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::TimeoutOutOfRange`] for a timeout of zero or longer than 365 days.
+    pub fn with_background_task_timeout(
+        mut self,
+        timeout: impl Into<Option<Duration>>,
+    ) -> Result<Self, ServerError> {
+        self.server = self.server.with_background_task_timeout(timeout)?;
+        Ok(self)
     }
 
     /// Sends every request as if through a proxy that strips `path`, as [`Server::with_root_path`](crate::Server::with_root_path) sets it, like FastAPI's `TestClient(app, root_path=...)`.
