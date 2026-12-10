@@ -14,10 +14,8 @@ async fn read() -> &'static str {
     "read"
 }
 
-// the attribute takes a value, not a Result, and a test may fail loudly on a broken literal
-#[allow(clippy::expect_used)]
-fn partner() -> WebSocketOrigins {
-    WebSocketOrigins::listed(["https://partner.example.com"]).expect("an origin")
+fn partner() -> Result<WebSocketOrigins, InvalidOrigin> {
+    WebSocketOrigins::listed(["https://partner.example.com"])
 }
 
 // the status the handshake from `origin` is answered with, 101 when it is accepted
@@ -80,7 +78,7 @@ async fn the_test_client_connects_from_the_same_origin_or_from_no_page() -> Test
 async fn the_apps_origins_hold_for_routes_added_before_or_after() -> TestResult {
     let app = App::new()
         .websocket("/before", accept)?
-        .websocket_origins(partner())
+        .websocket_origins(partner())?
         .websocket("/after", accept)?;
     let client = TestClient::start(app).await?;
 
@@ -102,18 +100,18 @@ async fn the_apps_origins_hold_for_routes_added_before_or_after() -> TestResult 
 async fn a_route_takes_its_own_origins_then_the_innermost_routers_then_the_apps() -> TestResult {
     let inner = Router::new()
         .prefix("/inner")
-        .websocket_origins(WebSocketOrigins::listed(["https://inner.example.com"])?)
+        .websocket_origins(WebSocketOrigins::listed(["https://inner.example.com"]))
         .routes([
             Route::websocket("/own", accept).websocket_origins(WebSocketOrigins::any()),
             Route::websocket("/router", accept),
         ]);
     let outer = Router::new()
         .prefix("/outer")
-        .websocket_origins(WebSocketOrigins::listed(["https://outer.example.com"])?)
+        .websocket_origins(WebSocketOrigins::listed(["https://outer.example.com"]))
         .websocket("/router", accept)
         .include_router(inner);
     let app = App::new()
-        .websocket_origins(partner())
+        .websocket_origins(partner())?
         .websocket("/app", accept)?
         .include_router(outer)?;
     let client = TestClient::start(app).await?;
@@ -148,7 +146,10 @@ async fn a_route_takes_its_own_origins_then_the_innermost_routers_then_the_apps(
     Ok(())
 }
 
-#[websocket("/attribute", websocket_origins = partner())]
+#[websocket(
+    "/attribute",
+    websocket_origins = WebSocketOrigins::listed(["https://partner.example.com"])
+)]
 async fn from_the_partner(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
     socket.accept().await?;
     Ok(())
@@ -209,6 +210,105 @@ fn an_http_route_with_origins_of_its_own_is_refused() {
             method: Method::GET,
             path: "/items".to_owned()
         })
+    );
+}
+
+#[websocket(
+    "/malformed",
+    websocket_origins = WebSocketOrigins::same_origin().with("partner.example.com")
+)]
+async fn from_a_malformed_origin(socket: WebSocket) -> Result<(), WebSocketDisconnect> {
+    socket.accept().await?;
+    Ok(())
+}
+
+#[test]
+fn an_origin_that_could_not_be_built_is_refused_when_the_route_is_added() {
+    let malformed = InvalidOrigin::Malformed {
+        origin: "partner.example.com".to_owned(),
+    };
+    let attribute = App::new().routes(routes![from_a_malformed_origin]).err();
+    let built = App::new()
+        .routes([Route::websocket("/chat", accept)
+            .websocket_origins(WebSocketOrigins::listed(["partner.example.com"]))])
+        .err();
+    let added_to_any = App::new()
+        .routes([Route::websocket("/chat", accept)
+            .websocket_origins(WebSocketOrigins::any().with("https://partner.example.com"))])
+        .err();
+
+    assert_eq!(
+        attribute,
+        Some(RouteError::InvalidWebSocketOrigin {
+            path: Some("/malformed".to_owned()),
+            error: malformed.clone(),
+        })
+    );
+    assert_eq!(
+        built,
+        Some(RouteError::InvalidWebSocketOrigin {
+            path: Some("/chat".to_owned()),
+            error: malformed,
+        })
+    );
+    assert_eq!(
+        added_to_any.map(|error| error.to_string()).as_deref(),
+        Some(
+            "invalid WebSocket origins for `/chat`: the WebSocket origin \
+             `https://partner.example.com` is added to any origin, which already allows it; \
+             list the origins instead"
+        )
+    );
+}
+
+#[test]
+fn a_later_valid_origin_does_not_hide_one_that_could_not_be_built() {
+    let malformed = || WebSocketOrigins::listed(["partner.example.com"]);
+    let route = Route::websocket("/chat", accept)
+        .websocket_origins(malformed())
+        .websocket_origins(partner());
+    let router = Router::new()
+        .websocket_origins(malformed())
+        .websocket_origins(partner());
+
+    assert!(matches!(
+        App::new().routes([route]),
+        Err(RouteError::InvalidWebSocketOrigin { .. })
+    ));
+    assert!(matches!(
+        App::new().include_router(router),
+        Err(RouteError::InvalidWebSocketOrigin { path: None, .. })
+    ));
+}
+
+#[test]
+fn a_router_or_app_given_an_origin_that_could_not_be_built_is_refused() {
+    let malformed = || WebSocketOrigins::listed(["partner.example.com"]);
+    let refusal = Some(RouteError::InvalidWebSocketOrigin {
+        path: None,
+        error: InvalidOrigin::Malformed {
+            origin: "partner.example.com".to_owned(),
+        },
+    });
+    // refused whether or not the router has a WebSocket route
+    let empty_router = Router::new().websocket_origins(malformed());
+    let http_router =
+        Router::new()
+            .websocket_origins(malformed())
+            .route(Method::GET, "/items", read);
+    let nested = Router::new().include_router(Router::new().websocket_origins(malformed()));
+
+    assert_eq!(App::new().include_router(empty_router).err(), refusal);
+    assert_eq!(App::new().include_router(http_router).err(), refusal);
+    assert_eq!(App::new().include_router(nested).err(), refusal);
+    assert_eq!(App::new().websocket_origins(malformed()).err(), refusal);
+    assert_eq!(
+        refusal.map(|error| error.to_string()).as_deref(),
+        Some(
+            "invalid WebSocket origins: the WebSocket origin `partner.example.com` is not an \
+             origin, which is a scheme, a host and an optional port such as \
+             `https://example.com:8443`, with no path"
+        )
     );
 }
 

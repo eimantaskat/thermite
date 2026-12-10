@@ -21,7 +21,7 @@ pub use exception::WebSocketException;
 pub use halves::{WebSocketReceiver, WebSocketSender};
 pub(crate) use limits::{LONGEST_TIMEOUT, SHORTEST_TIMEOUT};
 pub use limits::{WebSocketLimits, WebSocketSetting};
-pub use origins::{InvalidOrigin, WebSocketOrigins};
+pub use origins::{IntoWebSocketOrigins, InvalidOrigin, WebSocketOrigins};
 pub(crate) use session::{Session, take_session};
 #[cfg(feature = "test-client")]
 pub(crate) use socket::{CLOSE_TIMEOUT, Socket};

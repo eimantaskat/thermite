@@ -13,8 +13,8 @@ use crate::handshake::refusal;
 use crate::parse::InputLimits;
 use crate::route_error::RouteError;
 use crate::websocket::{
-    BoxedWebSocketHandler, LONGEST_TIMEOUT, SHORTEST_TIMEOUT, WebSocketHandler, WebSocketLimits,
-    WebSocketOrigins, check_handshake,
+    BoxedWebSocketHandler, IntoWebSocketOrigins, LONGEST_TIMEOUT, SHORTEST_TIMEOUT,
+    WebSocketHandler, WebSocketLimits, WebSocketOrigins, check_handshake,
 };
 
 impl Limits for WebSocketLimits {
@@ -57,8 +57,19 @@ impl Router {
     ///
     /// A route with [its own](RouteDescription::with_websocket_origins) origins keeps those,
     /// whether it was added before or after.
-    pub fn set_websocket_origins(&mut self, origins: WebSocketOrigins) {
-        self.websocket_origins = origins;
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RouteError::InvalidWebSocketOrigin`], with no path, when `origins` is the error
+    /// of building them, leaving the router's origins as they were.
+    pub fn set_websocket_origins(
+        &mut self,
+        origins: impl IntoWebSocketOrigins,
+    ) -> Result<(), RouteError> {
+        self.websocket_origins = origins
+            .into_websocket_origins()
+            .map_err(|error| RouteError::InvalidWebSocketOrigin { path: None, error })?;
+        Ok(())
     }
 
     /// Adds a WebSocket route answered by `handler`, whose parameters are read from the handshake.
@@ -91,7 +102,14 @@ impl Router {
             self.websocket_limits,
         );
         check_websocket_limits(&websocket_limits.resolved, Some(&path))?;
-        let websocket_origins = description.take_websocket_origins();
+        let websocket_origins =
+            description
+                .take_websocket_origins()
+                .transpose()
+                .map_err(|error| RouteError::InvalidWebSocketOrigin {
+                    path: Some(path.clone()),
+                    error,
+                })?;
         let Checked { inputs, .. } = check_description(description, &pattern)?;
         if inputs.body.is_some() {
             return Err(RouteError::WebSocketBody { path });

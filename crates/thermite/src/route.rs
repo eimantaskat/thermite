@@ -3,7 +3,7 @@ use std::fmt;
 use http::Method;
 use thermite_core::{InputLimits, RouteDescription, RouteError};
 #[cfg(feature = "websocket")]
-use thermite_core::{WebSocketLimits, WebSocketOrigins};
+use thermite_core::{IntoWebSocketOrigins, InvalidOrigin, WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{RouteDependencies, RouteDependency};
 use crate::handler::{Handler, HandlerEndpoint, RequestSetup};
@@ -36,7 +36,8 @@ pub struct Route {
     limits: RouteLimits,
     // the route's own, or else the innermost router's that sets them, taken whole
     #[cfg(feature = "websocket")]
-    websocket_origins: Option<WebSocketOrigins>,
+    // an error building them is kept for adding the route to report
+    websocket_origins: Option<Result<WebSocketOrigins, InvalidOrigin>>,
     requirements: Requirements,
     add: AddRoute,
 }
@@ -290,9 +291,13 @@ impl Route {
     /// The pages a browser may open this WebSocket route from, in place of its router's or the app's [`WebSocketOrigins`](crate::App::websocket_origins).
     ///
     /// They are taken whole: the route's replace those of the routers around it and the app's.
-    /// The WebSocket attribute takes it as `websocket_origins = ...`. A later call replaces an
-    /// earlier one. Only a WebSocket route has them: adding an HTTP route with them fails with
-    /// [`RouteError::WebSocketOriginsOnHttpRoute`].
+    /// The WebSocket attribute takes it as `websocket_origins = ...`. A later call replaces
+    /// earlier origins. Only a WebSocket route has them: adding an HTTP route with them fails
+    /// with [`RouteError::WebSocketOriginsOnHttpRoute`].
+    ///
+    /// It also takes the `Result` of building them, as an attribute, which holds no `?`, passes
+    /// it on: an origin that is not one makes adding the route fail with
+    /// [`RouteError::InvalidWebSocketOrigin`], and a later call doesn't replace the error.
     ///
     /// ```
     /// use thermite::{App, Route, WebSocket, WebSocketOrigins};
@@ -310,8 +315,8 @@ impl Route {
     /// ```
     #[cfg(feature = "websocket")]
     #[must_use]
-    pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
-        self.websocket_origins = Some(origins);
+    pub fn websocket_origins(mut self, origins: impl IntoWebSocketOrigins) -> Self {
+        replace_origins(&mut self.websocket_origins, origins);
         self
     }
 
@@ -328,7 +333,7 @@ impl Route {
             #[cfg(feature = "websocket")]
             Kind::WebSocket => {
                 if self.websocket_origins.is_none() {
-                    self.websocket_origins = router.websocket_origins.cloned();
+                    self.websocket_origins = router.websocket_origins.cloned().map(Ok);
                 }
                 RouteLimits {
                     body: None,
@@ -426,4 +431,15 @@ macro_rules! routes {
     ($($($segment:ident)::+),* $(,)?) => {
         [$($($segment)::+::route()),*]
     };
+}
+
+// origins that could not be built stay, so a later call can't hide the mistake
+#[cfg(feature = "websocket")]
+pub(crate) fn replace_origins(
+    current: &mut Option<Result<WebSocketOrigins, InvalidOrigin>>,
+    origins: impl IntoWebSocketOrigins,
+) {
+    if !matches!(current, Some(Err(_))) {
+        *current = Some(origins.into_websocket_origins());
+    }
 }

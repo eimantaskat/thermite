@@ -80,6 +80,13 @@ pub(super) fn check_description(
     } = description.into_parts();
     let mut inputs = Inputs::default();
     let forbids_unknown_query = forbids_unknown_query(&declarations);
+    if let Some(model) = query_model_not_choosing(&declarations) {
+        return Err(RouteError::UnknownFieldsNotChosen {
+            path,
+            location: SchemaLocation::Parameter(ParameterLocation::Query),
+            model: Some(model.to_owned()),
+        });
+    }
     flatten(declarations, &path, &mut inputs)?;
     if forbids_unknown_query {
         inputs.unknown_query = Some(unknown_query(&inputs, &security));
@@ -113,17 +120,7 @@ pub(super) fn check_description(
         });
     }
     if let Some(body) = &inputs.body {
-        check_schema(body, SchemaLocation::Body, &path)?;
-        if inputs.encoding == BodyEncoding::Form {
-            check_form_fields(body, &path)?;
-        } else if body.contains_file() {
-            return Err(RouteError::FileInJsonBody { path });
-        } else if let BodyEncoding::Json(decoder) = &mut inputs.encoding
-            && !decoder.as_ref().is_some_and(Decoder::checks_schema)
-            && body.needs_validation()
-        {
-            *decoder = None;
-        }
+        check_body(body, &mut inputs.encoding, &path)?;
     }
     for response in &responses {
         if let Some(schema) = response.schema() {
@@ -165,11 +162,48 @@ pub(super) fn check_description(
     })
 }
 
+// a decoder that doesn't check the schema is dropped when the body needs more than it vouches for
+fn check_body(body: &Schema, encoding: &mut BodyEncoding, path: &str) -> Result<(), RouteError> {
+    check_schema(body, SchemaLocation::Body, path)?;
+    if let Some(model) = body.not_choosing_unknown_fields() {
+        return Err(RouteError::UnknownFieldsNotChosen {
+            path: path.to_owned(),
+            location: SchemaLocation::Body,
+            model: model.clone(),
+        });
+    }
+    if *encoding == BodyEncoding::Form {
+        check_form_fields(body, path)?;
+    } else if body.contains_file() {
+        return Err(RouteError::FileInJsonBody {
+            path: path.to_owned(),
+        });
+    } else if let BodyEncoding::Json(decoder) = encoding
+        && !decoder.as_ref().is_some_and(Decoder::checks_schema)
+        && body.needs_validation()
+    {
+        *decoder = None;
+    }
+    Ok(())
+}
+
 fn check_schema(schema: &Schema, location: SchemaLocation, path: &str) -> Result<(), RouteError> {
     match schema.problem() {
         Some(problem) => Err(problem.at(location, path)),
         None => Ok(()),
     }
+}
+
+fn query_model_not_choosing(declarations: &Declarations) -> Option<&str> {
+    declarations
+        .query_model_not_choosing
+        .as_deref()
+        .or_else(|| {
+            declarations
+                .dependencies
+                .iter()
+                .find_map(query_model_not_choosing)
+        })
 }
 
 fn forbids_unknown_query(declarations: &Declarations) -> bool {
@@ -205,6 +239,7 @@ fn flatten(declarations: Declarations, path: &str, inputs: &mut Inputs) -> Resul
         body,
         dependencies,
         unknown_query_parameters: _,
+        query_model_not_choosing: _,
     } = declarations;
     for dependency in dependencies {
         flatten(dependency, path, inputs)?;
@@ -387,6 +422,87 @@ mod tests {
         assert!(login(UnknownFields::DecoderForbids));
         assert!(!login(UnknownFields::Ignore));
         assert!(!login(UnknownFields::Forbid));
+    }
+
+    #[test]
+    fn refuses_a_body_holding_an_object_that_does_not_choose_at_any_depth() {
+        let unchosen = Schema::model("Unchosen", [Field::new("name", Schema::string())])
+            .unknown_fields(UnknownFields::NotChosen);
+        let unnamed = Schema::object([]).unknown_fields(UnknownFields::NotChosen);
+        let inside = |schema: Schema| {
+            Schema::model("Order", [Field::new("item", schema)])
+                .unknown_fields(UnknownFields::Forbid)
+        };
+        let refused = |body: Schema| match check(
+            &RouteDescription::new(Method::POST, "/orders").body(body),
+        ) {
+            Err(RouteError::UnknownFieldsNotChosen {
+                location: SchemaLocation::Body,
+                model,
+                ..
+            }) => Some(model.unwrap_or_else(|| "unnamed".to_owned())),
+            _ => None,
+        };
+
+        for body in [
+            unchosen.clone(),
+            inside(unchosen.clone()),
+            Schema::array(unchosen.clone()),
+            Schema::set(unchosen.clone()),
+            Schema::map(unchosen.clone()),
+            Schema::nullable(unchosen.clone()),
+            inside(Schema::nullable(Schema::array(unchosen.clone()))),
+        ] {
+            assert_eq!(refused(body).as_deref(), Some("Unchosen"));
+        }
+        assert_eq!(refused(unnamed).as_deref(), Some("unnamed"));
+        assert_eq!(refused(inside(Schema::reference("Order"))), None);
+        assert_eq!(refused(inside(Schema::string())), None);
+        assert!(
+            check(
+                &RouteDescription::new(Method::POST, "/form").form_body(inside(unchosen.clone()))
+            )
+            .is_err()
+        );
+        assert!(
+            check(&items("/report").response(
+                ResponseDescription::new(StatusCode::OK, "The report").with_schema(unchosen)
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_query_model_refuses_or_drops_unknown_parameters_or_is_refused_when_it_does_not_choose() {
+        let route = |unknown_fields| {
+            items("/items")
+                .parameter(Parameter::query("q", Schema::string()))
+                .query_model("Search", unknown_fields)
+        };
+        let forbids = |unknown_fields| {
+            flattened(&route(unknown_fields))
+                .unwrap()
+                .unknown_query
+                .is_some()
+        };
+
+        assert!(forbids(UnknownFields::Forbid));
+        assert!(forbids(UnknownFields::DecoderForbids));
+        assert!(!forbids(UnknownFields::Ignore));
+        assert_eq!(
+            check(&route(UnknownFields::NotChosen)),
+            Err(RouteError::UnknownFieldsNotChosen {
+                path: "/items".to_owned(),
+                location: SchemaLocation::Parameter(ParameterLocation::Query),
+                model: Some("Search".to_owned()),
+            })
+        );
+        assert!(matches!(
+            check(&items("/items").dependency(|dependency| {
+                dependency.query_model("Search", UnknownFields::NotChosen)
+            })),
+            Err(RouteError::UnknownFieldsNotChosen { .. })
+        ));
     }
 
     // serde's maps and `Value` take the last of a repeated key

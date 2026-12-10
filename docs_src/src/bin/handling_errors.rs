@@ -17,7 +17,6 @@ struct ItemPath {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Item {
     item: String,
 }
@@ -78,7 +77,6 @@ struct UnicornPath {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

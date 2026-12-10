@@ -19,7 +19,6 @@ async fn get_drinks(count: i64) -> String {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Order {
     burgers: String,
     drinks: String,
@@ -65,7 +64,6 @@ struct Limit {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Primes {
     limit: i64,
     count: i64,
@@ -83,7 +81,6 @@ async fn primes(Query(Limit { limit }): Query<Limit>) -> Result<Json<Primes>, th
 struct Visits(Mutex<i64>);
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Visit {
     visit: i64,
 }

@@ -88,12 +88,19 @@ pub enum UnknownFields {
     /// sent twice, as serde does with `#[serde(deny_unknown_fields)]`; otherwise a decoded body
     /// lets them through.
     DecoderForbids,
+    /// The object doesn't say, as a model only ever sent need not: shown and read as with `Ignore`
+    /// where unknown fields are never refused, in a response or from the path, headers or cookies.
+    ///
+    /// Read from a body, a form or a query, even inside another object, it makes adding the route
+    /// fail with [`RouteError::UnknownFieldsNotChosen`](crate::RouteError::UnknownFieldsNotChosen),
+    /// so dropping fields a client sends is always chosen.
+    NotChosen,
 }
 
 impl UnknownFields {
     pub(crate) fn forbids(self) -> bool {
         match self {
-            Self::Ignore => false,
+            Self::Ignore | Self::NotChosen => false,
             Self::Forbid | Self::DecoderForbids => true,
         }
     }
@@ -137,6 +144,32 @@ impl Schema {
     #[must_use]
     pub fn password() -> Self {
         Self::of(Kind::String(Text::Password))
+    }
+
+    /// This string schema as a [password](Self::password), keeping its constraints.
+    ///
+    /// A [nullable](Self::nullable) string becomes a nullable password. On a schema that is
+    /// not a string, adding the route fails with
+    /// [`RouteError::InvalidConstraint`](crate::RouteError::InvalidConstraint).
+    ///
+    /// ```
+    /// use thermite_core::Schema;
+    ///
+    /// let secret = Schema::string().min_length(8).into_password();
+    /// assert_eq!(secret, Schema::password().min_length(8));
+    /// ```
+    #[must_use]
+    pub fn into_password(mut self) -> Self {
+        self.mark_password();
+        self
+    }
+
+    fn mark_password(&mut self) {
+        match &mut self.kind {
+            Kind::String(text) => *text = Text::Password,
+            Kind::Nullable(inner) => inner.mark_password(),
+            _ => self.constraints_mut().misplaced_password = true,
+        }
     }
 
     /// An integer: a whole JSON number in a body, or text written as JSON writes one, such as
@@ -433,7 +466,7 @@ impl Schema {
                     }
                 }
             }
-            UnknownFields::Forbid | UnknownFields::DecoderForbids => {
+            UnknownFields::Forbid | UnknownFields::DecoderForbids | UnknownFields::NotChosen => {
                 self.constraints_mut().unknown_fields = Some(unknown_fields);
             }
         }
@@ -500,6 +533,22 @@ impl Schema {
 
     pub(crate) fn is_scalar_or_list_of_scalars(&self) -> bool {
         self.list_items().unwrap_or(self).is_scalar()
+    }
+
+    // the name, which an object built without one lacks, of the first object, this one or one inside it, that doesn't say what it does with unknown fields
+    pub(crate) fn not_choosing_unknown_fields(&self) -> Option<&Option<String>> {
+        match &self.kind {
+            Kind::Object { name, .. } if self.on_unknown_fields() == UnknownFields::NotChosen => {
+                Some(name)
+            }
+            Kind::Object { fields, .. } => fields
+                .iter()
+                .find_map(|field| field.schema.not_choosing_unknown_fields()),
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
+                items.not_choosing_unknown_fields()
+            }
+            _ => None,
+        }
     }
 
     // responses are never validated, but a wrong schema would still describe them wrongly

@@ -46,8 +46,12 @@ pub trait Model {
     ///
     /// `#[derive(Model)]` gives [`UnknownFields::DecoderForbids`] for a struct with
     /// `#[serde(deny_unknown_fields)]`, which a [`BodyDecoder`](thermite_core::BodyDecoder)
-    /// that doesn't check the schema relies on, and
-    /// [`UnknownFields::Ignore`] for one with `#[model(unknown_fields = "ignore")]`. A model
+    /// that doesn't check the schema relies on,
+    /// [`UnknownFields::Ignore`] for one with `#[model(unknown_fields = "ignore")]`, and
+    /// [`UnknownFields::NotChosen`] for one with neither, which a route may send or read from
+    /// the path, headers or cookies, while reading it from a body, a form or a query, even inside
+    /// another model, fails with
+    /// [`RouteError::UnknownFieldsNotChosen`](crate::RouteError::UnknownFieldsNotChosen). A model
     /// written by hand returns `DecoderForbids` only when its `Deserialize` refuses such keys too;
     /// [`UnknownFields::Forbid`] refuses them through validation alone.
     ///

@@ -6,7 +6,7 @@ use http::Method;
 use thermite_core::StaticFiles;
 use thermite_core::{InputLimits, RouteError};
 #[cfg(feature = "websocket")]
-use thermite_core::{WebSocketLimits, WebSocketOrigins};
+use thermite_core::{IntoWebSocketOrigins, InvalidOrigin, WebSocketLimits, WebSocketOrigins};
 
 use crate::dependency::{Dependency, RouteDependency};
 use crate::handler::Handler;
@@ -49,8 +49,9 @@ pub struct Router {
     dependencies: Vec<RouteDependency>,
     scopes: Vec<String>,
     limits: RouteLimits,
+    // an error building them is reported when the router is included
     #[cfg(feature = "websocket")]
-    websocket_origins: Option<WebSocketOrigins>,
+    websocket_origins: Option<Result<WebSocketOrigins, InvalidOrigin>>,
     routes: Vec<Route>,
     #[cfg(feature = "static-files")]
     mounts: Vec<Mount>,
@@ -143,11 +144,16 @@ impl Router {
     ///
     /// They are taken whole: a route's own come first, then the innermost router's, then the
     /// app's [`WebSocketOrigins`](crate::App::websocket_origins). They reach the routers included
-    /// in this one too; HTTP routes are left as they are. A later call replaces an earlier one.
+    /// in this one too; HTTP routes are left as they are. A later call replaces earlier origins.
+    ///
+    /// It also takes the `Result` of building them, as `WebSocketOrigins::listed([...])` returns
+    /// it: an origin that is not one makes including the router in the app fail with
+    /// [`RouteError::InvalidWebSocketOrigin`], whether or not a route takes them, and a later
+    /// call doesn't replace the error.
     #[cfg(feature = "websocket")]
     #[must_use]
-    pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
-        self.websocket_origins = Some(origins);
+    pub fn websocket_origins(mut self, origins: impl IntoWebSocketOrigins) -> Self {
+        crate::route::replace_origins(&mut self.websocket_origins, origins);
         self
     }
 
@@ -295,11 +301,21 @@ impl Router {
             invalid,
         } = self;
         #[cfg(feature = "websocket")]
-        let invalid = invalid.or_else(|| {
-            limits
-                .websocket
-                .and_then(|websocket| websocket.check().err())
-        });
+        let invalid = invalid
+            .or_else(|| {
+                limits
+                    .websocket
+                    .and_then(|websocket| websocket.check().err())
+            })
+            .or_else(|| match &websocket_origins {
+                Some(Err(error)) => Some(RouteError::InvalidWebSocketOrigin {
+                    path: None,
+                    error: error.clone(),
+                }),
+                _ => None,
+            });
+        #[cfg(feature = "websocket")]
+        let websocket_origins = websocket_origins.and_then(Result::ok);
         #[cfg(feature = "static-files")]
         let mounts = mounts
             .into_iter()

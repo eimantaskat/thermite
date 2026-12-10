@@ -72,7 +72,6 @@ impl From<StoreError> for HttpError {
 
 // ANCHOR: handlers
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Message {
     message: String,
 }

@@ -25,7 +25,6 @@ struct Schedule {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Planned {
     item_id: Uuid,
     start_process: DateTime<Utc>,

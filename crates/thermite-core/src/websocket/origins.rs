@@ -210,6 +210,41 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
+/// What a route or router takes as its [`WebSocketOrigins`]: the origins, or the `Result` of building them.
+///
+/// Given the `Result`, as `WebSocketOrigins::listed([...])` returns it, an origin that is not
+/// one fails as [`RouteError::InvalidWebSocketOrigin`](crate::RouteError::InvalidWebSocketOrigin)
+/// when the origins are set on the router, or when a route given them is added.
+pub trait IntoWebSocketOrigins: sealed::Sealed {
+    /// The origins, or why they could not be built.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`InvalidOrigin`] the origins were built with.
+    fn into_websocket_origins(self) -> Result<WebSocketOrigins, InvalidOrigin>;
+}
+
+impl IntoWebSocketOrigins for WebSocketOrigins {
+    fn into_websocket_origins(self) -> Result<WebSocketOrigins, InvalidOrigin> {
+        Ok(self)
+    }
+}
+
+impl IntoWebSocketOrigins for Result<WebSocketOrigins, InvalidOrigin> {
+    fn into_websocket_origins(self) -> Result<WebSocketOrigins, InvalidOrigin> {
+        self
+    }
+}
+
+// only the two forms above, so the trait can grow without breaking an implementation elsewhere
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for super::WebSocketOrigins {}
+
+    impl Sealed for Result<super::WebSocketOrigins, super::InvalidOrigin> {}
+}
+
 // a Host header without a port names the port the origin's scheme leaves out, since the scheme the client used is not known here
 fn is_same_origin(origin: &Origin, headers: &HeaderMap) -> Result<bool, StatusCode> {
     let mut values = headers.get_all(HOST).iter();

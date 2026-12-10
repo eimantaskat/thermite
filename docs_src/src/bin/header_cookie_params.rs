@@ -23,7 +23,6 @@ struct Session {
 
 // ANCHOR: handler
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Seen {
     user_agent: Option<String>,
     x_token: Vec<String>,

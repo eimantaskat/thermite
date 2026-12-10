@@ -5,8 +5,8 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{Method, StatusCode};
 use thermite_core::{
-    Arguments, InProcessServer, Request, RouteDescription, RouteError, Router, WebSocket,
-    WebSocketHandshake, WebSocketOrigins,
+    Arguments, InProcessServer, InvalidOrigin, Request, RouteDescription, RouteError, Router,
+    WebSocket, WebSocketHandshake, WebSocketOrigins,
 };
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Error as WireError;
@@ -93,7 +93,7 @@ async fn a_route_keeps_its_own_origins_whether_the_routers_are_set_before_or_aft
         websocket("/own").with_websocket_origins(WebSocketOrigins::any()),
         accept,
     )?;
-    router.set_websocket_origins(partner);
+    router.set_websocket_origins(partner)?;
     router.websocket(websocket("/after"), accept)?;
     let server = InProcessServer::start(router).await?;
 
@@ -135,6 +135,47 @@ async fn the_origin_is_checked_before_the_handler_runs() -> TestResult {
         StatusCode::FORBIDDEN
     );
     assert!(!ran.load(Ordering::SeqCst));
+    Ok(())
+}
+
+#[tokio::test]
+async fn origins_that_could_not_be_built_are_refused_and_leave_the_routers_as_they_were()
+-> TestResult {
+    let malformed = InvalidOrigin::Malformed {
+        origin: "partner.example.com".to_owned(),
+    };
+    let mut router = Router::new();
+    router.websocket(websocket("/chat"), accept)?;
+
+    let refused = router.set_websocket_origins(WebSocketOrigins::listed(["partner.example.com"]));
+    let route_refused = router.websocket(
+        websocket("/own").with_websocket_origins(WebSocketOrigins::listed(["partner.example.com"])),
+        accept,
+    );
+
+    assert_eq!(
+        refused,
+        Err(RouteError::InvalidWebSocketOrigin {
+            path: None,
+            error: malformed.clone(),
+        })
+    );
+    assert_eq!(
+        route_refused
+            .err()
+            .map(|error| error.to_string())
+            .as_deref(),
+        Some(
+            "invalid WebSocket origins for `/own`: the WebSocket origin `partner.example.com` \
+             is not an origin, which is a scheme, a host and an optional port such as \
+             `https://example.com:8443`, with no path"
+        )
+    );
+    let server = InProcessServer::start(router).await?;
+    assert_eq!(
+        answer(&server, "/chat", Some("https://api.example.com")).await,
+        StatusCode::SWITCHING_PROTOCOLS
+    );
     Ok(())
 }
 

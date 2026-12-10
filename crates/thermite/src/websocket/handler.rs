@@ -74,7 +74,7 @@ fn failed_on_err<Error>(output: &Result<(), Error>) -> Outcome {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot handle a WebSocket route",
     label = "not a WebSocket handler",
-    note = "a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, and returning `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`"
+    note = "a WebSocket handler is an async fn taking a `WebSocket` first, then arguments that implement `FromRequest`, returning `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`, and whose future is `Send`"
 )]
 /// An async function that can handle a WebSocket route: it takes a [`WebSocket`](crate::WebSocket) first, then extractors.
 ///

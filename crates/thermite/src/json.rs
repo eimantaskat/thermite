@@ -17,6 +17,12 @@ use crate::response::{IntoResponse, internal_server_error, returned_data, with_c
 
 /// A JSON body: as an argument, the request body validated against `T`'s model; as an output, `T` answered as JSON.
 ///
+/// Every model read from the body, `T` and each one inside it, says what it does with a field
+/// it doesn't have: `#[serde(deny_unknown_fields)]` refuses it with a 422 and
+/// `#[model(unknown_fields = "ignore")]` drops it. A model saying neither makes adding the
+/// route fail with [`RouteError::UnknownFieldsNotChosen`](crate::RouteError::UnknownFieldsNotChosen);
+/// a model only answered needs neither.
+///
 /// ```
 /// use serde::{Deserialize, Serialize};
 /// use thermite::{Json, Model, post};

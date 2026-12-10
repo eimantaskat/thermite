@@ -37,7 +37,6 @@ struct UpdateQuery {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Updated {
     item_id: i64,
     q: Option<String>,

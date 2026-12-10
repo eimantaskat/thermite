@@ -17,7 +17,7 @@ use thermite_core::{
 #[cfg(feature = "openapi")]
 use thermite_core::{DocsPages, DocsPaths, OpenApi, RequestValidationError};
 #[cfg(feature = "websocket")]
-use thermite_core::{WebSocketLimits, WebSocketOrigins};
+use thermite_core::{IntoWebSocketOrigins, WebSocketLimits};
 use tokio::sync::OnceCell;
 
 use crate::dependency::{Dependency, RouteDependency};
@@ -199,25 +199,31 @@ impl App {
     /// Sets the pages a browser may open any WebSocket route from, the same origin by default.
     ///
     /// A handshake whose `Origin` is not allowed is refused with 403, as
-    /// [`WebSocketOrigins`] describes; one without `Origin`, from a client that is not a
+    /// [`WebSocketOrigins`](crate::WebSocketOrigins) describes; one without `Origin`, from a client that is not a
     /// browser, is let through. A route or router that sets [its own](Route::websocket_origins)
     /// keeps those, whether this is called before or after the route is added.
     ///
     /// ```
-    /// use thermite::{App, InvalidOrigin, WebSocketOrigins};
+    /// use thermite::{App, RouteError, WebSocketOrigins};
     ///
-    /// fn app() -> Result<App, InvalidOrigin> {
+    /// fn app() -> Result<App, RouteError> {
     ///     // the front-end is served from its own host
-    ///     let origins = WebSocketOrigins::listed(["https://app.example.com"])?;
-    ///     Ok(App::new().websocket_origins(origins))
+    ///     App::new().websocket_origins(WebSocketOrigins::listed(["https://app.example.com"]))
     /// }
     /// # assert!(app().is_ok());
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RouteError::InvalidWebSocketOrigin`] when given the error of building them,
+    /// as `WebSocketOrigins::listed([...])` returns it for an origin that is not one.
     #[cfg(feature = "websocket")]
-    #[must_use]
-    pub fn websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
-        self.router.set_websocket_origins(origins);
-        self
+    pub fn websocket_origins(
+        mut self,
+        origins: impl IntoWebSocketOrigins,
+    ) -> Result<Self, RouteError> {
+        self.router.set_websocket_origins(origins)?;
+        Ok(self)
     }
 
     /// Adds a middleware, which wraps everything the app answers, the docs (with `openapi`) and 404s included, as in Starlette.

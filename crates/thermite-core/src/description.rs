@@ -11,7 +11,7 @@ use crate::response::allows_body;
 use crate::schema::{Field, Schema, UnknownFields};
 use crate::security::SecuritySchemeDescription;
 #[cfg(feature = "websocket")]
-use crate::websocket::{WebSocketLimits, WebSocketOrigins};
+use crate::websocket::{IntoWebSocketOrigins, InvalidOrigin, WebSocketLimits, WebSocketOrigins};
 pub use response::ResponseDescription;
 #[cfg(feature = "openapi")]
 pub(crate) use response::SUCCESSFUL_RESPONSE;
@@ -39,7 +39,7 @@ pub struct RouteDescription {
     #[cfg(feature = "websocket")]
     websocket_limits: Option<WebSocketLimits>,
     #[cfg(feature = "websocket")]
-    websocket_origins: Option<WebSocketOrigins>,
+    websocket_origins: Option<Result<WebSocketOrigins, InvalidOrigin>>,
 }
 
 // what the docs show of a route beside what it reads and answers
@@ -91,6 +91,8 @@ pub(crate) struct Declarations {
     pub(crate) body: Body,
     pub(crate) dependencies: Vec<Declarations>,
     pub(crate) unknown_query_parameters: UnknownFields,
+    // a query model that doesn't say what it does with unknown parameters, which the route refuses
+    pub(crate) query_model_not_choosing: Option<String>,
 }
 
 // where dependency groups go among those already declared
@@ -233,10 +235,12 @@ impl RouteDescription {
     /// Unlike limits, the origins are taken whole: the route's replace the router's. Only a
     /// WebSocket route has them, so adding an HTTP route with them fails with
     /// [`RouteError::WebSocketOriginsOnHttpRoute`](crate::RouteError::WebSocketOriginsOnHttpRoute).
+    /// Given the `Result` of building them, an error makes adding the route fail with
+    /// [`RouteError::InvalidWebSocketOrigin`](crate::RouteError::InvalidWebSocketOrigin).
     #[cfg(feature = "websocket")]
     #[must_use]
-    pub fn with_websocket_origins(mut self, origins: WebSocketOrigins) -> Self {
-        self.websocket_origins = Some(origins);
+    pub fn with_websocket_origins(mut self, origins: impl IntoWebSocketOrigins) -> Self {
+        self.websocket_origins = Some(origins.into_websocket_origins());
         self
     }
 
@@ -321,6 +325,28 @@ impl RouteDescription {
     pub fn forbid_unknown_query_parameters(mut self) -> Self {
         self.declarations.unknown_query_parameters = UnknownFields::Forbid;
         self
+    }
+
+    /// Declares what the query model named `model`, whose fields are declared as query parameters, does with a query parameter nothing the route reads declares.
+    ///
+    /// [`UnknownFields::Forbid`] and [`UnknownFields::DecoderForbids`] refuse it, as
+    /// [`forbid_unknown_query_parameters`](Self::forbid_unknown_query_parameters) does, and
+    /// [`UnknownFields::Ignore`] drops it. [`UnknownFields::NotChosen`] makes adding the route
+    /// fail with [`RouteError::UnknownFieldsNotChosen`](crate::RouteError::UnknownFieldsNotChosen).
+    #[must_use]
+    pub fn query_model(mut self, model: impl Into<String>, unknown_fields: UnknownFields) -> Self {
+        match unknown_fields {
+            UnknownFields::Ignore => self,
+            UnknownFields::Forbid | UnknownFields::DecoderForbids => {
+                self.forbid_unknown_query_parameters()
+            }
+            UnknownFields::NotChosen => {
+                self.declarations
+                    .query_model_not_choosing
+                    .get_or_insert_with(|| model.into());
+                self
+            }
+        }
     }
 
     /// Declares a JSON body validated against `schema`.
@@ -563,7 +589,9 @@ impl RouteDescription {
     }
 
     #[cfg(feature = "websocket")]
-    pub(crate) fn take_websocket_origins(&mut self) -> Option<WebSocketOrigins> {
+    pub(crate) fn take_websocket_origins(
+        &mut self,
+    ) -> Option<Result<WebSocketOrigins, InvalidOrigin>> {
         self.websocket_origins.take()
     }
 

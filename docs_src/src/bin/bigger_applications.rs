@@ -45,7 +45,6 @@ mod users {
     use thermite::{Json, Model, Path, Router, get, routes};
 
     #[derive(Serialize, Model)]
-    #[model(unknown_fields = "ignore")]
     struct User {
         username: String,
     }
@@ -96,7 +95,6 @@ mod items {
     use crate::dependencies::VerifiedToken;
 
     #[derive(Serialize, Model)]
-    #[model(unknown_fields = "ignore")]
     struct Item {
         item_id: String,
         name: String,

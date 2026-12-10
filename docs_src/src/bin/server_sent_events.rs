@@ -11,7 +11,6 @@ use thermite::{
 
 // ANCHOR: items
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Item {
     name: String,
     price: f64,

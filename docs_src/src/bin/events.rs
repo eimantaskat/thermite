@@ -46,7 +46,6 @@ struct Input {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Prediction {
     result: f64,
 }

@@ -48,7 +48,7 @@ answers:
 ```
 
 The `theme` cookie isn't a field, so it's ignored.
-Header and cookie models take `#[model(unknown_fields = "ignore")]`, since browsers, proxies and other sites' scripts add headers and cookies that no route declares.
+Header and cookie models always drop the headers and cookies they don't have, since browsers, proxies and other sites' scripts add many that no route declares, so they need no choice; the models here write `#[model(unknown_fields = "ignore")]` to say so.
 A model with `#[serde(deny_unknown_fields)]` read as headers or cookies stops the app starting, rather than have its setting ignored.
 A request with none of them answers:
 

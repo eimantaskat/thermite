@@ -28,6 +28,7 @@ mod multipart_feature;
 mod openapi;
 mod openapi_feature;
 mod optional_extractors;
+mod password_fields;
 mod regex_feature;
 mod repeated_values;
 mod request_info;
@@ -53,6 +54,7 @@ mod test_client_cookies;
 mod test_client_redirects;
 mod test_client_settings;
 mod unknown_fields;
+mod unknown_fields_not_chosen;
 #[cfg(feature = "multipart")]
 mod uploads;
 #[cfg(feature = "websocket")]

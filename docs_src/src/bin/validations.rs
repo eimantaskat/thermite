@@ -2,7 +2,7 @@
 use std::error::Error;
 
 use serde::{Deserialize, Serialize};
-use thermite::{App, Json, Model, Path, Query, RouteError, Server, get, put, routes};
+use thermite::{App, Json, Model, Path, Query, RouteError, Server, get, post, put, routes};
 // ANCHOR_END: imports
 
 // ANCHOR: query
@@ -14,13 +14,11 @@ struct Search {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Listed {
     item_id: String,
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Results {
     items: Vec<Listed>,
     q: Option<String>,
@@ -54,7 +52,6 @@ struct Size {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Measured {
     item_id: i64,
     size: f64,
@@ -84,7 +81,6 @@ struct Item {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct Updated {
     item_id: i64,
     item: Item,
@@ -99,9 +95,28 @@ async fn update_item(
 }
 // ANCHOR_END: body
 
+// ANCHOR: password
+#[derive(Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Account {
+    username: String,
+    #[model(password, min_length = 8)]
+    password: String,
+}
+
+#[post("/accounts")]
+async fn create_account(Json(account): Json<Account>) -> String {
+    format!(
+        "{} with {} characters",
+        account.username,
+        account.password.len()
+    )
+}
+// ANCHOR_END: password
+
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![read_items, read_item, update_item])
+    App::new().routes(routes![read_items, read_item, update_item, create_account])
 }
 // ANCHOR_END: app
 
@@ -264,6 +279,42 @@ mod shown_tests {
                     "ctx": {"field_type": "List", "max_length": 5, "actual_length": 6}
                 }
             ]})
+        );
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_password_is_checked_but_never_echoed() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
+
+        let created = client
+            .post("/accounts")
+            .json(&json!({"username": "ada", "password": "correct horse"}))
+            .send()
+            .await?;
+        let too_short: Value = client
+            .post("/accounts")
+            .json(&json!({"username": "ada", "password": "hunter2"}))
+            .send()
+            .await?
+            .json()?;
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+        assert_eq!(created.text()?, "ada with 13 characters");
+        assert_eq!(
+            too_short,
+            json!({"detail": [{
+                "type": "string_too_short",
+                "loc": ["body", "password"],
+                "msg": "String should have at least 8 characters",
+                "input": "**********",
+                "ctx": {"min_length": 8}
+            }]})
+        );
+        assert_eq!(
+            openapi["components"]["schemas"]["Account"]["properties"]["password"],
+            json!({"type": "string", "format": "password", "minLength": 8, "title": "Password"})
         );
         client.stop().await;
         Ok(())

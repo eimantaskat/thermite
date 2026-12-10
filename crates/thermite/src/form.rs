@@ -14,6 +14,11 @@ use crate::upload::reading_files;
 /// A multipart body needs the `multipart` feature; without it the form is read only from an
 /// urlencoded body, and any other answers 415. With it, a field of type `UploadFile` takes a
 /// file, which makes the form multipart.
+///
+/// The model says what it does with a field it doesn't have: `#[serde(deny_unknown_fields)]`
+/// refuses it with a 422 and `#[model(unknown_fields = "ignore")]` drops it. A model saying
+/// neither makes adding the route fail with
+/// [`RouteError::UnknownFieldsNotChosen`](crate::RouteError::UnknownFieldsNotChosen).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Form<T>(pub T);
 

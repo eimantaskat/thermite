@@ -2,7 +2,6 @@ use serde::Serialize;
 use thermite::Model;
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 pub struct Message {
     message: String,
 }

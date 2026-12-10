@@ -34,6 +34,7 @@ The docs show it as Markdown, so the list above is a list there too:
 ```
 
 The lines lose the indentation they share, as rustdoc's do, so an indented line keeps what it has beyond the others, and the blank lines around the text are dropped.
+A `/** */` block comment is read as rustdoc reads it too: when every line starts with a `*` in the same column, that column is left out before the lines are unindented.
 Only text written in the source counts: a doc comment read from a file with `#[doc = include_str!(...)]` isn't in the docs, so such a handler takes `description = "..."`.
 `description = "..."` replaces the doc comment, for a handler whose doc comment is meant for rustdoc only.
 FastAPI cuts a docstring at a `\f`; there is no such cut here, so what the docs shouldn't show stays out of the doc comment, or `description` stands in for it.

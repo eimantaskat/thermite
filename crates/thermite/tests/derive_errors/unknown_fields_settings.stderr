@@ -1,0 +1,11 @@
+error: `unknown_fields = "ignore"` contradicts `#[serde(deny_unknown_fields)]`
+ --> tests/derive_errors/unknown_fields_settings.rs:6:9
+  |
+6 | #[model(unknown_fields = "ignore")]
+  |         ^^^^^^^^^^^^^^
+
+error: `unknown_fields` takes only "ignore"; to forbid them, use `#[serde(deny_unknown_fields)]`, so serde refuses them too
+  --> tests/derive_errors/unknown_fields_settings.rs:12:26
+   |
+12 | #[model(unknown_fields = "forbid")]
+   |                          ^^^^^^^^

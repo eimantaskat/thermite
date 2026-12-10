@@ -4,7 +4,7 @@ use syn::{Attribute, Expr, ExprLit, ExprUnary, Lit, LitInt, LitStr, Token, UnOp}
 
 use crate::attributes_named;
 
-pub(crate) const EXPECTED_SETTING: &str = "expected `default`, `default = ...`, or a constraint: \
+pub(crate) const EXPECTED_SETTING: &str = "expected `default`, `default = ...`, `password`, or a constraint: \
      `gt`, `ge`, `lt`, `le`, `multiple_of`, `min_length`, `max_length` or `pattern`";
 
 // pydantic's `Field` constraints, each with the `Schema` method it becomes
@@ -58,6 +58,7 @@ pub(crate) fn container(attributes: &[Attribute]) -> syn::Result<ModelContainer>
 #[derive(Default)]
 pub(crate) struct ModelField {
     pub(crate) default: Option<DefaultSetting>,
+    pub(crate) password: bool,
     // in the order written, each at most once
     pub(crate) constraints: Vec<Constraint>,
 }
@@ -89,6 +90,16 @@ pub(crate) fn field(attributes: &[Attribute]) -> syn::Result<ModelField> {
                 } else {
                     DefaultSetting::OfType
                 });
+                return Ok(());
+            }
+            if meta.path.is_ident("password") {
+                if field.password {
+                    return Err(meta.error("`password` is already set"));
+                }
+                if !meta.input.is_empty() && !meta.input.peek(Token![,]) {
+                    return Err(meta.error("`password` takes no value"));
+                }
+                field.password = true;
                 return Ok(());
             }
             let Some((name, method)) = CONSTRAINTS
@@ -337,6 +348,29 @@ mod tests {
         assert_eq!(error(&forbid), FORBID_THROUGH_SERDE);
         assert_eq!(error(&repeated), "`unknown_fields` is already set");
         assert_eq!(error(&field_setting), EXPECTED_CONTAINER_SETTING);
+    }
+
+    #[test]
+    fn reads_a_field_marked_as_a_password() {
+        let marked: [Attribute; 1] = [parse_quote!(#[model(min_length = 8, password)])];
+        let plain: [Attribute; 1] = [parse_quote!(#[model(min_length = 8)])];
+
+        assert!(field(&marked).unwrap().password);
+        assert!(!field(&plain).unwrap().password);
+    }
+
+    #[test]
+    fn rejects_a_repeated_password_or_one_with_a_value() {
+        let repeated: [Attribute; 2] = [
+            parse_quote!(#[model(password)]),
+            parse_quote!(#[model(password)]),
+        ];
+        let valued: [Attribute; 1] = [parse_quote!(#[model(password = true)])];
+        let listed: [Attribute; 1] = [parse_quote!(#[model(password(true))])];
+
+        assert_eq!(error(&repeated), "`password` is already set");
+        assert_eq!(error(&valued), "`password` takes no value");
+        assert_eq!(error(&listed), "`password` takes no value");
     }
 
     #[test]

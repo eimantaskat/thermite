@@ -28,7 +28,6 @@ struct ItemQuery {
 }
 
 #[derive(Serialize, Model)]
-#[model(unknown_fields = "ignore")]
 struct ItemRead {
     item_id: i64,
     q: Option<String>,

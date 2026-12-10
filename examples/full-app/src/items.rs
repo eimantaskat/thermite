@@ -7,7 +7,6 @@ use crate::error::AppError;
 use crate::message::Message;
 
 #[derive(Serialize, Model, sqlx::FromRow)]
-#[model(unknown_fields = "ignore")]
 struct Item {
     id: i64,
     owner_id: i64,

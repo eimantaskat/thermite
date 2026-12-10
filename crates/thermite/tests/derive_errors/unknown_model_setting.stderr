@@ -1,4 +1,4 @@
-error: expected `default`, `default = ...`, or a constraint: `gt`, `ge`, `lt`, `le`, `multiple_of`, `min_length`, `max_length` or `pattern`
+error: expected `default`, `default = ...`, `password`, or a constraint: `gt`, `ge`, `lt`, `le`, `multiple_of`, `min_length`, `max_length` or `pattern`
  --> tests/derive_errors/unknown_model_setting.rs:6:13
   |
 6 |     #[model(optional)]
