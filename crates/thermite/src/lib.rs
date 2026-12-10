@@ -100,6 +100,7 @@ pub use app::App;
 pub use bytes::{self, Bytes};
 pub use dependency::{Closes, Dependency, Depends, Outcome, Resolves};
 pub use error::Error;
+pub use exception::ExceptionHandler;
 pub use extension::Extension;
 pub use extract::{Cookie, FromRequest, Header, OptionalFromRequest, Path, Query};
 pub use form::Form;
@@ -162,7 +163,7 @@ pub use thermite_core::{
 #[cfg(feature = "websocket")]
 pub use thermite_macros::websocket;
 pub use thermite_macros::{
-    Model, SecurityScheme, delete, get, head, options, patch, post, put, trace,
+    IntoResponse, Model, SecurityScheme, delete, get, head, options, patch, post, put,
 };
 #[cfg(feature = "multipart")]
 pub use upload::UploadFile;

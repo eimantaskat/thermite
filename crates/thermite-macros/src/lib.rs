@@ -5,6 +5,7 @@
 
 mod doc_comment;
 mod enumeration;
+mod into_response;
 mod model;
 mod model_attributes;
 mod rename_rule;
@@ -89,6 +90,59 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 pub fn derive_model(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     model::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Derives `IntoResponse` for an error type, answering `{"detail": ...}` with the status each variant names, and listing those statuses in the docs.
+///
+/// Each variant of an enum, or a struct itself, takes `#[response(status = 404)]`, a status
+/// from 400 to 599, and may take `description = "..."` for the docs, which otherwise show the
+/// status's reason phrase, such as `Not Found`. The body's `detail` is the error's `Display`
+/// text for a status below 500; for a server error it is only the status's reason phrase, or
+/// `Internal Server Error` for a status without one, since the message of a failure on the
+/// server's side may hold what the client shouldn't see. The type must be an error that can cross threads (`std::error::Error + Send + Sync +
+/// 'static`): the response carries it, so an exception handler for the type can replace the
+/// answer. Such a handler leaves the docs as they are.
+///
+/// A handler returns the type itself, as in `Result<T, ItemError>`, for the docs to list its
+/// statuses: turned into `thermite::Error` by `?`, it answers 500, since that conversion takes
+/// any error and knows no status.
+///
+/// ```
+/// use thermite::{IntoResponse, Path, get};
+/// # use serde::Deserialize;
+/// # use thermite::Model;
+/// #
+/// # #[derive(Deserialize, Model)]
+/// # #[model(unknown_fields = "ignore")]
+/// # struct ItemPath {
+/// #     item_id: String,
+/// # }
+///
+/// #[derive(Debug, thiserror::Error, IntoResponse)]
+/// enum ItemError {
+///     #[error("Item not found")]
+///     #[response(status = 404)]
+///     NotFound,
+///     #[error("{0} is taken")]
+///     #[response(status = 409, description = "Name taken")]
+///     Taken(String),
+/// }
+///
+/// #[get("/items/{item_id}")]
+/// async fn read_item(Path(path): Path<ItemPath>) -> Result<String, ItemError> {
+///     match path.item_id.as_str() {
+///         "foo" => Ok("The Foo Wrestlers".to_owned()),
+///         "bar" => Err(ItemError::Taken(path.item_id)),
+///         _ => Err(ItemError::NotFound),
+///     }
+/// }
+/// ```
+#[proc_macro_derive(IntoResponse, attributes(response))]
+pub fn derive_into_response(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    into_response::expand(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
@@ -184,8 +238,9 @@ pub fn derive_security_scheme(input: TokenStream) -> TokenStream {
         .into()
 }
 
+// no `trace`, which would clash with `tracing::trace!` where both are imported; a TRACE route is added with `Route::new`
 method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head HEAD,
-    options OPTIONS, trace TRACE);
+    options OPTIONS);
 
 /// Makes an async fn the handler of a WebSocket route at the path given, like FastAPI's `@app.websocket`.
 ///

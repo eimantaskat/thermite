@@ -13,6 +13,7 @@ mod derive;
 #[cfg(feature = "openapi")]
 mod docs_metadata;
 mod error_limits;
+mod error_responses;
 mod exceptions;
 mod extractors;
 mod field_constraints;
@@ -38,6 +39,7 @@ mod responses;
 mod route_attributes;
 mod route_dependencies;
 mod route_limits;
+mod route_names;
 mod routers;
 mod schema_types;
 mod security;

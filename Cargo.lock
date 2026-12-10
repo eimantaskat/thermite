@@ -1674,6 +1674,7 @@ dependencies = [
  "serde",
  "syn 3.0.9",
  "thermite",
+ "thiserror",
 ]
 
 [[package]]

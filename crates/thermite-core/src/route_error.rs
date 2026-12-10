@@ -340,6 +340,26 @@ pub enum RouteError {
         /// The directory given to the mount.
         directory: PathBuf,
     },
+    /// A route or mount named with an empty name.
+    #[error("the route or mount at `{path}` is given an empty name")]
+    EmptyRouteName {
+        /// The route's path, prefix included, or the mount's.
+        path: String,
+    },
+    /// A name given by hand that a route or mount at another path, with the same parameters, already goes by.
+    ///
+    /// Routes at the same path, such as a GET and a POST, may share a name, since they have the same URL.
+    #[error(
+        "the route or mount at `{path}` is named `{name}`, as is the one at `{other}` with the same parameters, so the name wouldn't tell them apart"
+    )]
+    DuplicateRouteName {
+        /// The name given.
+        name: String,
+        /// The route's path, prefix included, or the mount's.
+        path: String,
+        /// The path of the route or mount already named so.
+        other: String,
+    },
     /// A route that matches the same requests as one already added.
     #[error("{method} `{path}` matches the same requests as the route `{existing}`")]
     Conflict {

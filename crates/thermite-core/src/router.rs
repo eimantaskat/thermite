@@ -24,9 +24,9 @@ use crate::arguments::Arguments;
 use crate::connection::Protocol;
 #[cfg(any(feature = "openapi", feature = "multipart"))]
 use crate::description::BodyEncoding;
-use crate::description::RouteDescription;
 #[cfg(feature = "openapi")]
 use crate::description::{BodyPresence, OperationDocs, Parameter, ResponseDescription};
+use crate::description::{RouteDescription, RouteName};
 use crate::handler::{Endpoint, Request, RequestHandler, Response, RouteHandler};
 use crate::handshake::{is_handshake, is_handshake_head};
 #[cfg(not(feature = "websocket"))]
@@ -58,6 +58,7 @@ use extract::{Content, content};
 use mount::Mount;
 use path::{PathPattern, decode_segments};
 use table::{Lookup, RouteTable};
+use urls::{Names, Target};
 pub use urls::{RouteUrls, UrlForError};
 #[cfg(feature = "websocket")]
 use websocket::WebSocketRoute;
@@ -75,6 +76,7 @@ pub struct Router {
     // the deepest first, so a mount inside another answers for its own paths
     #[cfg(feature = "static-files")]
     mounts: Vec<Mount>,
+    names: Names,
     limits: InputLimits,
     #[cfg(feature = "websocket")]
     websocket_limits: WebSocketLimits,
@@ -126,6 +128,7 @@ impl FormUse {
 }
 
 struct Route {
+    #[cfg(feature = "openapi")]
     name: Option<String>,
     // shared with the thread that reads a large body
     inputs: Arc<Inputs>,
@@ -216,6 +219,7 @@ impl Default for Router {
             websockets: RouteTable::new(),
             #[cfg(feature = "static-files")]
             mounts: Vec::new(),
+            names: Names::default(),
             limits: InputLimits::default(),
             #[cfg(feature = "websocket")]
             websocket_limits: WebSocketLimits::default(),
@@ -254,16 +258,19 @@ impl Router {
     ///
     /// # Errors
     ///
-    /// Returns a [`RouteError`] when the description is invalid or the route matches the same
-    /// requests as one already added; the router is then left as it was.
+    /// Returns a [`RouteError`] when the description is invalid, its
+    /// [name](RouteDescription::with_name) is taken, or the route matches the same requests as
+    /// one already added; the router is then left as it was.
     pub fn route(
         &mut self,
         description: RouteDescription,
         handler: impl RouteHandler,
     ) -> Result<(), RouteError> {
         let pattern = parse_path(&description)?;
+        let named = self.check_name(description.name(), &pattern, Protocol::Http)?;
         let method = description.method().clone();
-        let name = description.name().map(str::to_owned);
+        #[cfg(feature = "openapi")]
+        let name = description.name().map(|name| name.as_str().to_owned());
         #[cfg(feature = "openapi")]
         let (tags, docs) = (description.tags().to_vec(), description.docs().clone());
         let body_limit = description.body_limit();
@@ -285,6 +292,7 @@ impl Router {
             method,
             pattern,
             Route {
+                #[cfg(feature = "openapi")]
                 name,
                 inputs: Arc::new(inputs),
                 body_limit,
@@ -302,6 +310,7 @@ impl Router {
                 endpoint: Box::new(handler),
             },
         )?;
+        self.push_name(named);
         self.has_body_limits |= body_limit.is_some();
         #[cfg(feature = "multipart")]
         {
@@ -315,10 +324,25 @@ impl Router {
     ///
     /// # Errors
     ///
-    /// Returns a [`RouteError`] when the path is invalid or already mounted.
+    /// Returns a [`RouteError`] when the path is invalid or already mounted, or the
+    /// [name](StaticFiles::name) is empty or taken.
     #[cfg(feature = "static-files")]
     pub fn mount(&mut self, path: impl Into<String>, files: StaticFiles) -> Result<(), RouteError> {
+        let name = files
+            .mount_name()
+            .map(|name| RouteName::Given(name.to_owned()));
         let mount = Mount::new(path.into(), files)?;
+        let named = match name {
+            Some(name) => {
+                let target = Target::Mount {
+                    path: mount.path().to_owned(),
+                    segments: mount.segments().to_vec(),
+                };
+                self.names.check(&name, &target)?;
+                Some((name, target))
+            }
+            None => None,
+        };
         if self
             .mounts
             .iter()
@@ -332,22 +356,38 @@ impl Router {
             .mounts
             .partition_point(|existing| existing.depth() >= mount.depth());
         self.mounts.insert(index, mount);
+        self.push_name(named);
         Ok(())
     }
 
-    /// The paths of the named routes, which build a route's URL from its name.
-    ///
-    /// The HTTP routes come first, in the order added, then the WebSocket routes.
+    // checked before the route is added, so a refused route leaves no name behind
+    fn check_name(
+        &self,
+        name: Option<&RouteName>,
+        pattern: &PathPattern,
+        protocol: Protocol,
+    ) -> Result<Option<(RouteName, Target)>, RouteError> {
+        let Some(name) = name else {
+            return Ok(None);
+        };
+        let target = Target::Route {
+            pattern: pattern.clone(),
+            protocol,
+        };
+        self.names.check(name, &target)?;
+        Ok(Some((name.clone(), target)))
+    }
+
+    fn push_name(&mut self, named: Option<(RouteName, Target)>) {
+        if let Some((name, target)) = named {
+            self.names.push(name, target);
+        }
+    }
+
+    /// The paths of the named routes and mounts, which build a route's URL from its name.
     #[must_use]
     pub fn urls(&self) -> RouteUrls {
-        let routes = self.routes.iter().filter_map(|(_, pattern, route)| {
-            Some((route.name.as_deref()?, pattern, Protocol::Http))
-        });
-        #[cfg(feature = "websocket")]
-        let routes = routes.chain(self.websockets.iter().filter_map(|(_, pattern, route)| {
-            Some((route.name.as_deref()?, pattern, Protocol::WebSocket))
-        }));
-        RouteUrls::new(routes)
+        self.names.urls()
     }
 
     #[cfg(feature = "openapi")]
@@ -677,7 +717,7 @@ mod tests {
             ""
         };
         format!(
-            "Router {{ routes: [{listed}], {websockets}{mounts}limits: {limits}, \
+            "Router {{ routes: [{listed}], {websockets}{mounts}names: [], limits: {limits}, \
              {websocket_settings}has_body_limits: false{forms} }}"
         )
     }

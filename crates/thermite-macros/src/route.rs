@@ -53,19 +53,20 @@ pub(crate) fn expand(
                 ));
             }
             let limits = limit_settings(&arguments.limits);
-            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #limits #docs }
+            let named = named(&arguments);
+            quote! { ::thermite::Route::new(::thermite::Method::#method, #path, #handler) #named #limits #docs }
         }
         RouteKind::WebSocket => {
             if let Some(setting) = arguments.first_response_setting {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, dependencies, scopes and limits, since it answers no status",
+                    "a WebSocket route takes only its path, name, dependencies, scopes and limits, since it answers no status",
                 ));
             }
             if let Some(setting) = arguments.docs.first {
                 return Err(Error::new(
                     setting,
-                    "a WebSocket route takes only its path, dependencies, scopes and limits, since it is not in the docs",
+                    "a WebSocket route takes only its path, name, dependencies, scopes and limits, since it is not in the docs",
                 ));
             }
             if let Some((setting, _)) = &arguments.limits.body {
@@ -76,7 +77,8 @@ pub(crate) fn expand(
             }
             let handler = guarded(&quote!(::thermite::WebSocketHandler), &arguments, name);
             let limits = limit_settings(&arguments.limits);
-            quote! { ::thermite::Route::websocket(#path, #handler) #limits }
+            let named = named(&arguments);
+            quote! { ::thermite::Route::websocket(#path, #handler) #named #limits }
         }
     };
     let conditions: Vec<_> = attributes_named(&function.attrs, "cfg").collect();
@@ -116,6 +118,14 @@ fn handler(arguments: &RouteArguments, name: &Ident) -> TokenStream {
         };
     }
     handler
+}
+
+fn named(arguments: &RouteArguments) -> TokenStream {
+    arguments
+        .name
+        .as_ref()
+        .map(|name| quote!(.name(#name)))
+        .unwrap_or_default()
 }
 
 fn limit_settings(settings: &LimitSettings) -> TokenStream {
@@ -391,7 +401,7 @@ mod tests {
 
             assert_eq!(
                 error,
-                "a WebSocket route takes only its path, dependencies, scopes and limits, since it answers no status"
+                "a WebSocket route takes only its path, name, dependencies, scopes and limits, since it answers no status"
             );
         }
     }
@@ -457,6 +467,34 @@ mod tests {
         };
 
         assert!(!expanded(quote!("/items"), function).contains("description"));
+    }
+
+    #[test]
+    fn names_the_route_before_its_other_settings() {
+        let function = quote! {
+            async fn read_items() {}
+        };
+
+        let http = expanded(
+            quote!("/items", name = "items", summary = "Read"),
+            function.clone(),
+        );
+        let websocket = expand(
+            RouteKind::WebSocket,
+            quote!("/feed", name = "feed"),
+            function,
+        )
+        .unwrap()
+        .to_string();
+
+        let expected = quote! {
+            ::thermite::Route::new(::thermite::Method::GET, "/items", read_items)
+                .name("items")
+                .summary("Read")
+        };
+        assert!(http.contains(&expected.to_string()), "{http}");
+        let expected = quote!(::thermite::Route::websocket("/feed", read_items).name("feed"));
+        assert!(websocket.contains(&expected.to_string()), "{websocket}");
     }
 
     #[test]
@@ -630,7 +668,7 @@ mod tests {
 
         assert_eq!(
             error,
-            "a WebSocket route takes only its path, dependencies, scopes and limits, since it is not in the docs"
+            "a WebSocket route takes only its path, name, dependencies, scopes and limits, since it is not in the docs"
         );
         assert!(!expanded.contains(". description"));
         assert!(!expanded.contains(". deprecated"));

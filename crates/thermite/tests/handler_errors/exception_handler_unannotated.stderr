@@ -1,0 +1,18 @@
+error[E0277]: `{closure@$DIR/tests/handler_errors/exception_handler_unannotated.rs:4:42: 4:64}` is not an exception handler
+ --> tests/handler_errors/exception_handler_unannotated.rs:4:42
+  |
+4 |     let _ = App::new().exception_handler(|_, error: &HttpError| error.status());
+  |                        ----------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not an exception handler
+  |                        |
+  |                        required by a bound introduced by this call
+  |
+  = help: the trait `ExceptionHandler<_, _>` is not implemented for closure `{closure@$DIR/tests/handler_errors/exception_handler_unannotated.rs:4:42: 4:64}`
+  = note: an exception handler takes `&RequestInfo` and a reference to the error, such as `&HttpError`, both written out in a closure, and returns a response, or a future of one that is `Send`
+note: required by a bound in `App::exception_handler`
+ --> src/app.rs
+  |
+  |     pub fn exception_handler<E, Kind, ErrorHandler>(mut self, handler: ErrorHandler) -> Self
+  |            ----------------- required by a bound in this associated function
+...
+  |         ErrorHandler: ExceptionHandler<E, Kind>,
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `App::exception_handler`

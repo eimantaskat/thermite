@@ -51,6 +51,10 @@ impl Mount {
         &self.path
     }
 
+    pub(super) fn segments(&self) -> &[String] {
+        &self.segments
+    }
+
     pub(super) fn depth(&self) -> usize {
         self.segments.len()
     }

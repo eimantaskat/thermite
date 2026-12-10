@@ -4,7 +4,7 @@ use serde_json::Value;
 use serde_json::json;
 use thermite::{
     App, HttpError, Json, Method, Model, Path, RouteError, Router, StatusCode, TestClient, delete,
-    get, head, options, patch, post, put, routes, trace,
+    get, head, options, patch, post, put, routes,
 };
 
 use crate::support::{TestResult, with_docs};
@@ -55,11 +55,6 @@ async fn answer_options() -> &'static str {
     "OPTIONS"
 }
 
-#[trace("/")]
-async fn answer_trace() -> &'static str {
-    "TRACE"
-}
-
 // compiled out together with its route, which no `routes!` could name
 #[get("/hidden")]
 #[cfg(any())]
@@ -82,16 +77,17 @@ mod admin {
 
 #[tokio::test]
 async fn each_attribute_routes_its_method_to_its_path() -> TestResult {
-    let app = App::new().routes(routes![
-        answer_get,
-        answer_post,
-        answer_put,
-        answer_patch,
-        answer_delete,
-        answer_head,
-        answer_options,
-        answer_trace,
-    ])?;
+    let app = App::new()
+        .routes(routes![
+            answer_get,
+            answer_post,
+            answer_put,
+            answer_patch,
+            answer_delete,
+            answer_head,
+            answer_options,
+        ])?
+        .trace("/", || async { "TRACE" })?;
     let client = TestClient::start(app).await?;
 
     let mut answered = Vec::new();

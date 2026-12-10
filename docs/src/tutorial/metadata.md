@@ -51,7 +51,7 @@ A `Contact` has only the parts given: `Contact::new().email("dp@x-force.example.
 ## Metadata for tags
 
 The tags of the routes come from the routers, as on [Bigger applications](bigger-applications.md), or from the route itself, as on [Route settings in the docs](path-operation-configuration.md).
-`.tag(Tag::new(...))` describes one, like an entry of FastAPI's `openapi_tags`:
+`.tag_metadata(Tag::new(...))` describes one, like an entry of FastAPI's `openapi_tags`:
 
 ```rust
 {{#include ../../../docs_src/src/bin/metadata.rs:tags}}

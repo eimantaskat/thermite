@@ -136,6 +136,7 @@ impl<T> RouteTable<T> {
         self.entries.iter_mut().map(|entry| &mut entry.value)
     }
 
+    #[cfg(any(feature = "openapi", test))]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Method, &PathPattern, &T)> {
         self.entries
             .iter()

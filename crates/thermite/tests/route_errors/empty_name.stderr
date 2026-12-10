@@ -1,0 +1,5 @@
+error: a route's name can't be empty
+ --> tests/route_errors/empty_name.rs:3:19
+  |
+3 | #[get("/", name = "")]
+  |                   ^^

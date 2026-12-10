@@ -204,7 +204,7 @@ macro_rules! impl_handler {
             // what the handler answers comes first, then what each extractor rejects with
             fn describe(&self, description: RouteDescription) -> RouteDescription {
                 let description = match handler_name::<Function>() {
-                    Some(name) => description.with_name(name),
+                    Some(name) => description.with_function_name(name),
                     None => description,
                 };
                 let description = describe_responses::<Output::Output>(description);
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(
             describe(&handler),
             RouteDescription::new(Method::GET, "/items")
-                .with_name("read_items")
+                .with_function_name("read_items")
                 .response(ResponseDescription::success(StatusCode::OK))
                 .response(ResponseDescription::new(StatusCode::NOT_FOUND, "Missing"))
         );

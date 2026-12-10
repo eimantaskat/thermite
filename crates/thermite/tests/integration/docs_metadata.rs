@@ -86,8 +86,8 @@ fn app() -> App {
                 .email("dp@x-force.example.com"),
         )
         .license(License::spdx("Apache 2.0", "Apache-2.0"))
-        .tag(Tag::new("users").description("Operations with users"))
-        .tag(
+        .tag_metadata(Tag::new("users").description("Operations with users"))
+        .tag_metadata(
             Tag::new("items")
                 .description("Manage items")
                 .external_docs(ExternalDocs::new("https://example.com/").description("Items docs")),

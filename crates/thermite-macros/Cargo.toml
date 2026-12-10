@@ -22,6 +22,7 @@ syn.workspace = true
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }
 thermite = { workspace = true, features = ["websocket"] }
+thiserror.workspace = true
 
 [lints]
 workspace = true

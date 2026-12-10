@@ -4,6 +4,7 @@ use std::sync::Arc;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde_json::{Value, json};
 
+use crate::description::ResponseDescription;
 use crate::handler::Response;
 use crate::response::{attach_error, json_response};
 use crate::schema::{Field, Schema};
@@ -74,14 +75,64 @@ impl HttpError {
         Schema::object([Field::new("detail", Schema::string())])
     }
 
+    /// How the docs list an error with `status` and a text detail: a `{"detail": string}` body under `description`.
+    ///
+    /// ```
+    /// use http::StatusCode;
+    /// use thermite_core::HttpError;
+    ///
+    /// let missing = HttpError::response_description(StatusCode::NOT_FOUND, "Item not found");
+    /// assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    /// ```
+    #[must_use]
+    pub fn response_description(
+        status: StatusCode,
+        description: impl Into<String>,
+    ) -> ResponseDescription {
+        ResponseDescription::new(status, description).with_schema(Self::text_schema())
+    }
+
     /// The response answering the error.
     ///
     /// The response carries the error too, so an exception handler can still read it.
     #[must_use]
     pub fn into_response(self) -> Response {
+        let mut response = self.response();
+        attach_error(&mut response, Arc::new(self));
+        response
+    }
+
+    /// The response answering the error, carrying `error` in its place, so an exception handler finds `error`'s type rather than an `HttpError`.
+    ///
+    /// An error type of the app's own answers with it as an `HttpError` would, while an
+    /// exception handler for that type can still replace the answer.
+    ///
+    /// ```
+    /// use http::StatusCode;
+    /// use thermite_core::{HttpError, response_error};
+    ///
+    /// #[derive(Debug, thiserror::Error)]
+    /// #[error("Item not found")]
+    /// struct ItemNotFound;
+    ///
+    /// let response = HttpError::new(StatusCode::NOT_FOUND, "Item not found")
+    ///     .into_response_for(ItemNotFound);
+    /// let error = response_error(&response).and_then(|error| error.downcast_ref::<ItemNotFound>());
+    /// assert!(error.is_some());
+    /// ```
+    #[must_use]
+    pub fn into_response_for(
+        self,
+        error: impl std::error::Error + Send + Sync + 'static,
+    ) -> Response {
+        let mut response = self.response();
+        attach_error(&mut response, Arc::new(error));
+        response
+    }
+
+    fn response(&self) -> Response {
         let mut response = json_response(self.status, json!({ "detail": self.detail }).to_string());
         response.headers_mut().extend(self.headers.as_ref().clone());
-        attach_error(&mut response, Arc::new(self));
         response
     }
 }
@@ -121,6 +172,33 @@ mod tests {
         );
         let attached = response_error(&response).and_then(|error| error.downcast_ref());
         assert_eq!(attached, Some(&error));
+    }
+
+    #[test]
+    fn answers_as_itself_while_carrying_another_error() {
+        let error = HttpError::new(StatusCode::CONFLICT, "Taken")
+            .with_header(ALLOW, HeaderValue::from_static("GET"));
+        let carried = HttpError::new(StatusCode::IM_A_TEAPOT, "carried");
+
+        let response = error.into_response_for(carried.clone());
+
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(response.headers()[ALLOW], "GET");
+        assert_eq!(
+            response.body().as_bytes(),
+            Some(&bytes::Bytes::from(r#"{"detail":"Taken"}"#))
+        );
+        let attached = response_error(&response).and_then(|error| error.downcast_ref());
+        assert_eq!(attached, Some(&carried));
+    }
+
+    #[test]
+    fn lists_a_text_detail_in_the_docs() {
+        assert_eq!(
+            HttpError::response_description(StatusCode::NOT_FOUND, "Missing"),
+            ResponseDescription::new(StatusCode::NOT_FOUND, "Missing")
+                .with_schema(HttpError::text_schema())
+        );
     }
 
     // clippy's result_large_err warns from 128 bytes, in the code of every user returning one

@@ -1,7 +1,7 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use thermite::{App, RouteError, Server, StaticFiles, get, routes};
+use thermite::{App, RequestInfo, RouteError, Server, StaticFiles, get, routes};
 // ANCHOR_END: imports
 
 // ANCHOR: app
@@ -12,10 +12,17 @@ async fn root() -> &'static str {
 
 fn app() -> Result<App, RouteError> {
     App::new()
-        .routes(routes![root])?
-        .mount("/static", StaticFiles::new("static"))
+        .routes(routes![root, stylesheet])?
+        .mount("/static", StaticFiles::new("static").name("static"))
 }
 // ANCHOR_END: app
+
+// ANCHOR: named
+#[get("/stylesheet")]
+async fn stylesheet(request: RequestInfo) -> Result<String, thermite::Error> {
+    Ok(request.url_path_for("static", [("path", "css/site.css")])?)
+}
+// ANCHOR_END: named
 
 // shown on the page and used only by its test
 #[cfg(test)]
@@ -69,11 +76,13 @@ mod shown_tests {
         let found = client.get("/static/hello.txt").send().await?;
         let missing = client.get("/static/missing.txt").send().await?;
         let root = client.get("/").send().await?;
+        let stylesheet = client.get("/stylesheet").send().await?;
 
         assert_eq!(found.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         assert_eq!(missing.text()?, r#"{"detail":"Not Found"}"#);
         assert_eq!(root.text()?, "Hello World");
+        assert_eq!(stylesheet.text()?, "/static/css/site.css");
         client.stop().await;
         Ok(())
     }

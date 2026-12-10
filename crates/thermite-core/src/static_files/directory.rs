@@ -21,6 +21,7 @@ use crate::response::internal_server_error;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticFiles {
     directory: PathBuf,
+    name: Option<String>,
     html: bool,
     check_dir: bool,
     symlinks: Symlinks,
@@ -40,11 +41,24 @@ impl StaticFiles {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
+            name: None,
             html: false,
             check_dir: true,
             symlinks: Symlinks::Inside,
             hidden_files: HiddenFiles::Refused,
         }
+    }
+
+    /// Names the mount, so a URL to one of its files can be built from the name, as for a named route.
+    ///
+    /// The URL takes one parameter, `path`, the file's path below the mount, such as
+    /// `RequestInfo::url_for("static", [("path", "css/site.css")])` for `/static/css/site.css`.
+    /// Adding the mount fails when the name is empty, or when a route or another mount already
+    /// goes by it with a single parameter named `path`.
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// HTML mode: a directory answers its `index.html`, and a missing file the directory's `404.html`.
@@ -82,6 +96,10 @@ impl StaticFiles {
     pub fn serve_hidden_files(mut self, serve_hidden_files: bool) -> Self {
         self.hidden_files = HiddenFiles::from_serve(serve_hidden_files);
         self
+    }
+
+    pub(crate) fn mount_name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     pub(crate) fn directory(&self) -> &Path {

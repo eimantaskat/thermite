@@ -21,13 +21,12 @@ use thermite_core::{IntoWebSocketOrigins, WebSocketLimits};
 use tokio::sync::OnceCell;
 
 use crate::dependency::{Dependency, RouteDependency};
-use crate::exception::ExceptionHandlers;
+use crate::exception::{ExceptionHandler, ExceptionHandlers};
 use crate::handler::Handler;
 use crate::lifespan::Lifespan;
 use crate::method_routes::method_routes;
 use crate::request_info::RequestInfo;
 use crate::resource::Resource;
-use crate::response::IntoResponse;
 use crate::route::Route;
 use crate::router::Router;
 #[cfg(feature = "websocket")]
@@ -237,8 +236,10 @@ impl App {
 
     /// Answers every response carrying an error of type `E` with what `handler` makes of it, like FastAPI's `exception_handler`.
     ///
-    /// `handler` gets the request and the error, as FastAPI's `(request, exc)`. `E` can be
-    /// [`HttpError`](crate::HttpError),
+    /// `handler` gets the request and the error, as FastAPI's `(request, exc)`, and returns a
+    /// response, or is `async` and returns a future of one, so it can wait on a database or
+    /// another service. A closure annotates both arguments, as in `|request: &RequestInfo,
+    /// error: &HttpError|`. `E` can be [`HttpError`](crate::HttpError),
     /// [`RequestValidationError`](crate::RequestValidationError), or an error type of the
     /// app's own that its handlers return. Exception handlers run inside the middleware, which
     /// sees the replaced response, as in Starlette.
@@ -246,25 +247,28 @@ impl App {
     /// they do.
     ///
     /// ```
-    /// use thermite::{App, HttpError, RequestInfo};
+    /// use thermite::{App, HttpError, RequestInfo, StatusCode};
     ///
-    /// let app = App::new().exception_handler(|request: &RequestInfo, error: &HttpError| {
+    /// async fn log_failure(request: &RequestInfo, error: &HttpError) -> (StatusCode, String) {
+    ///     // an async handler can await here, such as to record the failure
     ///     (error.status(), format!("{} failed: {error}", request.uri().path()))
-    /// });
+    /// }
+    ///
+    /// let app = App::new().exception_handler(log_failure);
     /// ```
     #[must_use]
-    pub fn exception_handler<E, Output>(
-        mut self,
-        handler: impl Fn(&RequestInfo, &E) -> Output + Send + Sync + 'static,
-    ) -> Self
+    pub fn exception_handler<E, Kind, ErrorHandler>(mut self, handler: ErrorHandler) -> Self
     where
         E: StdError + Send + Sync + 'static,
-        Output: IntoResponse,
+        Kind: 'static,
+        ErrorHandler: ExceptionHandler<E, Kind>,
     {
         // only the validation error is known to come from every route that reads input
         #[cfg(feature = "openapi")]
         if TypeId::of::<E>() == TypeId::of::<RequestValidationError>() {
-            self.openapi = self.openapi.validation_responses(Output::describe());
+            self.openapi = self
+                .openapi
+                .validation_responses(<ErrorHandler::Output as crate::IntoResponse>::describe());
         }
         self.exception_handlers.add(handler);
         self
@@ -451,7 +455,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns the [`RouteError`] of the first route that cannot be added.
+    /// Returns the [`RouteError`] of the first route that cannot be added, such as one whose
+    /// [name](Route::name) is taken.
     pub fn routes(mut self, routes: impl IntoIterator<Item = Route>) -> Result<Self, RouteError> {
         for route in routes {
             route.add_to(&mut self.router, &mut self.lifespan, &self.dependencies)?;
@@ -465,7 +470,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns a [`RouteError`] when the path is invalid or already mounted, or the directory does not exist.
+    /// Returns a [`RouteError`] when the path is invalid or already mounted, the directory does
+    /// not exist, or the [name](StaticFiles::name) is empty or taken.
     #[cfg(feature = "static-files")]
     pub fn mount(
         mut self,
@@ -512,7 +518,9 @@ impl Pipeline for App {
         // the router takes the request, so a copy is kept for the exception handlers
         let info = (!self.exception_handlers.is_empty()).then(|| RequestInfo::new(&request));
         let response = self.router.handle(request).await;
-        self.exception_handlers.handle(info.as_ref(), response)
+        self.exception_handlers
+            .handle(info.as_ref(), response)
+            .await
     }
 }
 

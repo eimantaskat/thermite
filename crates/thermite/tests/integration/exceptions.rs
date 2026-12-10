@@ -155,3 +155,96 @@ fn an_error_shows_the_error_it_wraps() {
     assert_eq!(error.to_string(), "404 Not Found: Item not found");
     assert!(format!("{error:?}").starts_with("HttpError { status: 404,"));
 }
+
+// stands for what an async handler waits on, such as a database
+async fn record(detail: &Value) -> String {
+    tokio::task::yield_now().await;
+    detail.as_str().unwrap_or_default().to_owned()
+}
+
+async fn recorded(request: &RequestInfo, error: &HttpError) -> (StatusCode, String) {
+    let recorded = record(error.detail()).await;
+    (
+        error.status(),
+        format!("{} {recorded}", request.uri().path()),
+    )
+}
+
+#[tokio::test]
+async fn an_async_exception_handler_answers_after_awaiting() -> TestResult {
+    let by_function = App::new()
+        .get("/items", find_item)?
+        .exception_handler(recorded);
+    let by_closure = App::new().get("/items", find_item)?.exception_handler(
+        async |_: &RequestInfo, error: &ParseIntError| {
+            tokio::task::yield_now().await;
+            (StatusCode::BAD_REQUEST, format!("not a number: {error}"))
+        },
+    );
+    let by_future = App::new().get("/items", find_item)?.exception_handler(
+        |_: &RequestInfo, error: &HttpError| {
+            let status = error.status();
+            async move { status }
+        },
+    );
+    let function = thermite::TestClient::start(by_function).await?;
+    let closure = thermite::TestClient::start(by_closure).await?;
+    let future = thermite::TestClient::start(by_future).await?;
+
+    let missing = function.get("/items?id=0").send().await?;
+    let invalid = closure.get("/items?id=x").send().await?;
+    let bare = future.get("/items?id=0").send().await?;
+    function.stop().await;
+    closure.stop().await;
+    future.stop().await;
+
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.text()?, "/items Item not found");
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        invalid.text()?,
+        "not a number: invalid digit found in string"
+    );
+    assert_eq!(bare.status(), StatusCode::NOT_FOUND);
+    assert_eq!(bare.text()?, "");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_latest_handler_wins_whether_plain_or_async() -> TestResult {
+    let app = App::new()
+        .get("/items", find_item)?
+        .exception_handler(recorded)
+        .exception_handler(|_: &RequestInfo, _: &HttpError| "plain");
+    let client = thermite::TestClient::start(app).await?;
+
+    let missing = client.get("/items?id=0").send().await?;
+    client.stop().await;
+
+    assert_eq!(missing.text()?, "plain");
+    Ok(())
+}
+
+#[cfg(feature = "openapi")]
+#[tokio::test]
+async fn an_async_validation_error_handler_replaces_the_422_in_the_docs() -> TestResult {
+    let app = crate::support::with_docs(App::new().get("/items", find_item)?.exception_handler(
+        async |_: &RequestInfo, error: &RequestValidationError| -> (StatusCode, Json<Value>) {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(Value::from(error.errors().len())),
+            )
+        },
+    ));
+    let client = thermite::TestClient::start(app).await?;
+
+    let invalid = client.get("/items").send().await?;
+    let document: Value = client.get("/openapi.json").send().await?.json()?;
+    client.stop().await;
+
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(invalid.text()?, "1");
+    let responses = &document["paths"]["/items"]["get"]["responses"];
+    assert!(responses.get("422").is_none(), "{responses}");
+    Ok(())
+}
