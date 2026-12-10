@@ -58,10 +58,11 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     async fn finish(&self, mut response: Response, head: bool) -> Response {
         frame_like_hyper(&mut response, head);
         // the server runs them after the response is sent, which here is before the response is returned
-        let tasks = take_background_tasks(&mut response);
-        match self.panics {
-            Panics::Reach => run_in_order(tasks).await,
-            Panics::Answer500 => run_catching_panics(tasks).await,
+        if let Some(tasks) = take_background_tasks(&mut response) {
+            match self.panics {
+                Panics::Reach => run_in_order(tasks).await,
+                Panics::Answer500 => run_catching_panics(tasks).await,
+            }
         }
         response
     }

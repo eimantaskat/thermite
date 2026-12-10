@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use std::error::Error;
 use std::future::{Future, pending, ready};
 use std::net::SocketAddr;
@@ -45,23 +46,49 @@ impl RequestHandler for AddingTasks {
         match request.uri().path() {
             "/waits" => {
                 let release = Arc::clone(&self.release);
-                tasks.add(async move {
-                    release.notified().await;
-                    first.record("first");
-                });
-                tasks.add(async move { second.record("second") });
+                tasks
+                    .add(async move {
+                        release.notified().await;
+                        first.record("first");
+                    })
+                    .expect("a list not yet finished takes every task");
+                tasks
+                    .add(async move { second.record("second") })
+                    .expect("a list not yet finished takes every task");
             }
             "/panics" => {
-                tasks.add(async move { first.record("before the panic") });
-                tasks.add(async { fail() });
-                tasks.add(async move { second.record("after the panic") });
+                tasks
+                    .add(async move { first.record("before the panic") })
+                    .expect("a list not yet finished takes every task");
+                tasks
+                    .add(async { fail() })
+                    .expect("a list not yet finished takes every task");
+                tasks
+                    .add(async move { second.record("after the panic") })
+                    .expect("a list not yet finished takes every task");
             }
-            "/slow" => tasks.add(async move {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                first.record("slow");
-            }),
-            "/endless" => tasks.add(pending()),
-            "/quick" => tasks.add(async move { first.record("quick") }),
+            "/slow" => tasks
+                .add(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    first.record("slow");
+                })
+                .expect("a list not yet finished takes every task"),
+            "/endless" => tasks
+                .add(pending())
+                .expect("a list not yet finished takes every task"),
+            "/quick" => tasks
+                .add(async move { first.record("quick") })
+                .expect("a list not yet finished takes every task"),
+            "/chained" => {
+                let more = tasks.clone();
+                tasks
+                    .add(async move {
+                        more.add(async move { second.record("added by the first") })
+                            .expect("a list not yet finished takes every task");
+                        first.record("first");
+                    })
+                    .expect("a list not yet finished takes every task");
+            }
             _ => {}
         }
         let mut response = text_response(StatusCode::OK, "sent");
@@ -219,6 +246,33 @@ async fn a_panicking_task_reaches_the_caller_in_process_unless_caught() -> TestR
     assert_eq!(
         events.recorded(),
         ["request", "before the panic", "request", "before the panic"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn runs_a_task_a_running_task_adds_after_it() -> TestResult {
+    let events = Events::default();
+    let server = RunningServer::start(AddingTasks::new(&events)).await?;
+    let in_process = InProcessServer::start(AddingTasks::new(&events)).await?;
+
+    let response = reqwest::get(server.url("/chained")).await?;
+    server.stop().await?;
+    let in_process_response = in_process.send(get("/chained")?).await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(in_process_response.status(), StatusCode::OK);
+    assert_eq!(
+        events.recorded(),
+        [
+            "request",
+            "first",
+            "added by the first",
+            "shutdown",
+            "request",
+            "first",
+            "added by the first"
+        ]
     );
     Ok(())
 }

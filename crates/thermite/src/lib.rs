@@ -138,17 +138,17 @@ pub use thermite_core::StaticFiles;
 #[cfg(feature = "multipart")]
 pub use thermite_core::UploadReader;
 pub use thermite_core::{
-    ApiKeyLocation, Arguments, BackgroundTasks, Body, BodyError, BoxError, ContentSecurityPolicy,
-    CorsMiddleware, CorsMiddlewareBuilder, Field, FileError, FileResponse, FrameOptions, Hsts,
-    HttpAuthorizationCredentials, HttpBasicCredentials, HttpError, HttpsRedirectMiddleware,
-    InputLimits, InvalidContentSecurityPolicy, InvalidCookie, InvalidCors, InvalidCredentials,
-    InvalidHostPattern, InvalidHsts, InvalidProxy, Limit, Middleware, Next, NotLocal, OAuth2Flow,
-    Parameter, ParameterLocation, Redirect, ReferrerPolicy, Request, RequestValidationError,
-    Response, ResponseDescription, RouteDescription, RouteError, SameSite, Schema, SchemaLocation,
-    SchemaProblem, SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError,
-    ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies, UnknownFields, UrlForError,
-    Value, read_api_key, read_authorization, read_basic_credentials, read_bearer_credentials,
-    read_bearer_token,
+    ApiKeyLocation, Arguments, BackgroundTasks, BackgroundTasksFinished, Body, BodyError, BoxError,
+    ContentSecurityPolicy, CorsMiddleware, CorsMiddlewareBuilder, Field, FileError, FileResponse,
+    FrameOptions, Hsts, HttpAuthorizationCredentials, HttpBasicCredentials, HttpError,
+    HttpsRedirectMiddleware, InputLimits, InvalidContentSecurityPolicy, InvalidCookie, InvalidCors,
+    InvalidCredentials, InvalidHostPattern, InvalidHsts, InvalidProxy, Limit, Middleware, Next,
+    NotLocal, OAuth2Flow, Parameter, ParameterLocation, Redirect, ReferrerPolicy, Request,
+    RequestValidationError, Response, ResponseDescription, RouteDescription, RouteError, SameSite,
+    Schema, SchemaLocation, SchemaProblem, SecurityHeadersMiddleware, SecuritySchemeDescription,
+    Server, ServerError, ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies,
+    UnknownFields, UrlForError, Value, read_api_key, read_authorization, read_basic_credentials,
+    read_bearer_credentials, read_bearer_token,
 };
 #[cfg(feature = "openapi")]
 pub use thermite_core::{

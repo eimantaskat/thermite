@@ -138,7 +138,6 @@ Pydantic's default mode converts a value that is close enough to the type asked 
 
 - The deprecated `@app.on_event` hooks have no counterpart, and a resource's `stop` can't report a failure. [Lifespan events](../advanced/events.md)
 - `stop` runs only on a graceful shutdown, which `serve_with_shutdown` gives. `serve` runs until the process is killed, where uvicorn shuts down gracefully on Ctrl+C by default. [Server settings](../advanced/server-settings.md#stopping-gracefully)
-- A background task added through a copy of `BackgroundTasks` kept after the response is ready is dropped without running. [Background tasks](../tutorial/background-tasks.md)
 - A response's background tasks have 5 minutes in all by default, where Starlette waits for them however long they take, and a connection runs the tasks of at most 16 responses at once, holding its next request back until one ends, where uvicorn takes the next request with no bound on the tasks left running. A task that never ends would otherwise hold its connection forever, and a client could pile up tasks on one connection. `Server::with_background_task_timeout` and `Server::with_background_task_limit` change them. [Server settings](../advanced/server-settings.md#background-tasks)
 
 ## The server

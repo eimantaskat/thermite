@@ -12,9 +12,12 @@ use crate::parse::parse_authority;
 /// that is not a browser and is let through, and one whose `Origin` is not an origin, or is
 /// sent twice, is refused with 400.
 ///
-/// The same origin is an `http` or `https` page served from the host and port the handshake's
-/// `Host` header names, whatever the scheme, so a proxy that ends TLS in front of the app still
-/// passes it; checking it without a single valid `Host` header answers 400. A listed origin is
+/// The same origin is a page served from the host and port the handshake's `Host` header
+/// names. When a [trusted proxy](crate::TrustedProxies) says the client used `https`, the page
+/// must be `https` too; otherwise it may be `http` or `https`, since a proxy no one trusted may
+/// have ended TLS in front of the app. The proxy passes the client's own `Host` on, as it does
+/// for every URL the app writes; checking it without a single valid `Host` header answers
+/// 400. A listed origin is
 /// matched with its scheme. A page that points a host name of its own at the app's address
 /// (DNS rebinding) sends that name in both headers and passes as the same origin, so an app
 /// reached by its place on the network, such as one on `localhost`, also adds
@@ -139,8 +142,8 @@ impl WebSocketOrigins {
         Ok(self)
     }
 
-    // the status a handshake with these `headers` is refused with
-    pub(crate) fn check(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
+    // the status a handshake with these `headers` is refused with, `secure` when the client is known to have used TLS
+    pub(crate) fn check(&self, headers: &HeaderMap, secure: bool) -> Result<(), StatusCode> {
         let mut values = headers.get_all(ORIGIN).iter();
         let value = match (values.next(), values.next()) {
             (None, _) => return Ok(()),
@@ -168,7 +171,7 @@ impl WebSocketOrigins {
             return Ok(());
         }
         match same_origin {
-            SameOrigin::Allowed if is_same_origin(&origin, headers)? => Ok(()),
+            SameOrigin::Allowed if is_same_origin(&origin, headers, secure)? => Ok(()),
             SameOrigin::Allowed | SameOrigin::Refused => Err(StatusCode::FORBIDDEN),
         }
     }
@@ -245,8 +248,8 @@ mod sealed {
     impl Sealed for Result<super::WebSocketOrigins, super::InvalidOrigin> {}
 }
 
-// a Host header without a port names the port the origin's scheme leaves out, since the scheme the client used is not known here
-fn is_same_origin(origin: &Origin, headers: &HeaderMap) -> Result<bool, StatusCode> {
+// over TLS the page is https; otherwise the scheme the client used is not known, so a Host header without a port names the port the origin's scheme leaves out
+fn is_same_origin(origin: &Origin, headers: &HeaderMap, secure: bool) -> Result<bool, StatusCode> {
     let mut values = headers.get_all(HOST).iter();
     let host = match (values.next(), values.next()) {
         (Some(value), None) => value.to_str().ok().and_then(parse_authority),
@@ -254,7 +257,12 @@ fn is_same_origin(origin: &Origin, headers: &HeaderMap) -> Result<bool, StatusCo
     }
     .ok_or(StatusCode::BAD_REQUEST)?;
     // only a page is served from the app, and a page is served over http or https
-    if !matches!(origin.scheme.as_str(), "http" | "https") {
+    let page_schemes: &[&str] = if secure {
+        &["https"]
+    } else {
+        &["http", "https"]
+    };
+    if !page_schemes.contains(&origin.scheme.as_str()) {
         return Ok(false);
     }
     let port = host.port_u16().or_else(|| default_port(&origin.scheme));
@@ -277,7 +285,7 @@ mod tests {
     }
 
     fn check(origins: &WebSocketOrigins, origin: &'static str, host: &'static str) -> StatusCode {
-        match origins.check(&headers(&[("origin", origin), ("host", host)])) {
+        match origins.check(&headers(&[("origin", origin), ("host", host)]), false) {
             Ok(()) => StatusCode::SWITCHING_PROTOCOLS,
             Err(status) => status,
         }
@@ -326,12 +334,48 @@ mod tests {
     }
 
     #[test]
+    fn over_tls_the_same_origin_is_an_https_page_on_the_host_and_port() {
+        let same = WebSocketOrigins::same_origin();
+        let over_tls = |origin: &'static str, host: &'static str| {
+            same.check(&headers(&[("origin", origin), ("host", host)]), true)
+        };
+
+        for (origin, host) in [
+            ("https://example.com", "example.com"),
+            ("https://example.com", "example.com:443"),
+            ("https://example.com:8443", "example.com:8443"),
+        ] {
+            assert_eq!(over_tls(origin, host), Ok(()), "{origin} {host}");
+        }
+        for (origin, host) in [
+            ("http://example.com", "example.com"),
+            ("http://example.com", "example.com:80"),
+            ("http://example.com:8443", "example.com:8443"),
+            ("https://example.com", "example.com:80"),
+        ] {
+            assert_eq!(
+                over_tls(origin, host),
+                Err(StatusCode::FORBIDDEN),
+                "{origin} {host}"
+            );
+        }
+        let listed = WebSocketOrigins::listed(["http://localhost:3000"]).unwrap();
+        assert_eq!(
+            listed.check(
+                &headers(&[("origin", "http://localhost:3000"), ("host", "example.com")]),
+                true
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn lets_through_a_handshake_without_an_origin() {
         for origins in [
             WebSocketOrigins::same_origin(),
             WebSocketOrigins::listed::<&str>([]).unwrap(),
         ] {
-            assert_eq!(origins.check(&HeaderMap::new()), Ok(()));
+            assert_eq!(origins.check(&HeaderMap::new(), false), Ok(()));
         }
     }
 
@@ -350,13 +394,13 @@ mod tests {
                 ("origin", "https://example.com"),
                 ("host", "example.com"),
             ]);
-            assert_eq!(origins.check(&twice), Err(StatusCode::BAD_REQUEST));
+            assert_eq!(origins.check(&twice, false), Err(StatusCode::BAD_REQUEST));
             let mut latin1 = headers(&[("host", "example.com")]);
             latin1.insert(
                 ORIGIN,
                 HeaderValue::from_bytes(b"https://\xe9.com").unwrap(),
             );
-            assert_eq!(origins.check(&latin1), Err(StatusCode::BAD_REQUEST));
+            assert_eq!(origins.check(&latin1, false), Err(StatusCode::BAD_REQUEST));
         }
     }
 
@@ -365,7 +409,7 @@ mod tests {
         let same = WebSocketOrigins::same_origin();
 
         assert_eq!(
-            same.check(&headers(&[("origin", "https://example.com")])),
+            same.check(&headers(&[("origin", "https://example.com")]), false),
             Err(StatusCode::BAD_REQUEST)
         );
         assert_eq!(
@@ -381,7 +425,7 @@ mod tests {
             ("host", "example.com"),
             ("host", "evil.com"),
         ]);
-        assert_eq!(same.check(&twice), Err(StatusCode::BAD_REQUEST));
+        assert_eq!(same.check(&twice, false), Err(StatusCode::BAD_REQUEST));
     }
 
     #[test]
@@ -443,7 +487,7 @@ mod tests {
             check(&any, "https://evil.com", "example.com"),
             StatusCode::SWITCHING_PROTOCOLS
         );
-        assert_eq!(any.check(&headers(&[("origin", "null")])), Ok(()));
+        assert_eq!(any.check(&headers(&[("origin", "null")]), false), Ok(()));
     }
 
     #[test]

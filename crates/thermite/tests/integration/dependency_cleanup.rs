@@ -84,10 +84,10 @@ async fn create_item(
     Depends(transaction): Depends<Transaction>,
     _: Depends<Session>,
     tasks: BackgroundTasks,
-) -> &'static str {
+) -> Result<&'static str, thermite::Error> {
     transaction.0.record("handler");
-    tasks.add(async move { transaction.0.record("task") });
-    "created"
+    tasks.add(async move { transaction.0.record("task") })?;
+    Ok("created")
 }
 
 #[tokio::test]
@@ -106,6 +106,47 @@ async fn closes_each_dependency_once_after_the_background_tasks_the_last_resolve
             "transaction resolved",
             "handler",
             "task",
+            "transaction closed Succeeded",
+            "session closed Succeeded",
+        ]
+    );
+    client.stop().await;
+    Ok(())
+}
+
+async fn create_with_follow_up(
+    Depends(transaction): Depends<Transaction>,
+    tasks: BackgroundTasks,
+) -> Result<&'static str, thermite::Error> {
+    let (log, more) = (transaction.0.clone(), tasks.clone());
+    tasks.add(async move {
+        log.record("task");
+        let follow_up = log.clone();
+        if more
+            .add(async move { follow_up.record("follow-up") })
+            .is_err()
+        {
+            log.record("follow-up refused");
+        }
+    })?;
+    Ok("created")
+}
+
+#[tokio::test]
+async fn closes_after_a_task_added_while_the_tasks_run() -> TestResult {
+    let log = Log::default();
+    let client = TestClient::start(app(&log).post("/items", create_with_follow_up)?).await?;
+
+    let response = client.post("/items").send().await?;
+
+    assert_eq!(response.text()?, "created");
+    assert_eq!(
+        log.recorded(),
+        [
+            "session resolved",
+            "transaction resolved",
+            "task",
+            "follow-up",
             "transaction closed Succeeded",
             "session closed Succeeded",
         ]
@@ -145,9 +186,9 @@ async fn closes_once_a_streamed_body_has_been_sent() -> TestResult {
 async fn refuse_item(
     Depends(transaction): Depends<Transaction>,
     tasks: BackgroundTasks,
-) -> Result<&'static str, HttpError> {
-    tasks.add(async move { transaction.0.record("task") });
-    Err(HttpError::new(StatusCode::NOT_FOUND, "Item not found"))
+) -> Result<&'static str, thermite::Error> {
+    tasks.add(async move { transaction.0.record("task") })?;
+    Err(HttpError::new(StatusCode::NOT_FOUND, "Item not found").into())
 }
 
 #[tokio::test]
@@ -254,10 +295,13 @@ impl Dependency for Commit {
     }
 }
 
-async fn update_item(Depends(commit): Depends<Commit>, tasks: BackgroundTasks) -> &'static str {
+async fn update_item(
+    Depends(commit): Depends<Commit>,
+    tasks: BackgroundTasks,
+) -> Result<&'static str, thermite::Error> {
     commit.0.record("handler");
-    tasks.add(async move { commit.0.record("task") });
-    "updated"
+    tasks.add(async move { commit.0.record("task") })?;
+    Ok("updated")
 }
 
 #[tokio::test]

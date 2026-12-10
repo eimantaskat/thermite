@@ -10,7 +10,8 @@ use std::marker::PhantomData;
 use http::StatusCode;
 use thermite_core::{
     Arguments, BackgroundTasks, Request, Response, ResponseDescription, RouteDescription,
-    RouteHandler, attach_background_tasks, response_error,
+    RouteHandler, attach_background_tasks, attach_final_task, attach_request_background_tasks,
+    request_background_tasks, response_error,
 };
 pub use with_dependency::WithDependency;
 pub use with_response::WithResponse;
@@ -259,22 +260,16 @@ async fn finish(request: &Request, mut response: Response, outcome: Outcome) -> 
     }
     let (mut response, outcome, after_response) =
         close_before_response(request, response, outcome).await;
-    // FastAPI drops the tasks of a handler that raised
+    // FastAPI drops the tasks of a handler that raised; the list is finished once the request is dropped
     if outcome == Outcome::Failed {
         return response;
     }
-    let tasks = request.extensions().get::<BackgroundTasks>().cloned();
-    let tasks = match after_response {
-        // the last task, so the dependencies close after the handler's own tasks, as in FastAPI
-        Some(closing) => {
-            let tasks = tasks.unwrap_or_default();
-            tasks.add(closing);
-            Some(tasks)
-        }
-        None => tasks,
-    };
-    if let Some(tasks) = tasks {
+    if let Some(tasks) = request_background_tasks(request) {
         attach_background_tasks(&mut response, tasks);
+    }
+    // after every task, those added while they run included, as FastAPI closes them after its tasks
+    if let Some(closing) = after_response {
+        attach_final_task(&mut response, closing);
     }
     response
 }
@@ -364,7 +359,7 @@ impl RequestSetup {
             request.extensions_mut().insert(DependencyCache::default());
         }
         if self.scope.background_tasks {
-            request.extensions_mut().insert(BackgroundTasks::new());
+            attach_request_background_tasks(request, BackgroundTasks::new());
         }
         if self.scope.response_parts {
             request.extensions_mut().insert(ResponseParts::default());

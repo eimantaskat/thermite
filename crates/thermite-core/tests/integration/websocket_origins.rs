@@ -6,7 +6,7 @@ use http::header::CONTENT_TYPE;
 use http::{Method, StatusCode};
 use thermite_core::{
     Arguments, InProcessServer, InvalidOrigin, Request, RouteDescription, RouteError, Router,
-    WebSocket, WebSocketHandshake, WebSocketOrigins,
+    TrustedProxies, WebSocket, WebSocketHandshake, WebSocketOrigins,
 };
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Error as WireError;
@@ -207,9 +207,22 @@ async fn open_over_tcp(
     server: &RunningServer,
     origin: &str,
 ) -> Result<StatusCode, Box<dyn std::error::Error>> {
+    open_over_tcp_with(server, origin, None).await
+}
+
+async fn open_over_tcp_with(
+    server: &RunningServer,
+    origin: &str,
+    forwarded_proto: Option<&str>,
+) -> Result<StatusCode, Box<dyn std::error::Error>> {
     let stream = TcpStream::connect(server.address).await?;
     let mut request = format!("ws://{}/ws", server.address).into_client_request()?;
     request.headers_mut().insert("origin", origin.parse()?);
+    if let Some(proto) = forwarded_proto {
+        request
+            .headers_mut()
+            .insert("x-forwarded-proto", proto.parse()?);
+    }
     match tokio_tungstenite::client_async(request, stream).await {
         Ok((_, response)) => Ok(response.status()),
         Err(WireError::Http(response)) => Ok(response.status()),
@@ -229,5 +242,43 @@ async fn checks_the_origin_against_the_host_a_real_client_sends() -> TestResult 
 
     assert_eq!(same, StatusCode::SWITCHING_PROTOCOLS);
     assert_eq!(cross, StatusCode::FORBIDDEN);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_over_https_the_same_origin_is_an_https_page() -> TestResult {
+    let mut router = Router::new();
+    router.websocket(websocket("/ws"), accept)?;
+    let trusted = TrustedProxies::new(["127.0.0.1"])?;
+    let server =
+        RunningServer::start_configured(|server| server.with_trusted_proxies(trusted), router)
+            .await?;
+    let host = server.address;
+
+    let secure_page =
+        open_over_tcp_with(&server, &format!("https://{host}"), Some("https")).await?;
+    let plain_page = open_over_tcp_with(&server, &format!("http://{host}"), Some("https")).await?;
+    let over_http = open_over_tcp_with(&server, &format!("http://{host}"), Some("http")).await?;
+
+    assert_eq!(secure_page, StatusCode::SWITCHING_PROTOCOLS);
+    assert_eq!(plain_page, StatusCode::FORBIDDEN);
+    assert_eq!(over_http, StatusCode::SWITCHING_PROTOCOLS);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_forwarded_scheme_from_an_untrusted_peer_changes_nothing() -> TestResult {
+    let mut router = Router::new();
+    router.websocket(websocket("/ws"), accept)?;
+    let server = RunningServer::start(router).await?;
+
+    let http_page = open_over_tcp_with(
+        &server,
+        &format!("http://{}", server.address),
+        Some("https"),
+    )
+    .await?;
+
+    assert_eq!(http_page, StatusCode::SWITCHING_PROTOCOLS);
     server.stop().await
 }

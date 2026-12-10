@@ -1,14 +1,14 @@
 // dependencies are written here the way users write them, as async fns that may not await
 #![allow(clippy::unused_async_trait_impl)]
 
-use std::convert::Infallible;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use thermite::{
-    App, Arguments, BackgroundTasks, Dependency, Depends, Error, FromRequest, HttpError, Model,
-    Path, Request, Requirements, Response, State, StatusCode, TestClient,
+    App, Arguments, BackgroundTasks, BackgroundTasksFinished, Dependency, Depends, Error,
+    FromRequest, HttpError, IntoResponse, Model, Path, Request, Requirements, Response, State,
+    StatusCode, TestClient,
 };
 
 use crate::support::TestResult;
@@ -38,11 +38,11 @@ struct Audit;
 
 impl Dependency for Audit {
     type Needs = (State<Log>, BackgroundTasks);
-    type Rejection = Infallible;
+    type Rejection = Error;
 
-    async fn resolve((State(log), tasks): Self::Needs) -> Result<Self, Infallible> {
+    async fn resolve((State(log), tasks): Self::Needs) -> Result<Self, Error> {
         log.record("audit resolved");
-        tasks.add(async move { log.record("audit task") });
+        tasks.add(async move { log.record("audit task") })?;
         Ok(Self)
     }
 }
@@ -58,24 +58,27 @@ async fn read_item(
     Path(path): Path<ItemPath>,
     State(log): State<Log>,
     tasks: BackgroundTasks,
-) -> String {
+) -> Result<String, Error> {
     let item_id = path.item_id;
-    tasks.add(async move { log.record(format!("item {item_id} task")) });
-    format!("item {item_id}")
+    tasks.add(async move { log.record(format!("item {item_id} task")) })?;
+    Ok(format!("item {item_id}"))
 }
 
-async fn missing(State(log): State<Log>, tasks: BackgroundTasks) -> (StatusCode, &'static str) {
-    tasks.add(async move { log.record("missing task") });
-    (StatusCode::NOT_FOUND, "missing")
+async fn missing(
+    State(log): State<Log>,
+    tasks: BackgroundTasks,
+) -> Result<(StatusCode, &'static str), Error> {
+    tasks.add(async move { log.record("missing task") })?;
+    Ok((StatusCode::NOT_FOUND, "missing"))
 }
 
-async fn refused(State(log): State<Log>, tasks: BackgroundTasks) -> Result<String, HttpError> {
-    tasks.add(async move { log.record("refused task") });
-    Err(HttpError::new(StatusCode::FORBIDDEN, "refused"))
+async fn refused(State(log): State<Log>, tasks: BackgroundTasks) -> Result<String, Error> {
+    tasks.add(async move { log.record("refused task") })?;
+    Err(HttpError::new(StatusCode::FORBIDDEN, "refused").into())
 }
 
 async fn failed(State(log): State<Log>, tasks: BackgroundTasks) -> Result<String, Error> {
-    tasks.add(async move { log.record("failed task") });
+    tasks.add(async move { log.record("failed task") })?;
     Err(std::fmt::Error.into())
 }
 
@@ -108,7 +111,9 @@ impl FromRequest for Audited {
     async fn from_request(request: &Request, arguments: &Arguments) -> Result<Self, Response> {
         let (State(log), tasks) =
             <(State<Log>, BackgroundTasks)>::from_request(request, arguments).await?;
-        tasks.add(async move { log.record("audited task") });
+        tasks
+            .add(async move { log.record("audited task") })
+            .map_err(|finished| Error::from(finished).into_response())?;
         Ok(Self)
     }
 }
@@ -197,5 +202,79 @@ async fn runs_the_tasks_of_an_extractor_of_the_users_own_that_forwards_what_it_r
 
     assert_eq!(response.text()?, "audited");
     assert_eq!(log.recorded(), ["audited task"]);
+    Ok(())
+}
+
+// keeps the list of the last request that took one, to add to it once that request is over
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<Option<BackgroundTasks>>>);
+
+impl Kept {
+    fn keep(&self, tasks: &BackgroundTasks) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(tasks.clone());
+    }
+
+    fn take(&self) -> Option<BackgroundTasks> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+async fn keeping(State(kept): State<Kept>, tasks: BackgroundTasks) -> Result<&'static str, Error> {
+    tasks.add(async {})?;
+    kept.keep(&tasks);
+    Ok("kept")
+}
+
+async fn keeping_and_failing(
+    State(kept): State<Kept>,
+    tasks: BackgroundTasks,
+) -> Result<&'static str, Error> {
+    kept.keep(&tasks);
+    Err(HttpError::new(StatusCode::CONFLICT, "failed").into())
+}
+
+async fn adding_to_the_kept(State(kept): State<Kept>) -> Result<&'static str, Error> {
+    let tasks = kept.take().unwrap_or_default();
+    tasks.add(async {})?;
+    Ok("added")
+}
+
+#[tokio::test]
+async fn refuses_a_task_added_through_a_copy_kept_past_the_request() -> TestResult {
+    let kept = Kept::default();
+    let app = App::new()
+        .state(kept.clone())
+        .get("/keep", keeping)?
+        .get("/fail", keeping_and_failing)?;
+    let client = TestClient::start(app).await?;
+
+    for (path, status) in [("/keep", StatusCode::OK), ("/fail", StatusCode::CONFLICT)] {
+        let response = client.get(path).send().await?;
+        let tasks = kept.take().ok_or("the handler kept its tasks")?;
+
+        assert_eq!(response.status(), status, "{path}");
+        assert!(
+            matches!(tasks.add(async {}), Err(BackgroundTasksFinished { .. })),
+            "{path}"
+        );
+    }
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_handler_whose_task_is_refused_answers_500() -> TestResult {
+    let kept = Kept::default();
+    let app = App::new()
+        .state(kept.clone())
+        .get("/keep", keeping)?
+        .get("/add", adding_to_the_kept)?;
+    let client = TestClient::start(app).await?;
+
+    client.get("/keep").send().await?;
+    let response = client.get("/add").send().await?;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    client.stop().await;
     Ok(())
 }

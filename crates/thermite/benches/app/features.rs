@@ -65,9 +65,9 @@ async fn state(State(settings): State<Settings>) -> String {
     settings.greeting.clone()
 }
 
-async fn background(tasks: BackgroundTasks) -> &'static str {
-    tasks.add(async {});
-    "queued"
+async fn background(tasks: BackgroundTasks) -> Result<&'static str, Error> {
+    tasks.add(async {})?;
+    Ok("queued")
 }
 
 async fn fails() -> Result<String, Error> {

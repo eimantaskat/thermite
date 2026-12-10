@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
@@ -956,7 +957,9 @@ fn denies_then_goes_on(seen: &Seen) -> impl WebSocketHandler {
             let mut response = text_response(StatusCode::UNAUTHORIZED, "no");
             let tasks = BackgroundTasks::new();
             let in_task = seen.clone();
-            tasks.add(async move { in_task.record("background task") });
+            tasks
+                .add(async move { in_task.record("background task") })
+                .expect("a list not yet finished takes every task");
             attach_background_tasks(&mut response, tasks);
             socket.deny(response);
             tokio::task::yield_now().await;

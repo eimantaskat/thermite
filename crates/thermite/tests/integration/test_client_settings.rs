@@ -165,9 +165,9 @@ async fn answers_503_for_a_handler_past_the_request_timeout() -> TestResult {
     Ok(())
 }
 
-async fn adds_an_endless_task(tasks: BackgroundTasks) -> &'static str {
-    tasks.add(pending());
-    "ok"
+async fn adds_an_endless_task(tasks: BackgroundTasks) -> Result<&'static str, thermite::Error> {
+    tasks.add(pending())?;
+    Ok("ok")
 }
 
 #[tokio::test]

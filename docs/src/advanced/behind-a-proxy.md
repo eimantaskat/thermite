@@ -80,6 +80,8 @@ A gateway reaching the app through a [Unix socket](server-settings.md#a-unix-soc
 
 The gateway holds the certificate and talks HTTPS with clients, and the app speaks plain HTTP to the gateway, which suits Thermite, since its server has no TLS.
 With the gateway trusted, `X-Forwarded-Proto` makes `request.scheme()` `https`, so `url_for` writes `https://` links, and `HttpsRedirectMiddleware`, on [Advanced middleware](middleware.md#the-middleware-thermite-provides), lets the request through.
+A [WebSocket](websockets.md#which-pages-may-connect) then accepts only `https` pages as its same origin.
+The host comes from the `Host` header, which the gateway passes on as the client sent it, as the [HTTPS](../deployment/https.md) page's gateway setup does; the server reads no `X-Forwarded-Host`.
 Often the gateway redirects plain requests and sends `Strict-Transport-Security` itself, as [HTTPS](../deployment/https.md#redirects-and-hsts) does with Caddy.
 
 ## The server behind a gateway

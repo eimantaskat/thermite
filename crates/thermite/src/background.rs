@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 use std::future::{Future, ready};
 
-use thermite_core::{Arguments, BackgroundTasks, Request};
+use thermite_core::{Arguments, BackgroundTasks, Request, request_background_tasks};
 
 use crate::extract::FromRequest;
 use crate::requirements::Requirements;
@@ -18,10 +18,6 @@ impl FromRequest for BackgroundTasks {
         request: &Request,
         _: &Arguments,
     ) -> impl Future<Output = Result<Self, Infallible>> + Send {
-        ready(Ok(request
-            .extensions()
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_default()))
+        ready(Ok(request_background_tasks(request).unwrap_or_default()))
     }
 }

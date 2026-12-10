@@ -46,13 +46,13 @@ async fn send_notification(
     Path(EmailPath { email }): Path<EmailPath>,
     State(outbox): State<Outbox>,
     tasks: BackgroundTasks,
-) -> Json<Message> {
+) -> Result<Json<Message>, thermite::Error> {
     tasks.add(async move {
         outbox.send(format!("notification for {email}: some notification"));
-    });
-    Json(Message {
+    })?;
+    Ok(Json(Message {
         message: "Notification sent in the background".to_owned(),
-    })
+    }))
 }
 
 #[get("/sent")]
