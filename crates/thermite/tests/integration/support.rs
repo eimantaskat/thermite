@@ -17,6 +17,12 @@ pub const DOCS_STATUS: StatusCode = if cfg!(feature = "openapi") {
     StatusCode::NOT_FOUND
 };
 
+// under serde_json's `arbitrary_precision`, which keeps a number's text, the core validates every body and calls no decoder
+pub fn decoders_run() -> bool {
+    serde_json::from_str::<serde_json::Number>("1.50")
+        .is_ok_and(|number| number.to_string() != "1.50")
+}
+
 // what a docs page answers once named, which only the `docs-ui` feature serves
 #[cfg(feature = "websocket")]
 pub const PAGE_STATUS: StatusCode = if cfg!(feature = "docs-ui") {

@@ -14,6 +14,10 @@ mod body;
 mod connection;
 mod decoder;
 mod description;
+// a way in for the fuzz targets, present only in test builds and where cargo-fuzz sets `--cfg fuzzing`
+#[cfg(any(test, fuzzing))]
+#[doc(hidden)]
+pub mod fuzzing;
 mod handler;
 mod handshake;
 mod http_error;

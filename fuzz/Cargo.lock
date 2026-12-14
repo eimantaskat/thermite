@@ -469,7 +469,9 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "serde",
+ "serde_json",
  "thermite",
+ "thermite-core",
  "tokio",
 ]
 

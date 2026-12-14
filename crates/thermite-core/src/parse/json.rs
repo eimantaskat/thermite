@@ -1,3 +1,5 @@
+mod numbers;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
@@ -6,6 +8,8 @@ use std::sync::OnceLock;
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::map::Entry;
 use serde_json::{Map, Number, Value};
+
+use numbers::read_numbers;
 
 // a JSON document as serde_json's `Value` reads it, but refusing an object that repeats a key, which `Value` would take the last of
 pub(crate) fn parse_json(body: &[u8]) -> Result<Value, serde_json::Error> {
@@ -16,20 +20,20 @@ pub(crate) fn parse_json(body: &[u8]) -> Result<Value, serde_json::Error> {
     }
 }
 
-// serde_json's `arbitrary_precision`, which any crate in the build can turn on, hands a visitor each number as a map, so the one pass that builds the value is used only when it reads a number as one
-fn builds_numbers() -> bool {
+// serde_json's `arbitrary_precision`, which any crate in the build can turn on, hands a visitor each float as a map, so the one pass is used only when it reads a float as a number
+pub(crate) fn builds_numbers() -> bool {
     static BUILDS_NUMBERS: OnceLock<bool> = OnceLock::new();
-    *BUILDS_NUMBERS.get_or_init(|| matches!(build(b"1"), Ok(Value::Number(_))))
+    *BUILDS_NUMBERS.get_or_init(|| matches!(build(b"0.5"), Ok(Value::Number(_))))
 }
 
-fn build(body: &[u8]) -> Result<Value, serde_json::Error> {
+pub(crate) fn build(body: &[u8]) -> Result<Value, serde_json::Error> {
     serde_json::from_slice::<Built>(body).map(|Built(value)| value)
 }
 
 // a pass looking only for repeated keys, then serde_json's own, whatever its features
-fn check_then_read(body: &[u8]) -> Result<Value, serde_json::Error> {
+pub(crate) fn check_then_read(body: &[u8]) -> Result<Value, serde_json::Error> {
     check_unique_keys(body)?;
-    serde_json::from_slice(body)
+    serde_json::from_slice(body).and_then(|value| read_numbers(body, value))
 }
 
 // refuses a document that isn't JSON or has an object repeating a key, reading nothing from it
@@ -176,10 +180,44 @@ impl<'de> Visitor<'de> for UniqueKeysVisitor {
             if keys.contains(&key) {
                 return Err(duplicate_key(&key));
             }
-            members.next_value::<UniqueKeys>()?;
+            if key == NUMBER_KEY && !builds_numbers() {
+                members.next_value::<NumberText>()?;
+            } else {
+                members.next_value::<UniqueKeys>()?;
+            }
             keys.insert(key);
         }
         Ok(UniqueKeys)
+    }
+}
+
+// under `arbitrary_precision` serde_json hands a float over as a map holding its text under this key, and reads an object holding it as a number
+const NUMBER_KEY: &str = "$serde_json::private::Number";
+
+// the text of a number, which serde_json hands over owned, where a JSON string is borrowed from the body or its unescaped copy
+struct NumberText;
+
+impl<'de> Deserialize<'de> for NumberText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(NumberText)
+    }
+}
+
+impl Visitor<'_> for NumberText {
+    type Value = Self;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a number")
+    }
+
+    fn visit_string<E>(self, _: String) -> Result<Self, E> {
+        Ok(Self)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self, E> {
+        Err(E::custom(format_args!(
+            "`{NUMBER_KEY}` is a key serde_json keeps for numbers"
+        )))
     }
 }
 
@@ -216,14 +254,24 @@ impl<'de> Visitor<'de> for Key {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use proptest::prelude::*;
+    use serde::de::value::StringDeserializer;
     use serde_json::json;
 
     use super::*;
 
-    // either parser, after checking that the other gives the same value or the same error at the same place
+    // the parser in use, after checking that the other, when it can be used, gives the same value or the same error at the same place
+    // serde_json's own reading, of each float as it reads one without `arbitrary_precision`
+    fn serde_json_reads(body: &[u8]) -> Value {
+        let value = serde_json::from_slice(body).unwrap();
+        read_numbers(body, value).unwrap()
+    }
+
     fn both(body: &[u8]) -> Result<Value, serde_json::Error> {
-        let built = build(body);
         let read = check_then_read(body);
+        if !builds_numbers() {
+            return read;
+        }
+        let built = build(body);
         match (&built, &read) {
             (Ok(built), Ok(read)) => assert_eq!(built, read),
             (Err(built), Err(read)) => assert_eq!(built.to_string(), read.to_string()),
@@ -232,9 +280,16 @@ mod tests {
         built
     }
 
+    // under serde_json's `arbitrary_precision` the one pass reads these numbers as maps, so only the two passes read them
     #[test]
-    fn builds_the_value_in_one_pass_when_numbers_come_as_numbers() {
-        assert!(builds_numbers());
+    fn builds_the_value_in_one_pass_exactly_when_it_reads_numbers_as_serde_json_does() {
+        let text = b"[0.5, -0, 1e3, 18446744073709551616]";
+
+        let one_pass_reads_them =
+            build(text).unwrap() == serde_json::from_slice::<Value>(text).unwrap();
+
+        assert_eq!(builds_numbers(), one_pass_reads_them);
+        assert_eq!(parse_json(text).unwrap(), serde_json_reads(text));
     }
 
     #[test]
@@ -244,7 +299,32 @@ mod tests {
 
         assert_eq!(
             both(text.as_bytes()).unwrap(),
-            serde_json::from_str::<Value>(text).unwrap()
+            serde_json_reads(text.as_bytes())
+        );
+    }
+
+    // a body object can't pass for a number under serde_json's `arbitrary_precision`
+    #[test]
+    fn tells_a_number_from_an_object_holding_serde_json_number_key() {
+        let refused = "`$serde_json::private::Number` is a key serde_json keeps for numbers";
+
+        assert!(
+            NumberText::deserialize(StringDeserializer::<de::value::Error>::new("5".to_owned()))
+                .is_ok()
+        );
+        assert!(
+            serde_json::from_str::<NumberText>(r#""5""#)
+                .is_err_and(|error| error.to_string().starts_with(refused))
+        );
+        assert!(serde_json::from_str::<NumberText>("5").is_err());
+        let body = br#"{"$serde_json::private::Number": "5"}"#;
+        let read = parse_json(body).map_err(|error| error.to_string());
+
+        assert_eq!(read.is_err(), !builds_numbers());
+        assert!(
+            read.as_ref()
+                .is_ok_and(|value| *value == json!({"$serde_json::private::Number": "5"}))
+                || read.is_err_and(|error| error.starts_with(refused))
         );
     }
 
@@ -340,7 +420,7 @@ mod tests {
 
             prop_assert_eq!(
                 both(text.as_bytes()).unwrap(),
-                serde_json::from_str::<Value>(&text).unwrap()
+                serde_json_reads(text.as_bytes())
             );
         }
 

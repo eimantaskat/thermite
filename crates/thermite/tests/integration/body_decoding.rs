@@ -17,7 +17,7 @@ use thermite::{
 use thermite_core::{BodyDecoder, Schema, deserialize_checked};
 use tokio::runtime::Builder;
 
-use crate::support::TestResult;
+use crate::support::{TestResult, decoders_run};
 
 mod hand_written;
 
@@ -395,6 +395,9 @@ fn without(item: &Value, names: &[&str]) -> Value {
 
 #[test]
 fn a_decoded_body_answers_as_the_validated_one_does() -> TestResult {
+    if !decoders_run() {
+        return Ok(());
+    }
     let runtime = Builder::new_current_thread().enable_all().build()?;
     let client = runtime.block_on(TestClient::start(app()?))?;
     let send = |path: &'static str, body: Bytes| {

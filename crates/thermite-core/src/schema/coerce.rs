@@ -303,6 +303,10 @@ fn integer(
 ) -> Result<Coerced, Refusal> {
     let (integer, unchanged) = match value {
         Value::Number(number) => match (number.as_i64(), number.as_u64(), number.as_f64()) {
+            // a JSON `-0` is a float, which serde_json's `arbitrary_precision` keeps as the text `-0` that reads as an integer
+            (Some(0), _, _) if number.as_f64().is_some_and(f64::is_sign_negative) => {
+                return Err(ErrorKind::IntType.into());
+            }
             (Some(integer), _, _) => (i128::from(integer), true),
             (None, Some(integer), _) => (i128::from(integer), true),
             // serde_json holds an integer past i64 and u64 as a float, as it does a float written past them
@@ -1938,11 +1942,11 @@ mod tests {
         }
 
         #[test]
-        fn text_is_an_integer_exactly_when_serde_json_reads_it_as_one(text in number_like()) {
-            let serde = serde_json::from_str::<Value>(&text)
-                .is_ok_and(|value| value.is_i64() || value.is_u64());
+        fn text_is_an_integer_exactly_when_a_json_body_holds_one(text in number_like()) {
+            let body = serde_json::from_str::<Value>(&text)
+                .is_ok_and(|value| integer(&value, Source::Json, None, None).is_ok());
 
-            prop_assert_eq!(integer_from_text(&text).is_ok(), serde);
+            prop_assert_eq!(integer_from_text(&text).is_ok(), body);
         }
 
         #[test]

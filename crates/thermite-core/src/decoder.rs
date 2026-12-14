@@ -21,6 +21,10 @@ use crate::schema::Schema;
 /// miss, and only objects that forbid unknown fields through
 /// [`UnknownFields::DecoderForbids`](crate::UnknownFields::DecoderForbids), which tells the
 /// core that the decoder refuses such keys, and so their repeats, itself.
+///
+/// When `serde_json`'s `arbitrary_precision` feature is on in the build, which hands a decoder
+/// each float as a map that no schema can tell from an object, no decoder is tried and every
+/// body is validated.
 pub trait BodyDecoder: Any + Send + Sync {
     /// Decodes `body`, declared with `schema`, or returns `None` to hand it to validation, which coerces it or answers 422.
     ///

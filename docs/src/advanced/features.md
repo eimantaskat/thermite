@@ -21,10 +21,9 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["gzip"
 | `uuid` | UUIDs in models, [Extra data types](../tutorial/extra-data-types.md) | uuid |
 | `websocket` | WebSocket routes, `#[websocket]`, their limits and origins, and, with `test-client`, the test client's `websocket`, [WebSockets](websockets.md) | tokio-tungstenite, with sha1 and rand |
 
-Each page whose code needs a feature says which.
+Each page whose code needs a feature says which, and the [API reference](../api/thermite/index.html) marks each item that needs one.
 
 Swagger UI is Apache-2.0 and ReDoc MIT; `docs-ui` serves each one's license beside its files, such as `/docs/LICENSE`, `/docs/NOTICE` and `/docs/swagger-ui-bundle.js.LICENSE.txt`, the names the bundles refer to.
-The API reference on docs.rs marks each item that needs one.
 
 ## Without a feature
 

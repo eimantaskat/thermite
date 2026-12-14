@@ -34,7 +34,10 @@ jobs:
       # the libraries alone, since building the tests turns on the test client they take as a dev-dependency
       - run: cargo hack clippy --workspace --each-feature -- -D warnings
       # linted on the stable toolchain so it keeps compiling; it is only run by hand, on nightly
+      # with the cfg cargo-fuzz sets, which the core's entry points for the fuzz targets need
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+        env:
+          RUSTFLAGS: --cfg fuzzing
 
   test:
     strategy:
@@ -49,6 +52,15 @@ jobs:
         with:
           tool: cargo-hack
       - run: cargo hack test --workspace --each-feature
+
+  # serde_json's `arbitrary_precision`, which any crate in an app's build can turn on, here for these runs only
+  arbitrary-precision:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p thermite-core --all-features --features serde_json/arbitrary_precision
+      - run: cargo test -p thermite --all-features --features serde_json/arbitrary_precision
 
   # the Swagger UI and ReDoc files built into the docs pages, byte for byte those of their pinned npm packages
   docs-assets:

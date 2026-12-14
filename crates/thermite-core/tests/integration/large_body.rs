@@ -16,6 +16,12 @@ use crate::support::{RunningServer, TEST_TIMEOUT, TestResult, text_response};
 // above the size the router reads away from the async worker
 const LARGE: usize = 80_000;
 
+// under serde_json's `arbitrary_precision`, which keeps a number's text, the core validates every body and calls no decoder
+fn decoders_run() -> bool {
+    serde_json::from_str::<serde_json::Number>("1.50")
+        .is_ok_and(|number| number.to_string() != "1.50")
+}
+
 fn integers(count: usize) -> String {
     format!("[{}]", vec!["1"; count].join(","))
 }
@@ -89,6 +95,9 @@ impl BodyDecoder for Holding {
 // a current-thread runtime has one worker, which a body read on it would keep from every other request
 #[tokio::test]
 async fn answers_other_requests_while_a_large_body_is_read() -> TestResult {
+    if !decoders_run() {
+        return Ok(());
+    }
     let started = Arc::new(Notify::new());
     let gave_up = Arc::new(AtomicBool::new(false));
     let (release, released) = mpsc::channel::<()>();
@@ -140,6 +149,9 @@ impl BodyDecoder for Panicking {
 
 #[tokio::test]
 async fn a_decoder_panicking_on_a_large_body_answers_500_like_on_a_small_one() -> TestResult {
+    if !decoders_run() {
+        return Ok(());
+    }
     let mut router = Router::new();
     router.route(
         RouteDescription::new(Method::POST, "/items")
