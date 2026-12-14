@@ -29,9 +29,11 @@ jobs:
       - run: cargo doc --no-deps -p thermite -p thermite-core -p thermite-macros
         env:
           RUSTDOCFLAGS: -D warnings
+      # docsrs marks each item with the feature it needs, through rustdoc's unstable doc_cfg, allowed for these two crates only
       - run: cargo doc --no-deps --all-features -p thermite -p thermite-core -p thermite-macros
         env:
-          RUSTDOCFLAGS: -D warnings
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+          RUSTC_BOOTSTRAP: thermite,thermite_core
       # rustdoc writes no index of its own for several crates, so /api/ leads to thermite's
       - run: |
           cp -r target/doc docs/book/api

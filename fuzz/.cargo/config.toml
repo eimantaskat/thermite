@@ -1,0 +1,3 @@
+# the cfg cargo-fuzz sets, so `cargo test` and `cargo clippy` here see the core's fuzzing entry points too
+[build]
+rustflags = ["--cfg", "fuzzing"]

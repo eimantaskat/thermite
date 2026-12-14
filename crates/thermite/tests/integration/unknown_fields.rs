@@ -8,7 +8,7 @@ use thermite::{
     UnknownFields,
 };
 
-use crate::support::{TestResult, with_docs};
+use crate::support::{TestResult, decoders_run, with_docs};
 
 #[derive(Deserialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -505,8 +505,13 @@ async fn a_model_forbidding_unknown_fields_keeps_serde_s_fast_path() -> TestResu
     let derived_unknown = client.post("/derived").json(&unknown).send().await?;
     let by_hand_unknown = client.post("/by-hand").json(&unknown).send().await?;
 
-    assert_eq!(derived.text()?, "decoded");
-    assert_eq!(by_hand.text()?, "decoded");
+    let read = if decoders_run() {
+        "decoded"
+    } else {
+        "validated"
+    };
+    assert_eq!(derived.text()?, read);
+    assert_eq!(by_hand.text()?, read);
     for refused in [derived_unknown, by_hand_unknown] {
         assert_eq!(
             refused.json::<Value>()?,

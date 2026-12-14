@@ -11,10 +11,16 @@ cargo-fuzz = true
 # its own workspace, so libfuzzer-sys and the nightly toolchain stay out of the one above
 [workspace]
 
+[features]
+# serde_json's numbers kept as text, which any crate in an app's build can turn on
+arbitrary-precision = ["serde_json/arbitrary_precision"]
+
 [dependencies]
 libfuzzer-sys = "0.4.10"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 thermite = { path = "../crates/thermite", features = ["multipart", "static-files", "test-client"] }
+thermite-core = { path = "../crates/thermite-core" }
 tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
 
 [lints.rust]
@@ -68,6 +74,13 @@ bench = false
 [[bin]]
 name = "range"
 path = "fuzz_targets/range.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_body"
+path = "fuzz_targets/json_body.rs"
 test = false
 doc = false
 bench = false

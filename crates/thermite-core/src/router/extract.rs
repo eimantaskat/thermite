@@ -19,8 +19,8 @@ use crate::arguments::Arguments;
 use crate::description::{BodyEncoding, BodyPresence, Parameter, ParameterLocation};
 use crate::handler::Request;
 use crate::parse::{
-    Expected, InputError, InputLimits, Pairs, PairsError, TextPart, check_query, cut_duplicate_key,
-    decode_latin1, parse_cookies, parse_json, parse_query,
+    Expected, InputError, InputLimits, Pairs, PairsError, TextPart, builds_numbers, check_query,
+    cut_duplicate_key, decode_latin1, parse_cookies, parse_json, parse_query,
 };
 #[cfg(feature = "multipart")]
 use crate::parse::{MultipartError, parse_multipart};
@@ -234,9 +234,11 @@ fn read_whole_body(
             Expected::Json,
         )));
     }
-    // a decoded body is valid, so only the parameters are left to report
+    // a decoded body is valid, so only the parameters are left to report; under serde_json's `arbitrary_precision`
+    // a decoder meets each float as a map, which no schema can tell from an object, so validation reads every body
     if let Some(decoded) = decoder
         .as_ref()
+        .filter(|_| builds_numbers())
         .and_then(|decoder| decoder.decode(body, schema))
     {
         return Ok(ReadBody {
@@ -733,12 +735,13 @@ mod tests {
         decoded.downcast::<i64>().ok().map(|integer| *integer)
     }
 
+    // under serde_json's `arbitrary_precision` no body is decoded, so these hold whatever its features
     #[test]
     fn a_decoded_body_is_not_also_validated() {
         let arguments = extract(&with_decoded_body(), &json_request("/items", "42")).unwrap();
 
-        assert_eq!(arguments.body(), None);
-        assert_eq!(decoded(&arguments), Some(42));
+        assert_eq!(arguments.body().is_none(), builds_numbers());
+        assert_eq!(decoded(&arguments), builds_numbers().then_some(42));
     }
 
     #[test]
@@ -774,6 +777,53 @@ mod tests {
         }
     }
 
+    struct CheckedValue;
+
+    impl BodyDecoder for CheckedValue {
+        fn decode(&self, body: &[u8], schema: &Schema) -> Option<Box<dyn Any + Send>> {
+            let value: Value = crate::deserialize_checked(schema, body)?;
+            Some(Box::new(value))
+        }
+
+        fn checks_schema(&self) -> bool {
+            true
+        }
+    }
+
+    // the value a handler reads, decoded or validated
+    fn read_value(arguments: &Arguments) -> Option<Value> {
+        match arguments.take_decoded_body() {
+            Some(decoded) => decoded.downcast::<Value>().ok().map(|value| *value),
+            None => arguments.body().cloned(),
+        }
+    }
+
+    // under serde_json's `arbitrary_precision` a decoder would read numbers validation refuses or reads otherwise
+    #[test]
+    fn a_body_answers_alike_with_or_without_a_decoder() {
+        let decoding = RouteDescription::new(Method::POST, "/items")
+            .body_with_decoder(Schema::any(), CheckedValue);
+        let validating = with_body(Schema::any());
+        // near f64's largest value serde_json's reader and an exactly rounded one part, one way then the other
+        for (body, refused) in [
+            ("[1e400]", true),
+            (r#"{"a": [-1e999]}"#, true),
+            ("[1.7976931348623158e308]", true),
+            ("[1.79769313486231581e308]", false),
+            ("[2.5, 1e2, -0, 18446744073709551616]", false),
+        ] {
+            let decoded = extract(&decoding, &owned_json_request(body.to_owned()));
+            let validated = extract(&validating, &owned_json_request(body.to_owned()));
+
+            assert_eq!(
+                decoded.as_ref().map(read_value).map_err(Clone::clone),
+                validated.as_ref().map(read_value).map_err(Clone::clone),
+                "{body}"
+            );
+            assert_eq!(validated.is_err(), refused, "{body}");
+        }
+    }
+
     #[test]
     fn a_decoder_checking_the_schema_reads_a_body_with_constraints() {
         let description = RouteDescription::new(Method::POST, "/items")
@@ -782,8 +832,8 @@ mod tests {
         let valid = extract(&description, &json_request("/items", "42")).unwrap();
         let invalid = extract(&description, &json_request("/items", "0"));
 
-        assert_eq!(valid.body(), None);
-        assert_eq!(decoded(&valid), Some(42));
+        assert_eq!(valid.body().is_none(), builds_numbers());
+        assert_eq!(decoded(&valid), builds_numbers().then_some(42));
         assert_eq!(
             invalid.err(),
             Some(vec![
@@ -822,8 +872,11 @@ mod tests {
         }
         let plain = RouteDescription::new(Method::POST, "/items")
             .body_with_decoder(Schema::array(Schema::uuid()), Anything);
-        let decoded = extract(&plain, &json_request("/items", "1")).unwrap();
-        assert!(decoded.take_decoded_body().is_some());
+        let decoded = extract(&plain, &json_request("/items", "1"));
+        assert_eq!(
+            decoded.is_ok_and(|arguments| arguments.take_decoded_body().is_some()),
+            builds_numbers()
+        );
     }
 
     #[test]
@@ -1001,7 +1054,7 @@ mod tests {
         let null = extract(&description, &json_request("/items", "null"));
         let broken = extract(&description, &json_request("/items", "4 2"));
 
-        assert_eq!(decoded(&sent), Some(42));
+        assert_eq!(decoded(&sent), builds_numbers().then_some(42));
         assert_eq!(
             null.err(),
             Some(vec![ValidationError::at(
@@ -1512,6 +1565,26 @@ mod tests {
             blank.err(),
             Some(json_invalid_at(3, "EOF while parsing a value"))
         );
+    }
+
+    // serde_json's `arbitrary_precision` reads such a number, so this holds whatever its features
+    #[test]
+    fn refuses_a_number_past_the_range_of_f64_as_invalid_json() {
+        let description = with_body(Schema::any());
+        let digits = format!("[{}]", "9".repeat(400));
+        for (body, position) in [
+            ("[1, 1e400]", 8),
+            ("{\"a\": {\"b\": [true, -1e999]}}", 24),
+            (digits.as_str(), 400),
+        ] {
+            let errors = extract(&description, &owned_json_request(body.to_owned()));
+
+            assert_eq!(
+                errors.err(),
+                Some(json_invalid_at(position, "number out of range")),
+                "{body}"
+            );
+        }
     }
 
     #[test]

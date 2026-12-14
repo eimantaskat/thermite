@@ -72,8 +72,8 @@ opt-level = 3
 [workspace.lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
-# set by docs.rs, which shows each item's feature
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+# set by docs.rs, which shows each item's feature, and by cargo-fuzz
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)", "cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
