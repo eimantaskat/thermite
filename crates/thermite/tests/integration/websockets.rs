@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use thermite::http::HeaderValue;
 use thermite::http::header::{CONTENT_TYPE, SEC_WEBSOCKET_PROTOCOL, WWW_AUTHENTICATE};
 use thermite::{
-    App, Bytes, CloseCode, Dependency, Depends, HttpError, Json, Message, Model, Next, Path, Query,
-    Request, RequestInfo, Route, RouteError, Router, SecurityScheme, ServerError, State,
-    StatusCode, TestClient, TestResponse, TestWebSocketError, WebSocket, WebSocketAccept,
-    WebSocketDisconnect, routes, websocket,
+    App, BackgroundTasks, Bytes, CloseCode, Dependency, Depends, HttpError, Json, Message, Model,
+    Next, Path, Query, Request, RequestInfo, Route, RouteError, Router, SecurityScheme,
+    ServerError, State, StatusCode, TestClient, TestResponse, TestWebSocketError, WebSocket,
+    WebSocketAccept, WebSocketDisconnect, routes, websocket,
 };
 
 use tokio::sync::oneshot;
@@ -499,6 +499,100 @@ async fn a_websocket_route_cannot_read_a_body() -> TestResult {
         format!("{:?}", Route::websocket("/body", reads_body)),
         "WEBSOCKET /body"
     );
+    Ok(())
+}
+
+fn background_tasks_refused(path: &str) -> RouteError {
+    RouteError::WebSocketBackgroundTasks {
+        path: path.to_owned(),
+    }
+}
+
+#[test]
+fn a_websocket_route_taking_background_tasks_is_refused() {
+    let takes_tasks =
+        |socket: WebSocket, _: BackgroundTasks| async move { socket.accept().await.map(drop) };
+
+    let refused = App::new().websocket("/tasks", takes_tasks);
+
+    assert_eq!(refused.err(), Some(background_tasks_refused("/tasks")));
+}
+
+#[derive(Clone)]
+struct Audit;
+
+impl Dependency for Audit {
+    type Needs = BackgroundTasks;
+    type Rejection = Infallible;
+
+    async fn resolve(_: BackgroundTasks) -> Result<Self, Infallible> {
+        Ok(Self)
+    }
+}
+
+#[test]
+fn a_websocket_route_getting_background_tasks_through_a_dependency_is_refused() {
+    let audited =
+        |socket: WebSocket, _: Depends<Audit>| async move { socket.accept().await.map(drop) };
+    let router = Router::new().prefix("/api").websocket("/audited", audited);
+
+    let refused = App::new().include_router(router);
+
+    assert_eq!(
+        refused.err(),
+        Some(background_tasks_refused("/api/audited"))
+    );
+}
+
+#[test]
+fn a_websocket_route_under_a_router_dependency_taking_background_tasks_is_refused() {
+    let router = Router::new()
+        .dependency::<Audit>()
+        .websocket("/feed", mirror);
+
+    let refused = App::new().include_router(router).err();
+
+    assert_eq!(
+        refused.as_ref().map(ToString::to_string).as_deref(),
+        Some(
+            "the WebSocket route `/feed` takes background tasks, which run only after an HTTP response"
+        )
+    );
+    assert_eq!(refused, Some(background_tasks_refused("/feed")));
+}
+
+#[test]
+fn a_websocket_route_under_an_app_dependency_taking_background_tasks_is_refused() {
+    let refused = App::new().dependency::<Audit>().websocket("/live", mirror);
+
+    assert_eq!(refused.err(), Some(background_tasks_refused("/live")));
+}
+
+#[tokio::test]
+async fn an_http_route_beside_a_websocket_route_still_takes_background_tasks() -> TestResult {
+    let ran: Arc<Mutex<bool>> = Arc::default();
+    let handler = {
+        let ran = Arc::clone(&ran);
+        move |tasks: BackgroundTasks, _: Depends<Audit>| {
+            let ran = Arc::clone(&ran);
+            async move {
+                tasks.add(async move {
+                    *ran.lock().unwrap_or_else(PoisonError::into_inner) = true;
+                })?;
+                Ok::<_, thermite::Error>("queued")
+            }
+        }
+    };
+    let app = App::new()
+        .get("/queue", handler)?
+        .websocket("/mirror", mirror)?;
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/queue").send().await?;
+    client.stop().await;
+
+    assert_eq!(response.text()?, "queued");
+    assert!(*ran.lock().unwrap_or_else(PoisonError::into_inner));
     Ok(())
 }
 
