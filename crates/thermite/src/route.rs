@@ -442,7 +442,7 @@ impl Route {
         if !scope.security_scopes && !description.scopes().is_empty() {
             lifespan.note_unchecked_scopes(&needed_by, description.scopes());
         }
-        let setup = RequestSetup::new(scope, description.scopes());
+        let setup = RequestSetup::new(scope, description.scopes(), lifespan.route_urls());
         (self.add)(
             router,
             description,

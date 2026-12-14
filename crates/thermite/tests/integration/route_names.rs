@@ -202,11 +202,12 @@ async fn a_websocket_route_named_by_hand_has_a_ws_url() -> TestResult {
     #[websocket("/chat", name = "chat")]
     async fn chat(_: WebSocket) {}
 
-    let app = App::new()
-        .routes(routes![chat])?
-        .get("/link", |request: RequestInfo| async move {
-            request.url_for::<&str>("chat", []).unwrap_or_default()
-        })?;
+    let app =
+        App::new()
+            .routes(routes![chat])?
+            .get("/link", |request: RequestInfo| async move {
+                Ok::<_, thermite::Error>(request.url_for::<&str>("chat", [])?)
+            })?;
     let client = TestClient::start(app).await?;
 
     let link = client.get("/link").send().await?;

@@ -33,7 +33,11 @@ pub trait FromRequest: Sized + Send {
     /// Records what the extractor needs, gathered when the route is added.
     ///
     /// That is the state the app checks for when it starts, and what each request sets up. An
-    /// extractor built on others, such as `State` or `Depends`, forwards to theirs.
+    /// extractor built on others, such as `State`, `Depends` or
+    /// [`RequestInfo`](crate::RequestInfo), forwards to theirs: one that makes a `RequestInfo`
+    /// in its `from_request` and forwards nothing leaves its route's requests without the route
+    /// table, so `url_for` always returns
+    /// [`UrlForError::NoRouteTable`](crate::UrlForError::NoRouteTable).
     fn require(_: &mut Requirements) {}
 
     /// Reads the extractor from the request and the arguments validated from it.

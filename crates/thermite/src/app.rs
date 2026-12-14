@@ -12,12 +12,13 @@ use http::Method;
 use thermite_core::StaticFiles;
 use thermite_core::{
     BodyReading, InputLimits, Middleware, MiddlewareStack, Next, Pipeline, Request, RequestHandler,
-    Response, RouteError, RouteUrls,
+    Response, RouteError,
 };
 #[cfg(feature = "openapi")]
 use thermite_core::{DocsPages, DocsPaths, OpenApi, RequestValidationError};
 #[cfg(feature = "websocket")]
 use thermite_core::{IntoWebSocketOrigins, WebSocketLimits};
+#[cfg(feature = "openapi")]
 use tokio::sync::OnceCell;
 
 use crate::dependency::{Dependency, RouteDependency};
@@ -85,7 +86,6 @@ pub struct App {
     // built when the app starts, once every route is added
     #[cfg(feature = "openapi")]
     docs: OnceCell<DocsPages>,
-    urls: OnceCell<RouteUrls>,
 }
 
 impl App {
@@ -516,7 +516,8 @@ impl Pipeline for App {
             return response;
         }
         // the router takes the request, so a copy is kept for the exception handlers
-        let info = (!self.exception_handlers.is_empty()).then(|| RequestInfo::new(&request));
+        let info = (!self.exception_handlers.is_empty())
+            .then(|| RequestInfo::new(&request).with_route_urls(self.lifespan.route_urls().get()));
         let response = self.router.handle(request).await;
         self.exception_handlers
             .handle(info.as_ref(), response)
@@ -530,9 +531,6 @@ impl RequestHandler for App {
         mut request: Request,
     ) -> impl Future<Output = Response> + Send + 'static {
         self.lifespan.hand_state_and_overrides_to(&mut request);
-        if let Some(urls) = self.urls.get() {
-            request.extensions_mut().insert(urls.clone());
-        }
         Next::start(self, request)
     }
 
@@ -551,7 +549,7 @@ impl RequestHandler for App {
                 }
             })
             .await?;
-        self.urls.get_or_init(|| async { self.router.urls() }).await;
+        self.lifespan.build_route_urls(|| self.router.urls());
         self.router.startup().await?;
         Ok(self.lifespan.startup().await?)
     }

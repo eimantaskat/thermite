@@ -4,9 +4,9 @@ use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use thermite_core::{ParameterLocation, Request};
+use thermite_core::{ParameterLocation, Request, RouteUrls};
 use tokio::sync::OnceCell;
 
 use crate::dependency::{Dependency, DependencyOverrides};
@@ -144,6 +144,7 @@ pub(crate) struct Lifespan {
     // the first route whose scopes nothing checks, with them
     unchecked_scopes: Option<(String, Vec<String>)>,
     running: OnceCell<Running>,
+    route_urls: Arc<OnceLock<RouteUrls>>,
 }
 
 struct Running {
@@ -186,6 +187,15 @@ impl Lifespan {
 
     pub(crate) fn require(&mut self, needed_by: String, requirements: Requirements) {
         self.requirements.push((needed_by, requirements));
+    }
+
+    // shared with the routes before it is built, since they are added before the app starts
+    pub(crate) fn route_urls(&self) -> &Arc<OnceLock<RouteUrls>> {
+        &self.route_urls
+    }
+
+    pub(crate) fn build_route_urls(&self, build: impl FnOnce() -> RouteUrls) {
+        self.route_urls.get_or_init(build);
     }
 
     pub(crate) async fn startup(&self) -> Result<(), StartupError> {

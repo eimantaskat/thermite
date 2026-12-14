@@ -76,6 +76,8 @@ pub(crate) struct RequestScope {
     pub(crate) background_tasks: bool,
     pub(crate) security_scopes: bool,
     pub(crate) response_parts: bool,
+    // the table `url_for` reads
+    pub(crate) route_urls: bool,
 }
 
 impl Requirements {
@@ -219,5 +221,9 @@ impl Requirements {
 
     pub(crate) fn request_scope(&self) -> RequestScope {
         self.request_scope
+    }
+
+    pub(crate) fn read_request_info(&mut self) {
+        self.request_scope.route_urls = true;
     }
 }
