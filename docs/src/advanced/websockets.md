@@ -1,7 +1,6 @@
 # WebSockets
 
 A WebSocket keeps a connection open so the client and the server can both send messages whenever they like, as in a chat.
-This page follows FastAPI's WebSockets page.
 WebSockets need Thermite's `websocket` feature, which builds the tokio-tungstenite crate, so this page's app turns it on; without it `WebSocket` and `#[websocket]` don't exist, as [Cargo features](features.md) explains:
 
 ```toml
@@ -18,7 +17,7 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["webso
 {{#include ../../../docs_src/src/bin/websockets.rs:echo}}
 ```
 
-`#[websocket("/ws")]` is FastAPI's `@app.websocket("/ws")`.
+`#[websocket("/ws")]` makes the handler a WebSocket route at `/ws`.
 The handler takes a `WebSocket` first, the connection before its handshake is answered, and `socket.accept().await` accepts it, giving a `WebSocketConnection` to talk on.
 
 `receive_text` waits for the next text message, and `send_text` sends one; `receive_bytes`, `send_bytes`, `receive_json` and `send_json` work the same way for binary and JSON messages.
@@ -42,14 +41,13 @@ and logs `Message text was: hello`.
 ```
 
 After the `WebSocket`, a handler takes the same extractors as an HTTP route, read from the handshake request: `Path`, `Query`, `Header`, `Cookie`, `State` and [dependencies](../tutorial/dependencies.md).
-A browser can't set headers on a WebSocket, which is why FastAPI's example reads a cookie or a `token` in the query instead.
+A browser can't set headers on a WebSocket, which is why this example reads a cookie or a `token` in the query instead.
 
 When a dependency or an extractor of your own fails, the handshake is answered with its rejection and no connection is made: `/items/foo/ws` without a cookie or a token answers a 403 with `{"detail":"Not authenticated"}`.
-FastAPI's example raises `WebSocketException(code=1008)` instead, which uvicorn answers with a 403 without a body.
-Thermite's `WebSocketException` is what a handler returns, not what a dependency fails with, so a dependency refuses with its rejection, as over HTTP.
+`WebSocketException` is what a handler returns, not what a dependency fails with, so a dependency refuses with its rejection, as over HTTP.
 A handler can also refuse by itself with `socket.deny(response)` in place of `accept`, for any `IntoResponse`, such as an `HttpError`.
 
-A path, query, header or cookie value that fails validation answers a 403 with an empty body, as in FastAPI, where an HTTP route would answer 422.
+A path, query, header or cookie value that fails validation answers a 403 with an empty body, where an HTTP route would answer 422: a refused handshake has no 422 body a browser's `WebSocket` could read.
 
 With `?token=some-key-token&q=3`, sending `hi` gets three messages back:
 
@@ -65,8 +63,7 @@ Message text was: hi, for item ID: foo
 {{#include ../../../docs_src/src/bin/websockets.rs:disconnect}}
 ```
 
-FastAPI catches `WebSocketDisconnect` with `except`.
-Here it is the `Err` of `receive_text`, and `match` takes it apart: `loop` gives back the value its `break` carries, so `disconnect` is the error that ended the loop, with the close code the client sent and its reason.
+A client leaving is a `WebSocketDisconnect`, the `Err` of `receive_text`, and `match` takes it apart: `loop` gives back the value its `break` carries, so `disconnect` is the error that ended the loop, with the close code the client sent and its reason.
 Closing with 1001, "going away", the client leaves `Client #7 left the chat with the code 1001` in the log, which `GET /chat/log` lists.
 
 `let Ok(mut connection) = ... else { return; }` takes the connection when `accept` succeeds and returns otherwise, since this handler returns `()` and can't pass the error on with `?`.
@@ -81,8 +78,7 @@ The chat route takes `State<ChatLog>`, so the app adds one with `.state`, and th
 
 ## Sending to every client
 
-FastAPI's chat example keeps a list of connections and sends each message to every one in turn.
-Here each client of a room gets the room's lines through a `tokio::sync::broadcast` channel, which holds a fixed number of lines:
+Each client of a room gets the room's lines through a `tokio::sync::broadcast` channel, which holds a fixed number of lines:
 
 ```rust
 {{#include ../../../docs_src/src/bin/websockets.rs:broadcast}}
@@ -97,7 +93,7 @@ A handler that returns a `WebSocketException` or panics closes the connection at
 `sender.closed()` waits until the connection has closed, so the forwarding task ends as soon as the client leaves, rather than at the next line it would send.
 `tokio::select!` waits for whichever comes first.
 
-Sending to every client in turn, as FastAPI's example does, lets one slow client hold up the rest, for up to the ping timeout each.
+Sending to every client in turn would let one slow client hold up the rest, for up to the ping timeout each.
 The channel instead is one ring of the room's last 16 lines, shared by every client, not a buffer for each: a client that falls more than 16 lines behind reads `RecvError::Lagged`, which this example answers by closing it with 1013, "try again later", so the room holds 16 lines however slow its clients are.
 
 A connection that isn't split can do the same from one task: `tokio::select!` over `connection.receive()` and `heard.recv()`, sending in the branch that got a line, since a `receive` that `select!` drops loses no message.
@@ -108,21 +104,21 @@ A connection that isn't split can do the same from one task: `tokio::select!` ov
 {{#include ../../../docs_src/src/bin/websockets.rs:notes}}
 ```
 
-`accept_with` accepts with a `WebSocketAccept`, which is Starlette's `accept(subprotocol=..., headers=...)`: `with_subprotocol` picks the subprotocol, and `with_header` adds a header to the 101, here a cookie, which a browser keeps as for any other response.
+`accept_with` accepts with a `WebSocketAccept`, which says how to answer the handshake: `with_subprotocol` picks the subprotocol, and `with_header` adds a header to the 101, here a cookie, which a browser keeps as for any other response.
 `with_header` returns `Err(InvalidAcceptHeader::Header)` for a header the handshake or the server sets itself or that would break the connection: any `Sec-WebSocket-*`, `Connection`, `Upgrade`, `Content-Length`, `Transfer-Encoding`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer` and `Date`.
 `with_subprotocol` returns `Err(InvalidAcceptHeader::Subprotocol)` for a value that isn't a single token, such as `chat, json`, and the subprotocol must be one of `requested_subprotocols()`: accepting with another is a mistake in the handler, logged and answered with 500.
 `SetCookie::to_header_value` can fail too, so `welcome_back` gives `None` if either did, and the handler then answers 500 with `deny`; with these values neither does.
 
-`iter_text` is Starlette's `iter_text()`: a stream of the client's text messages, which ends when the connection closes, so `while let` takes each in turn.
+`iter_text` is a stream of the client's text messages, which ends when the connection closes, so `while let` takes each in turn.
 A binary message closes the connection with 1003 and ends the stream, as `receive_text` does; `iter_bytes` and `iter_json::<T>()` work the same way, and a message that isn't JSON of `T` closes it with 1007, as does one with an object that repeats a key, which an HTTP body is refused for too.
 `next` comes from `futures_util::StreamExt`, which needs the futures-util crate.
 The stream doesn't say how the connection ended; `receive` answers that once it has.
 The stream borrows the receiver, so this handler splits the connection first, to send while it reads.
 
-`WebSocketException` is Starlette's: a handler that returns one closes the connection with its code and reason, here 1008, "policy violation", for an empty note.
+A handler that returns a `WebSocketException` closes the connection with its code and reason, here 1008, "policy violation", for an empty note.
 The reason is cut to the 123 bytes a close frame holds, as `close` cuts it.
 A `WebSocketDisconnect` converts into one, so `?` passes on both.
-Returned before accepting, it answers the handshake with a 403 without a body, as uvicorn does, and its reason is lost.
+Returned before accepting, it answers the handshake with a 403 without a body, since there is no connection yet to send a close frame on, and its reason is lost.
 A handler that panics still closes with 1011.
 
 ## Message size, pings and idle clients
@@ -130,7 +126,7 @@ A handler that panics still closes with 1011.
 Each WebSocket is held to four limits, which `WebSocketLimits` sets:
 
 - **Message size**: a message or frame from the client larger than 1 MiB closes the connection with 1009, "message too big". What the server sends is not held to it.
-- **Pings**: every 20 s the server pings the client, as uvicorn does. A client that doesn't answer within 20 s, or doesn't take a message the server sends within that time, is taken to be gone: the connection is dropped without a close frame, and the handler reads 1006.
+- **Pings**: every 20 s the server pings the client. A client that doesn't answer within 20 s, or doesn't take a message the server sends within that time, is taken to be gone: the connection is dropped without a close frame, and the handler reads 1006.
 - **Idle timeout**: a client that sends no message for 5 minutes is closed with 1001, "going away". Pings and their answers don't count, and neither does what the server sends.
 - **Unread timeout**: a message from the client that the handler doesn't take within 5 minutes closes the connection with 1011, "internal error".
 
@@ -153,7 +149,7 @@ As with [input limits](defaults-and-limits.md#forms-and-files), each limit is th
 ## Which pages may connect
 
 A browser lets any page open a WebSocket to any server.
-FastAPI, Starlette and uvicorn accept the handshake whatever page it comes from, so a page of another origin can talk to the app as the user.
+A server that accepts the handshake whatever page it comes from lets a page of another origin talk to the app as the user.
 It has the cookies the browser sends with its handshake: every cookie for a page on another subdomain of the same site, and the `SameSite=None` ones for a page on another site.
 It also reaches what the user's browser can, such as an app on `localhost` or on an intranet.
 Thermite checks the handshake's `Origin` header, which a browser always sends, and by default accepts only a page from the same origin: a page served from the host and port the `Host` header names.
@@ -190,10 +186,10 @@ An HTTP route given them is refused when the route, router or app is set up, wit
 
 ## How it differs from HTTP routes
 
-- Middleware skips a handshake, as in FastAPI, where HTTP middleware skips WebSockets, unless it [runs on handshakes](middleware.md#websocket-handshakes), as `TrustedHostMiddleware` and `HttpsRedirectMiddleware` do.
+- Middleware skips a handshake, unless it [runs on handshakes](middleware.md#websocket-handshakes), as `TrustedHostMiddleware` and `HttpsRedirectMiddleware` do.
 - [Exception handlers](exception-handlers.md) see a handshake refused by a dependency or by `deny`, so the 403 above could be reshaped by one, but not the empty 403 of a failed validation or of a `WebSocketException` returned before accepting. No exception handler takes a `WebSocketException`, since after accepting there is no response to shape.
-- WebSocket routes are left out of the docs, as FastAPI leaves them.
-- When the server shuts down, it closes every WebSocket with 1012, "service restart", as uvicorn does.
+- WebSocket routes are left out of the docs, since OpenAPI has no way to describe one.
+- When the server shuts down, it closes every WebSocket with 1012, "service restart", so a client knows to reconnect.
 
 ## Compression
 

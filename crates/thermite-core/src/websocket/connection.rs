@@ -139,7 +139,7 @@ pub(crate) async fn open(
     }
 }
 
-// like uvicorn, which answers a close before accepting with 403, and a handler that returns without either with 500
+// a close before accepting answers 403, and a handler that returns without either 500
 fn undecided(finished: Result<(), WebSocketException>, error: &'static str) -> Response {
     if let Err(exception) = finished {
         tracing::debug!(
@@ -155,7 +155,7 @@ fn undecided(finished: Result<(), WebSocketException>, error: &'static str) -> R
 
 /// A WebSocket whose handshake is not answered yet; a handler accepts or denies it.
 ///
-/// A handler that returns without doing either answers 500, as uvicorn does, or 403 when it
+/// A handler that returns without doing either answers 500, a mistake in the handler, or 403 when it
 /// returns a [`WebSocketException`].
 pub struct WebSocket {
     subprotocols: Vec<String>,
@@ -212,7 +212,7 @@ impl WebSocket {
         Ok(WebSocketConnection::new(handle))
     }
 
-    /// Answers the handshake with `response`, like raising `HTTPException` before accepting.
+    /// Answers the handshake with `response`, such as an error response, instead of accepting.
     pub fn deny(self, response: Response) {
         let _ = self.decided.send(Decision::Deny(response));
     }
@@ -277,7 +277,7 @@ impl WebSocketConnection {
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A binary message
-    /// closes it with 1003, where Starlette would fail on it.
+    /// closes it with 1003, "unsupported data".
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         self.receiver.receive_text().await
     }
@@ -302,7 +302,7 @@ impl WebSocketConnection {
         self.receiver.receive_json().await
     }
 
-    /// The text messages from the client, ending when the connection closes, like Starlette's `iter_text`.
+    /// The text messages from the client, ending when the connection closes.
     ///
     /// A binary message closes the connection with 1003, which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
@@ -310,7 +310,7 @@ impl WebSocketConnection {
         self.receiver.iter_text()
     }
 
-    /// The binary messages from the client, ending when the connection closes, like Starlette's `iter_bytes`.
+    /// The binary messages from the client, ending when the connection closes.
     ///
     /// A text message closes the connection with 1003, which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
@@ -318,7 +318,7 @@ impl WebSocketConnection {
         self.receiver.iter_bytes()
     }
 
-    /// The messages from the client read as JSON of `T`, ending when the connection closes, like Starlette's `iter_json`.
+    /// The messages from the client read as JSON of `T`, ending when the connection closes.
     ///
     /// A message that is not JSON of `T`, or has an object that repeats a key, closes the
     /// connection with 1007, and a binary one with 1003, either of which ends the stream.

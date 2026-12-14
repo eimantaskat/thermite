@@ -32,7 +32,7 @@ type AddRoute = Box<
 pub struct Route {
     kind: Kind,
     description: RouteDescription,
-    // outermost router's first, as in FastAPI
+    // outermost router's first
     tags: Vec<String>,
     limits: RouteLimits,
     // the route's own, or else the innermost router's that sets them, taken whole
@@ -184,11 +184,11 @@ impl Route {
         self
     }
 
-    /// Adds a tag, listed after those of the routers around the route, like FastAPI's `tags=[...]` on a route.
+    /// Adds a tag, listed after those of the routers around the route.
     ///
     /// This and the other docs settings below are what the route attributes take, such as
     /// `#[get("/items", tags("items"), summary = "Read the items")]`. A WebSocket route is not in
-    /// the docs, as in FastAPI, so they change nothing for one.
+    /// the docs, so they change nothing for one.
     #[must_use]
     pub fn tag(mut self, tag: impl Into<String>) -> Self {
         self.tags.push(tag.into());
@@ -209,7 +209,7 @@ impl Route {
         self
     }
 
-    /// Describes the route's success in the docs in place of `Successful Response`, like FastAPI's `response_description`.
+    /// Describes the route's success in the docs in place of `Successful Response`.
     #[must_use]
     pub fn response_description(mut self, description: impl Into<String>) -> Self {
         self.description = self.description.with_response_description(description);
@@ -230,7 +230,7 @@ impl Route {
         self
     }
 
-    /// Leaves the route out of the docs while still serving it, like FastAPI's `include_in_schema=False`.
+    /// Leaves the route out of the docs while still serving it.
     #[must_use]
     pub fn excluded_from_schema(mut self) -> Self {
         self.description = self.description.excluded_from_schema();

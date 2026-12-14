@@ -54,7 +54,7 @@ impl<T> Through<T> {
     }
 }
 
-// FastAPI refuses it too: the outer one would use the inner one after it closed
+// refused: the outer one would use the inner one after it closed
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ScopeConflict {
     pub(crate) dependency: &'static str,

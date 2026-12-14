@@ -5,7 +5,7 @@ use http::HeaderValue;
 const BOUNDARY: &str = "thermite-test-boundary-0c6e5b3f9a7d41e2";
 const CONTENT_TYPE: &str = "multipart/form-data; boundary=thermite-test-boundary-0c6e5b3f9a7d41e2";
 
-/// A multipart form for [`TestRequest::multipart`](crate::TestRequest::multipart), like httpx's `data` and `files`.
+/// A multipart form for [`TestRequest::multipart`](crate::TestRequest::multipart): text fields and files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TestMultipart {
     parts: Vec<Part>,
@@ -78,7 +78,7 @@ impl TestMultipart {
     }
 }
 
-// escaped as browsers and httpx do, so a quote or a line break cannot end a header or its value
+// escaped as browsers do, so a quote or a line break cannot end a header or its value
 fn quote(body: &mut Vec<u8>, text: &str) {
     for byte in text.bytes() {
         match byte {

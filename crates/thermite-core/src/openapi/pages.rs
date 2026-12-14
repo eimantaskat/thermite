@@ -17,8 +17,8 @@ use crate::router::Router;
 
 /// The document and docs pages of one router, built once, since its routes no longer change.
 ///
-/// A request with a [root path](crate::root_path) gets them with the prefix put in, as FastAPI
-/// writes them for each request; the last root path's are kept, so a server with one builds
+/// A request with a [root path](crate::root_path) gets them with the prefix put in, so the links go
+/// through the proxy; the last root path's are kept, so a server with one builds
 /// them once. The default serves nothing, for an app whose docs are off.
 #[derive(Debug, Default)]
 pub struct DocsPages {
@@ -153,7 +153,7 @@ impl Built {
         response
     }
 
-    // FastAPI's docs routes read the root path of each request, so the links go through the proxy
+    // each request's root path goes into the links, so they go through the proxy
     fn rendered(&self, root_path: &str) -> Arc<Rendered> {
         if root_path.is_empty() {
             return Arc::clone(&self.plain);

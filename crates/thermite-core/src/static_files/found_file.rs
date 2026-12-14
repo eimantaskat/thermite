@@ -26,7 +26,7 @@ use crate::response::{LATEST_HTTP_DATE, matches_if_none_match, plain_text};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 
-// Starlette's FileResponse for a file StaticFiles or a handler found
+// the response for a file StaticFiles or a handler found
 pub(super) struct FoundFile {
     // shared by the parts of a multipart answer, each reading the file on its own
     source: Source,
@@ -131,7 +131,7 @@ impl FoundFile {
         }
     }
 
-    // as Starlette 1.10 decides it: any If-None-Match is read before If-Modified-Since
+    // any If-None-Match is read before If-Modified-Since, as RFC 9110 asks
     fn is_not_modified(&self, headers: &HeaderMap) -> bool {
         if let Some(matches) = matches_if_none_match(headers, &self.etag) {
             return matches;
@@ -152,7 +152,7 @@ impl FoundFile {
         })
     }
 
-    // only the ETag of what the client holds, as Starlette's NotModifiedResponse keeps
+    // only the ETag of what the client holds
     fn not_modified(&self) -> Response {
         let mut headers = HeaderMap::new();
         insert_text(&mut headers, ETAG, &self.etag);
@@ -190,7 +190,7 @@ impl FoundFile {
         response(StatusCode::PARTIAL_CONTENT, headers, body)
     }
 
-    // each range as a part with its own Content-Type and Content-Range, as Starlette writes them
+    // each range as a part with its own Content-Type and Content-Range
     fn multiple(&self, ranges: Vec<Range<u64>>, head: bool) -> Response {
         let boundary = boundary();
         let media_type = String::from_utf8_lossy(self.media_type.as_bytes());
@@ -258,7 +258,7 @@ fn insert_text(headers: &mut HeaderMap, name: HeaderName, text: &str) {
     }
 }
 
-// 26 hex digits like Starlette's; each RandomState is seeded apart, so no random number crate is needed
+// 26 hex digits; each RandomState is seeded apart, so no random number crate is needed
 fn boundary() -> String {
     let random = || RandomState::new().hash_one(());
     format!("{:016x}{:010x}", random(), random() >> 24)
@@ -288,7 +288,7 @@ enum Reading {
     Open(Take<File>),
 }
 
-// opened when first read, and read in Starlette's 64 KiB chunks
+// opened when first read, and read in 64 KiB chunks
 fn file_chunks(source: Source, range: Range<u64>) -> impl Stream<Item = io::Result<Bytes>> + Send {
     stream::try_unfold(Reading::Unopened(source, range), |reading| async move {
         let mut file = match reading {

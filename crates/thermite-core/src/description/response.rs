@@ -21,7 +21,7 @@ enum Described {
 }
 
 #[cfg(feature = "openapi")]
-/// What the docs call a route's success unless the route says otherwise, as in FastAPI.
+/// What the docs call a route's success unless the route says otherwise.
 pub(crate) const SUCCESSFUL_RESPONSE: &str = "Successful Response";
 
 impl ResponseDescription {
@@ -33,7 +33,7 @@ impl ResponseDescription {
 
     /// The route's own success at `status`, described as the route's response description says, `Successful Response` unless set.
     ///
-    /// This is what a handler's return type lists, so that FastAPI's `response_description`
+    /// This is what a handler's return type lists, so that the route's response description
     /// can change it:
     ///
     /// ```
@@ -64,7 +64,7 @@ impl ResponseDescription {
     /// use thermite_core::{ResponseDescription, Schema};
     /// use http::StatusCode;
     ///
-    /// // FastAPI's HTMLResponse as a response_class
+    /// // an HTML page
     /// let page = ResponseDescription::new(StatusCode::OK, "Successful Response")
     ///     .with_schema(Schema::string())
     ///     .with_media_type("text/html");
@@ -75,7 +75,7 @@ impl ResponseDescription {
         self
     }
 
-    /// Lists the body under `media_type` instead of `application/json`, as FastAPI's `response_class` does.
+    /// Lists the body under `media_type` instead of `application/json`.
     ///
     /// Without a schema, the media type is listed with nothing under it, such as an `image/png`.
     #[must_use]

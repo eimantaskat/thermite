@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/eimantaskat/thermite/actions/workflows/ci.yml/badge.svg)](https://github.com/eimantaskat/thermite/actions/workflows/ci.yml)
 
-A FastAPI-style web framework with a Rust core, usable from Rust.
+A web framework for typed, self-documenting APIs in Rust, inspired by FastAPI.
 
 ## Status
 
@@ -10,7 +10,7 @@ An experimental project in an early state. Not ready for real use, and the API w
 
 ## Documentation
 
-- [User guide](https://eimantaskat.github.io/thermite/): from first steps to deployment, for FastAPI and Python users
+- [User guide](https://eimantaskat.github.io/thermite/): from first steps to deployment
 - [API reference](https://eimantaskat.github.io/thermite/api/thermite/): every public type, trait and macro
 
 ## Layout

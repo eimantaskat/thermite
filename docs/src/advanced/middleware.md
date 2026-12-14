@@ -1,7 +1,7 @@
 # Advanced middleware
 
 The [tutorial's middleware](../tutorial/middleware.md) is an `async fn`.
-A middleware with settings of its own is a type instead, the way Starlette's middleware are classes that `app.add_middleware` builds with keyword arguments.
+A middleware with settings of its own is a type instead, which implements the `Middleware` trait.
 This page writes one, a switch that answers 503 while the app is down for maintenance, and then shows the middleware Thermite provides.
 
 ```rust
@@ -18,7 +18,7 @@ A middleware is any type that implements the `Middleware` trait, whose one requi
 The difference is `&self`: `call` can read the middleware's own settings, here the paths that stay open and the `Retry-After` it sends.
 An `async fn(Request, Next) -> Response` is a middleware because Thermite implements the trait for every function of that shape.
 
-A trait is like a Python protocol or abstract base class: it names methods a type must have.
+A trait names methods a type must have, and may give some of them a default body.
 `impl Middleware for MaintenanceMiddleware` is where this type provides them, apart from the struct, and any type can implement any number of traits that way.
 The compiler checks the implementation when the program is built, so passing `App::middleware` a type that doesn't implement the trait doesn't compile, rather than failing on the first request.
 
@@ -42,8 +42,8 @@ State it has to change, such as a switch turned on and off while the app runs, g
 
 ## WebSocket handshakes
 
-A [WebSocket handshake](websockets.md#how-it-differs-from-http-routes) skips a middleware, as it skips FastAPI's `http` middleware.
-A middleware that has to check handshakes too, as a Starlette ASGI middleware does, overrides the trait's second method, `fn runs_on_handshakes(&self) -> bool`, to return `true`; it returns `false` unless overridden, as a Python method on a base class would.
+A [WebSocket handshake](websockets.md#how-it-differs-from-http-routes) skips a middleware, so one written for HTTP requests, such as one that reads a body, never meets a handshake by surprise.
+A middleware that has to check handshakes too, such as one that checks hosts or credentials, overrides the trait's second method, `fn runs_on_handshakes(&self) -> bool`, to return `true`; it returns `false` unless overridden, so a middleware that guards the app has to opt in, or its WebSocket routes stay open.
 It then gets the handshake as a `GET` request; passing it on to `next` lets the WebSocket route accept it, and answering it by itself, with anything but the route's `101`, denies it.
 A handshake is told apart the same way without the `websocket` feature, where no route accepts one, so a middleware sees the same requests in either build.
 
@@ -53,10 +53,10 @@ A handshake is told apart the same way without the `websocket` feature, where no
 {{#include ../../../docs_src/src/bin/provided_middleware.rs:provided}}
 ```
 
-These are Starlette's, as FastAPI's page on advanced middleware lists them, beside [`CorsMiddleware`](../tutorial/cors.md) and [`GZipMiddleware`](../tutorial/middleware.md#gzip):
+These come with Thermite, beside [`CorsMiddleware`](../tutorial/cors.md) and [`GZipMiddleware`](../tutorial/middleware.md#gzip):
 
 - `TrustedHostMiddleware` answers a 400 `Invalid host header` in plain text to a request whose `Host` header is none of the allowed hosts, guarding against Host header attacks. `*.example.com` allows every subdomain, `*` any host, and a `*` anywhere else, a pattern that is not a bare host (`example.com:8000`, `https://example.com`), an empty pattern `""` or an empty list is refused when the middleware is built. A request for `example.com` is redirected to `www.example.com` when only that is allowed, unless `.www_redirect(false)`.
-- `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443. The redirect is built from the `Host` header, so it takes the same host patterns and answers any other host's plain request, or one with no `Host` header, with the same 400, where Starlette's would send the client to whichever host it named; `*` redirects any host that a `Host` header names. A request already over `https` passes whatever its host, so `TrustedHostMiddleware` with the same patterns checks those.
+- `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443. The redirect is built from the `Host` header, so it takes the same host patterns and answers any other host's plain request, or one with no `Host` header, with the same 400, so a request can't send the client to a host it names; `*` redirects any host that a `Host` header names. A request already over `https` passes whatever its host, so `TrustedHostMiddleware` with the same patterns checks those.
   `.hsts(Hsts::new(max_age))` makes what it lets through, every response over `https` and handshake over `wss`, carry `Strict-Transport-Security: max-age=...`, so a browser that has seen it goes straight to `https` for the host until the max-age runs out, without the first plain request a redirect needs; none is sent by default, and none on the redirects and 400s, which go over plain `http`, where a browser ignores it. A browser holds on to it for the whole max-age, so a short one, minutes, is a safe start while checking that every page works over `https`. The year above is for once that is checked. A max-age of `Duration::ZERO` tells browsers to forget it, and a fraction of a second is rounded up, so nothing else does. `.include_subdomains()` covers every subdomain too, and `.preload()` asks to be listed in browsers before a first visit, which [the preload list](https://hstspreload.org/) takes only with a max-age of at least a year and `includeSubDomains`, so `preload` refuses anything else. A response that already has the header keeps it.
 
 Both run on WebSocket handshakes too.
@@ -120,7 +120,7 @@ A middleware therefore reads a form whole only for the requests that need it, as
 
 ## What is missing
 
-There is no counterpart of a pure ASGI middleware, which sees the raw messages below the request, such as the body as it arrives, or the messages of a WebSocket after the handshake.
+A middleware sees the request, not the raw connection below it: it can't read a body as it arrives, or the messages of a WebSocket after the handshake.
 
 ## Testing it
 
@@ -128,4 +128,4 @@ There is no counterpart of a pure ASGI middleware, which sees the raw messages b
 {{#include ../../../docs_src/src/bin/custom_middleware.rs:test}}
 ```
 
-`TestClient` sends `Host: testserver` unless a request sets its own, as Starlette's does, so a test of an app with `TrustedHostMiddleware` sets the header, or allows `testserver` too.
+`TestClient` sends `Host: testserver` unless a request sets its own, so a test of an app with `TrustedHostMiddleware` sets the header, or allows `testserver` too.

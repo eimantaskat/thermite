@@ -18,12 +18,12 @@ use proc_macro::TokenStream;
 use route::RouteKind;
 use syn::{Attribute, DeriveInput, parse_macro_input};
 
-/// Derives `Model` for a struct with named fields, so its fields are validated and documented like a pydantic model's.
+/// Derives `Model` for a struct with named fields, so its fields are validated and documented.
 ///
 /// Each field's type gives its schema, through `ToSchema`. An `Option` field is optional and
 /// may be missing or null; `#[model(default = ...)]` gives a field a default, and
 /// `#[model(default)]` the type's plain default, such as `0` or an empty string. On an `Option`
-/// field, `#[model(default = 5)]` is pydantic's `x: int | None = 5`: a missing field takes the
+/// field, `#[model(default = 5)]` gives the value inside it a default: a missing field takes the
 /// default while null stays `None`; a plain `default` or `default = None` doesn't compile, as an
 /// `Option` already defaults to `None`. An `Option` is recognised by its name alone, as a macro
 /// sees no types: a field whose type is an alias of one is a required field whose value may be
@@ -41,7 +41,7 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// model, makes adding the route fail, so dropping a client's misspelt field is always a choice
 /// written down.
 ///
-/// `#[model(...)]` also takes pydantic's `Field` constraints: `gt`, `ge`, `lt`, `le` and
+/// `#[model(...)]` also takes constraints: `gt`, `ge`, `lt`, `le` and
 /// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,
 /// and `pattern` for strings, which needs thermite's `regex` feature. On an `Option` field they
 /// apply to the value inside it. A constraint on a type it does not apply to fails when the
@@ -51,8 +51,8 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// `"format": "password"`, so Swagger UI hides what is typed, and a 422 echoes it as
 /// `"**********"`. On a field whose type is not a string it fails when the route is added.
 ///
-/// On an enum of unit variants it implements `ToSchema` instead, as a string enum like
-/// pydantic's `class Color(str, Enum)`: a value must be one of the variants' names, renamed by
+/// On an enum of unit variants it implements `ToSchema` instead, as a string enum: a value
+/// must be one of the variants' names, renamed by
 /// serde's `rename` and `rename_all` as serde reads them, and the docs list the names under the
 /// enum's own.
 ///
@@ -149,7 +149,7 @@ pub fn derive_into_response(input: TokenStream) -> TokenStream {
 
 macro_rules! method_attributes {
     ($($name:ident $method:ident),*) => {$(
-        #[doc = concat!("Makes an async fn the handler of a `", stringify!($method), "` route at the path given, like FastAPI's `@app.", stringify!($name), "`.")]
+        #[doc = concat!("Makes an async fn the handler of a `", stringify!($method), "` route at the path given.")]
         #[doc = ""]
         #[doc = "The function's arguments are extractors and its output a response; the path's"]
         #[doc = "`{name}` segments are path parameters. The function's name gives the route's"]
@@ -157,12 +157,12 @@ macro_rules! method_attributes {
         #[doc = "collects it into an app or router."]
         #[doc = ""]
         #[doc = "After the path, `status = 201` (or a `StatusCode`) sends the data the handler returns"]
-        #[doc = "with that status and lists it there in the docs, like FastAPI's `status_code=`, as"]
+        #[doc = "with that status and lists it there in the docs, as"]
         #[doc = "[`Handler::status`](../thermite/trait.Handler.html#method.status) does."]
         #[doc = "`responses(404 = \"Item not found\", 409 = (\"Taken\", Conflict))` lists more responses in"]
-        #[doc = "the docs, each a status and a description, with a body type in parentheses, like"]
-        #[doc = "FastAPI's `responses=`. `dependencies(VerifiedKey)` runs each dependency listed before the"]
-        #[doc = "handler's arguments, its value unused, like FastAPI's `dependencies=`, as"]
+        #[doc = "the docs, each a status and a description, with a body type in parentheses."]
+        #[doc = "`dependencies(VerifiedKey)` runs each dependency listed before the"]
+        #[doc = "handler's arguments, its value unused, as"]
         #[doc = "[`Handler::dependency`](../thermite/trait.Handler.html#method.dependency) does."]
         #[doc = "`scopes(\"me\", \"items\")` requires OAuth2 scopes, which the docs list and"]
         #[doc = "[`SecurityScopes`](../thermite/struct.SecurityScopes.html) reads, as"]
@@ -176,11 +176,11 @@ macro_rules! method_attributes {
         #[doc = "[`Route::body_read_timeout`](../thermite/struct.Route.html#method.body_read_timeout)"]
         #[doc = "and [`Route::input_limits`](../thermite/struct.Route.html#method.input_limits) do."]
         #[doc = ""]
-        #[doc = "The docs also show the function's doc comment as the route's description, as FastAPI"]
-        #[doc = "shows a docstring, and mark the route deprecated when the function is `#[deprecated]`."]
+        #[doc = "The docs also show the function's doc comment as the route's description, and mark"]
+        #[doc = "the route deprecated when the function is `#[deprecated]`."]
         #[doc = "`tags(\"items\")`, `summary = \"...\"`, `description = \"...\"` (in place of the doc"]
         #[doc = "comment), `response_description = \"...\"`, `operation_id = \"...\"` and"]
-        #[doc = "`include_in_schema = false` set the rest of what FastAPI's decorator takes for the docs, as"]
+        #[doc = "`include_in_schema = false` set the rest of what the docs show of the route, as"]
         #[doc = "the methods of [`Route`](../thermite/struct.Route.html#method.tag) do."]
         #[doc = ""]
         #[doc = "```"]
@@ -214,7 +214,7 @@ macro_rules! method_attributes {
 /// - `http_bearer`: `HttpAuthorizationCredentials`; `bearer_format = "JWT"` tells the docs what the token is
 /// - `oauth2_password, token_url = "token"`: the bearer token, a `String`
 /// - `oauth2_authorization_code, authorization_url = "...", token_url = "..."`: the bearer token, a `String`
-/// - `open_id_connect, open_id_connect_url = "..."`: the whole `Authorization` header, a `String`, as FastAPI's `OpenIdConnect` reads it
+/// - `open_id_connect, open_id_connect_url = "..."`: the whole `Authorization` header, a `String`, for the app to check
 ///
 /// Both OAuth2 schemes also take `refresh_url = "..."` and the scopes a client can ask for,
 /// `scopes("items" = "Read items.", ...)`, which the docs' Authorize button offers.
@@ -245,14 +245,14 @@ pub fn derive_security_scheme(input: TokenStream) -> TokenStream {
 method_attributes!(get GET, post POST, put PUT, patch PATCH, delete DELETE, head HEAD,
     options OPTIONS);
 
-/// Makes an async fn the handler of a WebSocket route at the path given, like FastAPI's `@app.websocket`.
+/// Makes an async fn the handler of a WebSocket route at the path given.
 ///
 /// The function takes a `WebSocket` first, then extractors read from the handshake, and
 /// returns `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`. After
 /// the path, the attribute takes only `dependencies(...)`, `scopes(...)` and
 /// `input_limits = ...`, as the method attributes do,
 /// and `websocket_limits = ...` and `websocket_origins = ...`, since a WebSocket answers no
-/// status of its own, reads no body and, as in FastAPI, is not in the docs.
+/// status of its own, reads no body and is not in the docs.
 /// `websocket_limits = WebSocketLimits::default()...` sets its message size, pings and idle
 /// timeout, in place of its router's or the app's, as
 /// [`Route::websocket_limits`](../thermite/struct.Route.html#method.websocket_limits) does, and

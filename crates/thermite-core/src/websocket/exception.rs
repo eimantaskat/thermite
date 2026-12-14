@@ -1,11 +1,11 @@
 use super::socket::REASON_LIMIT;
 use super::{CloseCode, WebSocketDisconnect};
 
-/// A WebSocket handler's way to end its connection with a close code and reason, like Starlette's `WebSocketException`.
+/// A WebSocket handler's way to end its connection with a close code and reason.
 ///
 /// Returned as the `Err` of a handler after accepting, it closes the connection with its code
-/// and reason; before accepting, it answers the handshake with an empty 403, as uvicorn answers
-/// a close before accepting, and its reason is lost. A [`WebSocketDisconnect`] converts into
+/// and reason; before accepting, it answers the handshake with an empty 403, since there is
+/// no connection yet to send a close frame on, and its reason is lost. A [`WebSocketDisconnect`] converts into
 /// one, so `?` passes both on; the connection has already closed then, and nothing more is sent.
 ///
 /// ```

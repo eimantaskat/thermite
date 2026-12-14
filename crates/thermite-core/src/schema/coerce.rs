@@ -42,7 +42,7 @@ impl Refusal {
         }
     }
 
-    // pydantic's parsing errors carry the parser's reason as `error`
+    // a parsing error carries the parser's reason as `error`
     fn because(kind: ErrorKind, reason: impl Into<Value>) -> Self {
         Self::with_context(kind, json!({ "error": reason.into() }))
     }
@@ -65,7 +65,7 @@ impl From<ErrorKind> for Refusal {
     }
 }
 
-// unlike pydantic's lax mode, a JSON value keeps its type, and only text from a URL, a header or a form is parsed into numbers and booleans
+// a JSON value keeps its type, and only text from a URL, a header or a form is parsed into numbers and booleans
 impl Schema {
     // a parameter's text, already the integer the schema wants when it holds one, which saves copying the text;
     // the text grammar takes no `+`, leading zero or `-0`, so the integer prints back as the text sent
@@ -244,7 +244,7 @@ impl<'schema> Context<'schema> {
 }
 
 impl Field {
-    // `container` is what a missing-field error reports as its input, as pydantic reports the whole object
+    // `container` is what a missing-field error reports as its input, the whole object
     pub(crate) fn validate(
         &self,
         value: Option<Value>,
@@ -276,7 +276,7 @@ impl Field {
     }
 }
 
-// FastAPI's UploadFile refuses anything but a file, with a message of its own
+// an upload refuses anything but a file, with a message of its own
 fn file(value: Value, location: &Location<'_>, context: &Context<'_>) -> Validated {
     if is_marker(&value) {
         return Ok(value);
@@ -321,7 +321,7 @@ fn integer(
         Value::String(text) if source == Source::Text => (integer_from_text(text)?, false),
         _ => return Err(ErrorKind::IntType.into()),
     };
-    // before the type's own range, so a `u8` with `le=100` reports 100 for 300, as pydantic would
+    // before the type's own range, so a `u8` with `le=100` reports 100 for 300
     if let Some(constraints) = constraints {
         constraints.check_integer(integer)?;
     }
@@ -442,7 +442,7 @@ fn enumeration(value: &Value, values: &[String]) -> Result<Coerced, Refusal> {
     ))
 }
 
-// pydantic's list of the values: `'a', 'b' or 'c'`
+// the values listed for a person: `'a', 'b' or 'c'`
 fn expected(values: &[String]) -> String {
     let quoted: Vec<String> = values.iter().map(|value| format!("'{value}'")).collect();
     match quoted.split_last() {
@@ -501,7 +501,7 @@ pub(super) fn lengths(constraints: Option<&Constraints>) -> (Option<usize>, Opti
     })
 }
 
-// like pydantic, a list longer than allowed fails before its items are looked at
+// a list longer than allowed fails before its items are looked at
 fn list(
     items: &Schema,
     value: Value,
@@ -600,7 +600,7 @@ fn set(
     Ok(Value::Array(elements))
 }
 
-// as pydantic 2.14 does, a map counts the values that pass, and passing its limit outweighs their errors
+// a map counts the values that pass, and passing its limit outweighs their errors
 fn map(
     values: &Schema,
     value: Value,
@@ -713,7 +713,7 @@ fn object(
             Err(mut failures) => errors.append(&mut failures),
         }
     }
-    // like pydantic, each unknown key is reported after the fields' errors, in the order sent
+    // each unknown key is reported after the fields' errors, in the order sent
     if unknown_fields.forbids() {
         for (name, member) in &members {
             if context.is_full() {
@@ -1697,7 +1697,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_dates_and_times_with_pydantic_errors() {
+    fn refuses_dates_and_times_with_their_error_types() {
         let reason = |text: &str| json!({ "error": text });
         let cases = [
             (Schema::date(), json!(5), ErrorKind::DateType, None),

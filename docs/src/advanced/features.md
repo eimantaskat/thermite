@@ -41,5 +41,5 @@ The one exception is what describes a route for the docs, which compiles without
 - Without `websocket`, `WebSocket`, `#[websocket]`, `App::websocket`, `Router::websocket`, `Route::websocket`, `WebSocketLimits`, `WebSocketOrigins`, the `websocket_limits` and `websocket_origins` settings and `TestClient::websocket` don't exist. A WebSocket handshake still gets the answer a build with the feature gives one that no WebSocket route takes: 400 or 426 when it is malformed, 403 when it is valid, never the answer of an HTTP route at its path. Middleware sees it as it would with the feature, so `TrustedHostMiddleware` checks its host and `HttpsRedirectMiddleware` sends it to `wss`.
 - Without `chrono` or `uuid`, a model with a date or a UUID doesn't compile, as the type has no schema.
 
-`Schema::exact("password")` needs no feature: it accepts that one string, and the docs and a 422 show it as the pattern `^password$`, as FastAPI's `pattern="^password$"` does.
+`Schema::exact("password")` needs no feature: it accepts that one string, and the docs and a 422 show it as the pattern `^password$`.
 The OAuth2 login forms check `grant_type` this way, so [Security](../tutorial/security.md) needs no feature.

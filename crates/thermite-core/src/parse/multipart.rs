@@ -49,7 +49,7 @@ pub(crate) async fn parse_multipart<Store: FileStore + Send>(
     limits: &InputLimits,
     store: Option<Store>,
 ) -> Result<Vec<(String, PartValue)>, MultipartError> {
-    // like Starlette, an empty body is an empty form, whatever else is wrong with the request
+    // an empty body is an empty form, whatever else is wrong with the request
     let first = loop {
         match chunks.next().await.transpose()? {
             None => return Ok(Vec::new()),
@@ -276,7 +276,7 @@ fn invalid(error: &multer::Error) -> MultipartError {
     {
         return *refusal;
     }
-    // the client gets Starlette's message, the log what multer found
+    // the client gets a short message, the log what multer found
     tracing::debug!(%error, "invalid multipart body");
     MultipartError::Input(InputError::InvalidMultipart)
 }
@@ -641,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn allows_as_many_files_and_fields_as_starlette_by_default() {
+    fn allows_a_thousand_files_and_fields_by_default() {
         let (name, upload) = (text("name"), file("file", "a"));
         let (name, upload) = ([name.as_str()], [upload.as_str()]);
         let mut parts: Vec<(&[&str], &[u8])> = vec![(&name, b"n"); 1000];

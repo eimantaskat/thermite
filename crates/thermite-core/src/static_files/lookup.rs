@@ -2,7 +2,7 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
-// Windows also reads a backslash as a separator, so it splits a segment there as Python's normpath does
+// Windows also reads a backslash as a separator, so a segment is split there too
 const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
 // `None` for a path climbing out of the directory or naming no plain file, which is a 404
@@ -181,7 +181,7 @@ fn canonical(path: &Path) -> io::Result<Option<PathBuf>> {
     }
 }
 
-// a name too long or one the system refuses cannot be a file, so it is a 404 as in Starlette
+// a name too long or one the system refuses cannot be a file, so it is a 404
 fn is_missing(error: &io::Error) -> bool {
     matches!(
         error.kind(),

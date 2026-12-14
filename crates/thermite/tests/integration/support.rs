@@ -31,7 +31,7 @@ pub const PAGE_STATUS: StatusCode = if cfg!(feature = "docs-ui") {
     StatusCode::NOT_FOUND
 };
 
-// FastAPI's docs: the document at /openapi.json and, with `docs-ui`, Swagger UI at /docs and ReDoc at /redoc
+// the usual docs paths: the document at /openapi.json and, with `docs-ui`, Swagger UI at /docs and ReDoc at /redoc
 pub fn with_docs(app: App) -> App {
     #[cfg(feature = "docs-ui")]
     let app = app.docs(

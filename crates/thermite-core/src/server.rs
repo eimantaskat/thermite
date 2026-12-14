@@ -72,11 +72,11 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 #[cfg(unix)]
 const DEFAULT_SOCKET_PERMISSIONS: u32 = 0o600;
 
-/// An HTTP/1.1 server, in the place uvicorn takes for FastAPI.
+/// An HTTP/1.1 server, part of the program it serves.
 ///
 /// It serves any [`RequestHandler`], such as an app, and logs each request at the
 /// `info` level of `tracing`. It listens on a TCP address, or on Unix systems on a Unix
-/// socket, like uvicorn's `--uds`.
+/// socket.
 ///
 /// ```no_run
 /// use std::time::Duration;
@@ -137,7 +137,7 @@ impl Server {
         Ok(Self::on(Listener::Tcp(listener)))
     }
 
-    /// Listens on a Unix socket made at `path`, like uvicorn's `--uds`, for a proxy on the same machine such as nginx.
+    /// Listens on a Unix socket made at `path`, for a proxy on the same machine such as nginx.
     ///
     /// Nothing may exist at `path` yet, not even a socket an earlier server left behind, so a
     /// server never takes the place of another that is still running; remove a stale file
@@ -234,12 +234,12 @@ impl Server {
         self
     }
 
-    /// How many connections the server serves at once, 10,000 by default, like uvicorn's `--limit-concurrency`.
+    /// How many connections the server serves at once, 10,000 by default.
     ///
     /// A connection counts until it closes and the background tasks of its responses have run,
     /// and a WebSocket until it closes. At the limit the server stops accepting connections
     /// until one closes, so a new client waits in the system's queue of pending connections
-    /// instead of being answered 503 as by uvicorn. `None` turns the limit off. A limit of 0,
+    /// instead of being answered 503. `None` turns the limit off. A limit of 0,
     /// or past what tokio can count, makes serving fail with [`ServerError::LimitOutOfRange`].
     #[must_use]
     pub fn with_connection_limit(mut self, connections: impl Into<Option<usize>>) -> Self {
@@ -272,7 +272,7 @@ impl Server {
         self
     }
 
-    /// How long a keep-alive connection may wait for its next request, 5 seconds by default as in uvicorn; then it is closed.
+    /// How long a keep-alive connection may wait for its next request, 5 seconds by default; then it is closed.
     ///
     /// Behind a gateway that keeps a pool of connections to the app, this has to outlast the
     /// gateway's own idle timeout, or the gateway may send a request on a connection as it
@@ -384,7 +384,7 @@ impl Server {
         self
     }
 
-    /// Tells the app it is served under `path`, a prefix the proxy in front strips before passing a request on, like uvicorn's `--root-path`.
+    /// Tells the app it is served under `path`, a prefix the proxy in front strips before passing a request on.
     ///
     /// Routes still match the path the proxy sends, without the prefix, while the docs pages,
     /// [`base_url`](crate::base_url) and `url_for` put it back, so the links they make go
@@ -396,11 +396,11 @@ impl Server {
         self
     }
 
-    /// Believes the `X-Forwarded-For` and `X-Forwarded-Proto` headers of requests from `proxies`, like uvicorn's `--forwarded-allow-ips`.
+    /// Believes the `X-Forwarded-For` and `X-Forwarded-Proto` headers of requests from `proxies`.
     ///
     /// A request from one of them gets its [client address](crate::client_address) and
     /// [scheme](crate::scheme) from those headers. By default the server trusts no proxy,
-    /// where uvicorn trusts `127.0.0.1` and `::1`.
+    /// not even `127.0.0.1`, so an app reachable without the proxy can't be fooled by the headers.
     #[must_use]
     pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
         self.requests.trusted_proxies = proxies;
@@ -444,8 +444,8 @@ impl Server {
     /// Serves `handler` until the future `shutdown_requested` returns finishes, then shuts down gracefully.
     ///
     /// The server stops accepting connections, lets requests in progress finish within the
-    /// shutdown timeout, and WebSockets (with the `websocket` feature) close with 1012. As in
-    /// uvicorn, a second shutdown request skips what is left of the wait. The file of a Unix
+    /// shutdown timeout, and WebSockets (with the `websocket` feature) close with 1012. A
+    /// second shutdown request skips what is left of the wait. The file of a Unix
     /// socket from `bind_unix`, on Unix systems, is removed as the server stops accepting.
     ///
     /// `shutdown_requested` is first called before the handler's startup, so a request heard

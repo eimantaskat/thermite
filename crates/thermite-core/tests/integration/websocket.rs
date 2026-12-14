@@ -340,7 +340,7 @@ async fn a_handler_that_denies_as_it_returns_is_answered_with_its_response() -> 
 }
 
 #[tokio::test]
-async fn a_handler_that_never_decides_the_handshake_answers_500_like_uvicorn() -> TestResult {
+async fn a_handler_that_never_decides_the_handshake_answers_500() -> TestResult {
     let returns = |_: Request, _: Arguments, _: WebSocket| async {};
     let drops_the_socket = |_: Request, _: Arguments, socket: WebSocket| async move {
         drop(socket);
@@ -374,7 +374,7 @@ async fn a_handler_that_never_decides_the_handshake_answers_500_like_uvicorn() -
 }
 
 #[tokio::test]
-async fn whatever_keeps_a_websocket_from_being_accepted_answers_403_like_uvicorn() -> TestResult {
+async fn whatever_keeps_a_websocket_from_being_accepted_answers_403() -> TestResult {
     let mut router = Router::new();
     router.websocket(
         RouteDescription::new(Method::GET, "/rooms/{room}")
@@ -671,7 +671,7 @@ async fn a_second_write_before_a_read_is_not_held_back() -> TestResult {
 }
 
 #[tokio::test]
-async fn shutting_down_closes_open_websockets_with_1012_like_uvicorn() -> TestResult {
+async fn shutting_down_closes_open_websockets_with_1012() -> TestResult {
     let server = RunningServer::start(router(echo)?).await?;
     let mut socket = open_over_tcp(&server).await?;
 

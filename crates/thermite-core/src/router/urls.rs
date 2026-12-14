@@ -16,7 +16,7 @@ const SEGMENT_SAFE: &str = "!$&'()*+,;=:@";
 #[cfg(feature = "static-files")]
 const MOUNT_PARAMETER: &str = "path";
 
-/// The paths of the app's named routes and mounts, which build the URL of a route from its name, like Starlette's `url_for`.
+/// The paths of the app's named routes and mounts, which build the URL of a route from its name.
 ///
 /// [`Router::urls`](crate::Router::urls) makes it once the routes are added. An app puts it in
 /// the extensions of the requests whose route builds URLs, where a handler finds it; middleware
@@ -115,7 +115,7 @@ struct NamedPath {
 }
 
 impl NamedPath {
-    // the same parameter names, in any order, as Starlette asks; a pattern names each at most once
+    // the same parameter names, in any order; a pattern names each at most once
     fn takes(&self, given: &[(&str, String)]) -> bool {
         let parameters = self.target.parameters();
         given.len() == parameters.len()
@@ -184,7 +184,7 @@ impl Names {
 }
 
 impl RouteUrls {
-    /// The path of the route or mount named `name`, its `{parameters}` replaced by `parameters`, like Starlette's `url_path_for`.
+    /// The path of the route or mount named `name`, its `{parameters}` replaced by `parameters`.
     ///
     /// A route takes exactly its path parameters, in any order. Each value is
     /// percent-encoded, so `a b` becomes `a%20b`, and so is the route's own path. A mount takes
@@ -240,7 +240,7 @@ impl RouteUrls {
         Ok((named, path))
     }
 
-    /// The absolute URL of the route or mount named `name`, like Starlette's `request.url_for`: the [`path_for`](Self::path_for) after the request's [`base_url`](crate::base_url).
+    /// The absolute URL of the route or mount named `name`: the [`path_for`](Self::path_for) after the request's [`base_url`](crate::base_url).
     ///
     /// A WebSocket route's URL starts with `ws://`, or `wss://` when the request came over `https`.
     ///
@@ -316,7 +316,7 @@ fn mount_path(
     Ok(path)
 }
 
-/// Why no URL could be built for a route name, like Starlette's `NoMatchFound`.
+/// Why no URL could be built for a route name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum UrlForError {

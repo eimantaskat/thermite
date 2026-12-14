@@ -77,7 +77,7 @@ async fn sends_html_and_text_and_lists_their_media_types_in_the_docs() -> TestRe
 }
 
 #[tokio::test]
-async fn redirects_with_the_location_encoded_as_starlette_does() -> TestResult {
+async fn redirects_with_the_location_percent_encoded() -> TestResult {
     let app = App::new()
         .get("/redirect", || async { Redirect::to("/a path?x=1 2&y=é") })?
         .post("/posted", || async {

@@ -1,7 +1,7 @@
 use http::header::VARY;
 use http::{HeaderMap, HeaderValue};
 
-// as Starlette writes it: the values the response had, then this one, in a single header
+// the values the response had, then this one, in a single header
 pub(super) fn append_vary(headers: &mut HeaderMap, value: &'static str) {
     let mut joined = Vec::new();
     for existing in headers.get_all(VARY) {

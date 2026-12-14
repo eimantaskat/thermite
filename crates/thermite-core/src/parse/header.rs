@@ -5,7 +5,7 @@ use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HOST};
 
 use super::InputError;
 
-// Starlette decodes header values as latin-1, so every byte is one character and nothing fails
+// header values are decoded as latin-1, so every byte is one character and nothing fails
 pub(crate) fn decode_latin1(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
         Ok(text) if text.is_ascii() => Cow::Borrowed(text),

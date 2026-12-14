@@ -1,4 +1,4 @@
-// Starts Swagger UI with FastAPI's settings. The page passes the document's URL and the OAuth2
+// Starts Swagger UI with the page's settings. The page passes the document's URL and the OAuth2
 // redirect page's path as data attributes, so it needs no inline script under its CSP.
 (function () {
   "use strict";

@@ -7,7 +7,7 @@ use super::{Allowed, CorsMiddleware};
 
 /// The settings of a [`CorsMiddleware`], checked by [`build`](Self::build); made with [`CorsMiddleware::builder`].
 ///
-/// It starts from Starlette's defaults: no origin allowed, only GET, preflights cached for 10
+/// It starts closed: no origin allowed, only GET, preflights cached for 10
 /// minutes.
 #[derive(Debug, Clone)]
 pub struct CorsMiddlewareBuilder(CorsMiddleware);
@@ -18,8 +18,7 @@ pub struct CorsMiddlewareBuilder(CorsMiddleware);
 pub enum InvalidCors {
     /// Any origin is allowed together with credentials, which would let every site read responses sent with the user's cookies.
     ///
-    /// Starlette answers such a request with the request's own origin. Here the origins are
-    /// listed instead, or checked by [`allow_origin_fn`](CorsMiddlewareBuilder::allow_origin_fn).
+    /// The origins are listed instead, or checked by [`allow_origin_fn`](CorsMiddlewareBuilder::allow_origin_fn).
     #[error(
         "a CORS policy allowing any origin cannot allow credentials, since every site could read responses sent with the user's cookies; list the origins instead"
     )]
@@ -40,7 +39,7 @@ impl CorsMiddlewareBuilder {
         })
     }
 
-    /// Allows these origins, such as `https://example.com`; as in Starlette, `"*"` among them allows any.
+    /// Allows these origins, such as `https://example.com`; `"*"` among them allows any.
     #[must_use]
     pub fn allow_origins<Origin: Into<String>>(
         mut self,
@@ -55,7 +54,7 @@ impl CorsMiddlewareBuilder {
         self
     }
 
-    /// Also allows any origin for which `predicate` is true, in place of Starlette's `allow_origin_regex`.
+    /// Also allows any origin for which `predicate` is true; it must check the whole origin.
     #[must_use]
     pub fn allow_origin_fn(
         mut self,
@@ -72,7 +71,7 @@ impl CorsMiddlewareBuilder {
         self
     }
 
-    /// Allows any method, Starlette's `allow_methods=["*"]`.
+    /// Allows any method.
     #[must_use]
     pub fn allow_any_method(mut self) -> Self {
         self.0.methods = Allowed::Any;
@@ -86,7 +85,7 @@ impl CorsMiddlewareBuilder {
         self
     }
 
-    /// Allows whatever headers a preflight asks for, Starlette's `allow_headers=["*"]`.
+    /// Allows whatever headers a preflight asks for.
     #[must_use]
     pub fn allow_any_header(mut self) -> Self {
         self.0.headers = Allowed::Any;

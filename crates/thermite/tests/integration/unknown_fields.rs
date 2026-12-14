@@ -326,7 +326,7 @@ async fn query_client() -> Result<TestClient, Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
-async fn a_query_parameter_the_model_does_not_have_answers_422_as_fastapi_does() -> TestResult {
+async fn a_query_parameter_the_model_does_not_have_answers_422() -> TestResult {
     let client = query_client().await?;
 
     let response = client
@@ -356,7 +356,7 @@ async fn a_query_parameter_the_model_does_not_have_answers_422_as_fastapi_does()
 }
 
 #[tokio::test]
-async fn reports_unknown_query_parameters_before_the_body_as_fastapi_does() -> TestResult {
+async fn reports_unknown_query_parameters_before_the_body() -> TestResult {
     let client = query_client().await?;
 
     let response = client
@@ -383,7 +383,6 @@ async fn reports_unknown_query_parameters_before_the_body_as_fastapi_does() -> T
     Ok(())
 }
 
-// FastAPI refuses `page` here too, as a query model takes the whole query
 #[tokio::test]
 async fn knows_the_query_parameters_of_dependencies_and_api_keys_on_the_route() -> TestResult {
     let client = query_client().await?;

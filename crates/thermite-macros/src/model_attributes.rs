@@ -7,7 +7,7 @@ use crate::attributes_named;
 pub(crate) const EXPECTED_SETTING: &str = "expected `default`, `default = ...`, `password`, or a constraint: \
      `gt`, `ge`, `lt`, `le`, `multiple_of`, `min_length`, `max_length` or `pattern`";
 
-// pydantic's `Field` constraints, each with the `Schema` method it becomes
+// the field constraints, each with the `Schema` method it becomes
 const CONSTRAINTS: [(&str, &str); 8] = [
     ("gt", "greater_than"),
     ("ge", "greater_than_or_equal"),

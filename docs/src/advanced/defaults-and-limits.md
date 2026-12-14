@@ -1,7 +1,10 @@
 # Defaults and limits
 
-Every resource a request can make the server spend has a limit: the bytes it reads, the time it waits, the parts it keeps.
-This page lists them all in one place, with the default, the setting that changes it and what a client gets when it goes past it.
+Thermite starts closed and bounded.
+Every resource a request can make the server spend has a limit, a named setting with a finite default or a fixed value: the bytes it reads, the time it waits, the parts it keeps.
+Every setting that matters for security starts at its safe value, such as cookies `Secure` and `HttpOnly`, no CORS origin, no trusted proxy and no docs pages, and is opened explicitly.
+Input that is malformed, ambiguous or unexpected is refused rather than guessed at, and one kind of refusal answers one status wherever it happens.
+This page lists the limits in one place, with the default, the setting that changes it and what a client gets when it goes past it.
 A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection or background task limit of 0 `ServerError::LimitOutOfRange`.
 `TestClient::with_request_timeout`, `TestClient::with_body_read_timeout` and `TestClient::with_background_task_timeout` refuse the same timeouts as they are set, returning the same error.
 The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
@@ -64,8 +67,8 @@ The connection, head and background task limits and the other timeouts hold only
 | Where uploads past the memory limit are kept | The system's temporary directory | `App::upload_directory` | The app doesn't start when a route takes files and the directory can't hold them |
 
 `App::input_limits` sets these for every route, and the query string's above; a route or router sets its own with `input_limits`, each limit on its own: the route's comes first, then the innermost router's that sets it, then the app's, then the default, as the body limit's does. [`TestClient`](../tutorial/testing.md) holds an app to them as the server does.
-Starlette has the multipart field and file counts and the field size, with these messages; the urlencoded limits and the file size limit are Thermite's, worded the same way.
-A size past its limit answers 413, as the body limit does, where Starlette answers 400; a size that isn't whole kibibytes is written in bytes.
+Every count and size limit of a form is worded the same way, multipart or urlencoded.
+A body, field, file or part past its size limit answers 413, as the body limit does, so these refusals for size share one status, while a URL too long answers 414, headers too large 431 and a count past its limit 400; a size that isn't whole kibibytes is written in bytes.
 A file is also bounded by the body limit, so a larger file needs both raised, for the route that takes it, as [Request files](../tutorial/request-files.md#size-limit) shows.
 A multipart form is read as it arrives, so each size is checked as its bytes come in; the memory limit holds for each request, and the disk limit for all of them. The files of one request share one temporary file, which counts whole until the last of them is dropped, as [Large files](../tutorial/request-files.md#large-files) explains.
 `None` turns the memory or the disk limit off.
@@ -82,12 +85,12 @@ Multipart bodies, the file limits and the upload settings come with the `multipa
 
 These are input limits, set for the app, a router or a route as the form limits are.
 They only shorten a [422](../tutorial/handling-errors.md#the-422-body): a request that fails validation always answers 422, even with an error limit of 0, which lists no errors.
-The errors kept are the first found, in the order FastAPI lists them: the parameters before the body, and a body's fields in the order its model declares them.
+The errors kept are the first found, in the order they are listed: the parameters before the body, and a body's fields in the order its model declares them.
 A cut `input` keeps its type: a string ends at the last whole character that fits, and an array or object keeps its items or members while they fit, the last one cut too; a number, boolean or `null` that doesn't fit is echoed as `null`.
 Nothing marks a list or an input as cut.
 A `loc` past its limit has the keys the client sent cut, a map's keys and the names of fields or query parameters the route doesn't have: the longest first, each to the same length, at the last whole character that fits, so a long key repeated under many errors takes no more room in each than the limit. The source, such as `body`, the names the route declares and the indexes are kept whole. A `json_invalid` error for a repeated key names the key cut to the same limit.
 A field declared as a password, with `Schema::password()` as the login forms' `password` and `client_secret` are, is echoed as `"**********"` wherever it appears, in the whole object a missing field's error echoes too, before the input is measured. A list, map or model sent in another shape is echoed as `"**********"` whole when it would hold a password.
-Pydantic bounds neither, and echoes a plain password field as it was sent.
+These two rules bound what an invalid request can make the server send back, and a field declared as a password never reaches a log or a browser through a 422.
 
 ## Static files
 
@@ -111,7 +114,7 @@ These come with the `websocket` feature, as the WebSocket routes do.
 | Time a close waits for the client's answer | 5 s | Fixed | The connection is dropped |
 
 `App::websocket_limits` sets these for every WebSocket route, and a route or router sets its own with `websocket_limits`, each limit on its own, as the input limits are; the [WebSockets](websockets.md#message-size-pings-and-idle-clients) page has an example.
-The pings and the message size are uvicorn's `ws_ping_interval`, `ws_ping_timeout` and `ws_max_size`, with a size of 1 MiB where uvicorn's is 16 MiB; uvicorn has no idle or unread timeout.
+The idle and unread timeouts keep a client that only answers pings, or a handler that never receives, from holding a connection for good.
 They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which answers pings only while it reads.
 
 ## Other defaults
@@ -152,15 +155,15 @@ The same kind of refusal answers the same status wherever it happens:
 | Status | When |
 | --- | --- |
 | 400 | The request is malformed: a body that fails while it is read, a second `Cookie`, `Authorization`, `Content-Type` or `Host` header, a request target holding a raw byte that isn't ASCII, a path with an invalid percent escape or invalid UTF-8 once decoded, the same in the query of a route that reads it or in an urlencoded form, a multipart text field that isn't UTF-8, a multipart body without a boundary, with a part that has no name or that can't otherwise be read, a `Range` header that can't be read, more query parameters, form fields or files than their limits on an HTTP route, a `Host` header `TrustedHostMiddleware` doesn't allow, or one `HttpsRedirectMiddleware` doesn't list on a plain request, a CORS preflight for an origin, method or header that isn't allowed, a WebSocket handshake with a missing or wrong version or key, or an `Origin` header that isn't an origin or is sent twice, or without a valid `Host` header to check the same origin against |
-| 401 | A [security scheme](../tutorial/security.md) finds no credentials, or finds them sent more than once, or a static file can't be read for lack of permission, as in Starlette |
-| 403 | A WebSocket handshake is refused, its `Origin` not allowed, its parameters failing validation or its query past the query parameter limit or not decoding included, as uvicorn answers; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
+| 401 | A [security scheme](../tutorial/security.md) finds no credentials, or finds them sent more than once, or a static file can't be read for lack of permission |
+| 403 | A WebSocket handshake is refused, its `Origin` not allowed, its parameters failing validation or its query past the query parameter limit or not decoding included; a handshake that is malformed before its route is known, such as a path that doesn't decode, answers 400 |
 | 404, 405 | No route or file has the path, or none with it has the method; a static mount answers only GET and HEAD, and a hidden file answers 404 |
 | 408 | The body is slower to arrive than the body read timeout |
 | 413 | The body, a multipart field, a file or a part's headers are larger than their limit, or a form's files hold more in memory than their limit where nothing can go to disk |
 | 414 | The request target is longer than the limit |
 | 415 | A body is sent without a `Content-Type`, or under one the route doesn't read: JSON (`application/json` or `+json`, in UTF-8) for a JSON body, urlencoded (in UTF-8), or multipart with the `multipart` feature, for a form; `{"detail": "Unsupported Media Type. Expected application/json."}` names what the route reads |
 | 416 | A range starts past the end of a static file |
-| 422 | A parameter or body of an HTTP route is invalid, in FastAPI's `{"detail": [...]}` shape, a body that isn't JSON, a JSON object repeating a key, a single value sent more than once, and a field or query parameter its model doesn't have included |
+| 422 | A parameter or body of an HTTP route is invalid, in the `{"detail": [...]}` shape of [Handling errors](../tutorial/handling-errors.md#the-422-body), a body that isn't JSON, a JSON object repeating a key, a single value sent more than once, and a field or query parameter its model doesn't have included |
 | 431 | The headers are more or larger than the limit |
 | 503 | The app is slower to answer than the request timeout, or an upload would take the uploads on disk past their limit, or the disk is full |
 
@@ -183,6 +186,6 @@ A single value given more than once is refused wherever it is, rather than one o
 | A second `Cookie`, `Authorization`, `Content-Type` or `Host` header | 400, on any request the router answers, before the route is looked up |
 | An API key in the query, a header or a cookie | 401, even for an optional scheme |
 
-Starlette takes the last query parameter, form field and cookie of a name, the first header, and only the first `Cookie` header; a JSON object's last key wins in Python.
+Picking one of the values would hide a client's mistake, and two parts of a stack picking differently could slip a value past a check, so a value given twice is refused wherever it appears.
 
 A browser sends one `Cookie` header. A proxy that turns an HTTP/2 request into HTTP/1.1 has to join HTTP/2's separate cookie fields into one; one that passes them on as separate headers gets a 400 for every request with more than one cookie.

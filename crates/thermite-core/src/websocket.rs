@@ -85,7 +85,7 @@ impl fmt::Display for CloseCode {
     }
 }
 
-/// How a WebSocket closed, which every call on a closed connection answers, like Starlette's `WebSocketDisconnect`.
+/// How a WebSocket closed, which every call on a closed connection answers.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the WebSocket closed with the code {code}")]
 pub struct WebSocketDisconnect {

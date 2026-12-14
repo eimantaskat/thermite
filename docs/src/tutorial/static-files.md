@@ -1,6 +1,6 @@
 # Static files
 
-`StaticFiles` serves the files of a directory, as FastAPI's `StaticFiles` does.
+`StaticFiles` serves the files of a directory.
 It needs Thermite's `static-files` feature, which this page's app turns on; it builds no other crate, as [Cargo features](../advanced/features.md) explains:
 
 ```toml
@@ -74,8 +74,8 @@ Every file is sent with `X-Content-Type-Options: nosniff`, and so is the 400 or 
 ## Routes and mounts
 
 Routes are tried before mounts, wherever the mount was added.
-This differs from FastAPI, where routes and mounts are tried in the order they were added, so a mount at `/` has to come last.
-It allows a mount at `/` with `.html(true)`, which serves a directory's `index.html` and a missing file's `404.html`, so a built front-end can sit behind the API routes:
+So no mount can hide a route, whatever the order they were added in, and the deepest mount answers first.
+That allows a mount at `/` with `.html(true)`, which serves a directory's `index.html` and a missing file's `404.html`, so a built front-end can sit behind the API routes:
 
 ```rust
 {{#include ../../../docs_src/src/bin/static_files.rs:single_page}}
@@ -86,7 +86,7 @@ A path that is neither is a 404, not `index.html`, so a single-page app whose ow
 Behind [`SecurityHeadersMiddleware`](../advanced/middleware.md#the-middleware-thermite-provides), whose default `Content-Security-Policy` lets a page load nothing, such pages show without their scripts, styles and images; `.content_security_policy(Some(ContentSecurityPolicy::new("default-src 'self'")?))` lets them load their own files, and nothing from elsewhere.
 
 A `Router` can mount files too, under its prefix.
-Mounts don't appear in the docs, as in FastAPI.
+Mounts don't appear in the docs, which describe the API rather than the files it serves.
 
 ## Behind a gateway
 

@@ -1,8 +1,6 @@
 # Threads and workers
 
-Python runs one thread of Python code at a time in a process, so uvicorn serves a FastAPI app on every core by starting several processes, `uvicorn --workers 4`, each with its own copy of the app, its own database pool and its own memory.
-
-A Thermite app needs one process.
+A Thermite app needs one process to use every core, so there is one copy of the app, one database pool and one set of memory to size.
 The server runs on a tokio runtime with one worker thread for each core, and every thread serves requests, taking work from the others when it runs out.
 All threads share the one app, its [state](../advanced/events.md) and its database pool.
 
@@ -11,7 +9,7 @@ All threads share the one app, its [state](../advanced/events.md) and its databa
 `#[tokio::main]` starts as many threads as the machine has cores.
 In a container limited to fewer cores, such as `docker run --cpus 2`, it starts as many as the limit allows, since Rust reads the container's CPU quota on Linux.
 
-To set the number yourself, set `TOKIO_WORKER_THREADS` in the environment, the counterpart of `--workers`:
+To set the number yourself, set `TOKIO_WORKER_THREADS` in the environment:
 
 ```console
 TOKIO_WORKER_THREADS=2 cargo run --release -p full-app
@@ -32,7 +30,7 @@ Fewer threads than cores leaves room for other programs on the same machine.
 
 ## Blocking work
 
-A worker thread that runs a long computation serves nothing else meanwhile, so CPU-heavy work, such as hashing a password, goes to tokio's blocking thread pool with `spawn_blocking`, as [Concurrency and async](../learn/concurrency.md) explains.
+A worker thread that runs a long computation serves nothing else meanwhile, so CPU-heavy work, such as hashing a password, goes to tokio's blocking thread pool with `spawn_blocking`, as [Concurrency and async](../advanced/concurrency.md) explains.
 The complete app hashes passwords this way:
 
 ```rust

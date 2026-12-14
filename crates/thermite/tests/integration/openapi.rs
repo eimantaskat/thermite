@@ -159,7 +159,7 @@ fn text_response() -> Value {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // the whole document is the expected value
-async fn documents_the_routes_in_registration_order_as_fastapi_does() -> TestResult {
+async fn documents_the_routes_in_registration_order() -> TestResult {
     let app = App::new()
         .get("/items/{item_id}", read_item)?
         .post("/items", create_item)?

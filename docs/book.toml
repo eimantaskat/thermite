@@ -1,6 +1,6 @@
 [book]
 title = "Thermite"
-description = "A FastAPI-style web framework for Rust"
+description = "A web framework for typed, self-documenting APIs in Rust"
 language = "en"
 src = "src"
 

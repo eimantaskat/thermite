@@ -15,7 +15,7 @@ pub use handler::{WebSocketHandler, WebSocketOutput};
 
 /// What a WebSocket handler takes first: a handshake to accept or deny.
 ///
-/// A handler that returns without doing either answers 500, as uvicorn does, or an empty 403
+/// A handler that returns without doing either answers 500, a mistake in the handler, or an empty 403
 /// when it returns a [`WebSocketException`](crate::WebSocketException).
 ///
 /// ```
@@ -49,7 +49,7 @@ impl WebSocket {
         self.0.accept().await.map(WebSocketConnection)
     }
 
-    /// Accepts the handshake with the subprotocol and headers `accept` gives, like Starlette's `accept(subprotocol, headers)`.
+    /// Accepts the handshake with the subprotocol and headers `accept` gives.
     ///
     /// ```
     /// use thermite::http::HeaderValue;
@@ -81,9 +81,9 @@ impl WebSocket {
         self.0.accept_with(accept).await.map(WebSocketConnection)
     }
 
-    /// Answers the handshake with `response`, like raising `HTTPException` before accepting.
+    /// Answers the handshake with `response`, such as an error response, instead of accepting.
     ///
-    /// A [`StatusCode::FORBIDDEN`](crate::StatusCode::FORBIDDEN) is what uvicorn answers to `close()` before accepting.
+    /// A [`StatusCode::FORBIDDEN`](crate::StatusCode::FORBIDDEN) is what a refusal without a response of its own answers.
     pub fn deny(self, response: impl IntoResponse) {
         self.0.deny(response.into_response());
     }
@@ -146,7 +146,7 @@ impl WebSocketConnection {
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A binary message
-    /// closes it with 1003, where Starlette would fail on it.
+    /// closes it with 1003, "unsupported data".
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         self.0.receive_text().await
     }
@@ -166,12 +166,12 @@ impl WebSocketConnection {
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A message that is
-    /// not JSON of `T` closes it with 1007, where Starlette would fail on it.
+    /// not JSON of `T` closes it with 1007, "invalid payload data".
     pub async fn receive_json<T: DeserializeOwned>(&mut self) -> Result<T, WebSocketDisconnect> {
         self.0.receive_json().await
     }
 
-    /// The text messages from the client, ending when the connection closes, like Starlette's `iter_text`.
+    /// The text messages from the client, ending when the connection closes.
     ///
     /// A binary message closes the connection with 1003, which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
@@ -196,7 +196,7 @@ impl WebSocketConnection {
         self.0.iter_text()
     }
 
-    /// The binary messages from the client, ending when the connection closes, like Starlette's `iter_bytes`.
+    /// The binary messages from the client, ending when the connection closes.
     ///
     /// A text message closes the connection with 1003, which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
@@ -204,7 +204,7 @@ impl WebSocketConnection {
         self.0.iter_bytes()
     }
 
-    /// The messages from the client read as JSON of `T`, ending when the connection closes, like Starlette's `iter_json`.
+    /// The messages from the client read as JSON of `T`, ending when the connection closes.
     ///
     /// A message that is not JSON of `T` closes the connection with 1007, and a binary one
     /// with 1003, either of which ends the stream.

@@ -16,7 +16,7 @@ use crate::body::{Body, BoxError};
 use crate::handler::{Request, Response};
 use crate::response::allows_body;
 
-// Starlette's: formats already compressed, and event streams, which a compressor would hold back
+// formats already compressed, and event streams, which a compressor would hold back
 const DEFAULT_EXCLUDED_CONTENT_TYPES: [&str; 14] = [
     "application/grpc",
     "application/gzip",
@@ -34,10 +34,10 @@ const DEFAULT_EXCLUDED_CONTENT_TYPES: [&str; 14] = [
     "video/*",
 ];
 const GZIP: HeaderValue = HeaderValue::from_static("gzip");
-// Starlette's limit, so many large responses at once do not each take a blocking thread
+// so many large responses at once do not each take a blocking thread
 static COMPRESSING_THREADS: Semaphore = Semaphore::const_new(40);
 
-/// Starlette's `GZipMiddleware`: compresses a response for a client that accepts gzip.
+/// Compresses a response for a client that accepts gzip.
 #[derive(Debug, Clone)]
 pub struct GZipMiddleware {
     minimum_size: usize,
@@ -47,7 +47,7 @@ pub struct GZipMiddleware {
 }
 
 impl GZipMiddleware {
-    /// Starlette's defaults: bodies from 500 bytes, at level 9, with chunks from 128 KiB compressed on a blocking thread.
+    /// The defaults: bodies from 500 bytes, at level 9, with chunks from 128 KiB compressed on a blocking thread.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -170,7 +170,7 @@ impl Default for GZipMiddleware {
 
 impl Middleware for GZipMiddleware {
     async fn call(&self, request: Request, next: Next) -> Response {
-        // as Starlette reads it, so `gzip;q=0` still counts
+        // any mention of gzip counts, `gzip;q=0` too
         let accepts_gzip = request
             .headers()
             .get(ACCEPT_ENCODING)
@@ -210,7 +210,7 @@ fn compress_body(body: &[u8], level: Compression) -> io::Result<Bytes> {
     Ok(Bytes::from(encoder.finish()?))
 }
 
-// each chunk flushed, so the client can decode what has come so far, as Starlette's sync flush does
+// each chunk flushed, so the client can decode what has come so far
 fn compressed_chunks(
     body: Body,
     level: Compression,

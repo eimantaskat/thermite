@@ -98,7 +98,7 @@ impl WebSocketOrigins {
         Self::default()
     }
 
-    /// Allows every page, as Starlette and uvicorn do, for a WebSocket that gives nothing a cookie or the user's place on the network would.
+    /// Allows every page, for a WebSocket that gives nothing a cookie or the user's place on the network would.
     #[must_use]
     pub fn any() -> Self {
         Self(Allowed::Any)

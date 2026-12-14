@@ -5,11 +5,11 @@ use http::HeaderValue;
 
 use super::LATEST_HTTP_DATE;
 
-// the characters Python's http.cookies allows unquoted, in a name or a value
+// the characters besides letters and digits allowed unquoted, in a name or a value
 const LEGAL: &[u8] = b"!#$%&'*+-.^_`|~:";
 // those a quoted value keeps as they are
 const UNESCAPED: &[u8] = b" ()/<=>?@[]{}";
-// the attributes of a Morsel, which a cookie may not be named after
+// the attribute names, which a cookie may not be named after
 const RESERVED: [&str; 10] = [
     "expires",
     "path",
@@ -23,11 +23,11 @@ const RESERVED: [&str; 10] = [
     "partitioned",
 ];
 
-/// A cookie to set, written into a `Set-Cookie` header as Starlette's `Response.set_cookie` writes it.
+/// A cookie to set, written into a `Set-Cookie` header.
 ///
-/// As in Starlette, a cookie has `Path=/` and `SameSite=lax` unless told otherwise. Unlike
-/// Starlette, it is also `Secure` and `HttpOnly` unless told otherwise, so it travels only over
-/// HTTPS and the page's JavaScript cannot read it. Chrome and Firefox treat `http://localhost`
+/// A cookie has `Path=/` and `SameSite=lax` unless told otherwise. It is also `Secure` and
+/// `HttpOnly` unless told otherwise, so it travels only over HTTPS and the page's JavaScript
+/// cannot read it. Chrome and Firefox treat `http://localhost`
 /// as secure, so local development there still gets the cookie; Safari doesn't, nor does a LAN
 /// address over plain HTTP.
 ///
@@ -89,7 +89,7 @@ pub enum SameSite {
 }
 
 impl SameSite {
-    // lowercase, as Starlette's default `samesite="lax"` writes it
+    // written lowercase, `SameSite=lax`
     fn as_str(self) -> &'static str {
         match self {
             Self::Strict => "strict",
@@ -103,7 +103,7 @@ impl SameSite {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidCookie {
-    /// The name is empty, holds a character Python's cookies refuse in a name, or is an attribute's, such as `expires`.
+    /// The name is empty, holds a character other than letters, digits and ``!#$%&'*+-.^_`|~:``, or is an attribute's, such as `expires`.
     #[error(
         "`{name}` is not a cookie name: it must be letters, digits or any of {}, and not an attribute such as `expires`",
         String::from_utf8_lossy(LEGAL)
@@ -144,7 +144,7 @@ pub enum InvalidCookie {
         /// The cookie's name.
         name: String,
     },
-    /// The cookie is sent with every request, `SameSite=None`, but was made [not secure](SetCookie::secure), which browsers refuse; Starlette writes it anyway.
+    /// The cookie is sent with every request, `SameSite=None`, but was made [not secure](SetCookie::secure), which browsers refuse.
     #[error(
         "the cookie `{name}` has SameSite=None without Secure, which browsers refuse; drop .secure(false)"
     )]
@@ -152,7 +152,7 @@ pub enum InvalidCookie {
         /// The cookie's name.
         name: String,
     },
-    /// The cookie is [partitioned](SetCookie::partitioned) but was made [not secure](SetCookie::secure), which browsers refuse; Starlette writes it anyway.
+    /// The cookie is [partitioned](SetCookie::partitioned) but was made [not secure](SetCookie::secure), which browsers refuse.
     #[error(
         "the cookie `{name}` is Partitioned without Secure, which browsers refuse; drop .secure(false)"
     )]
@@ -320,7 +320,7 @@ impl SetCookie {
         &self.name
     }
 
-    /// The `Set-Cookie` header's value: the cookie, then its attributes in alphabetical order, as Python's `SimpleCookie` writes them.
+    /// The `Set-Cookie` header's value: the cookie, then its attributes in alphabetical order.
     ///
     /// A value with a character other than letters, digits and `!#$%&'*+-.^_`|~:` is quoted, a
     /// `"` or `\` in it escaped with a `\`, and other characters with their octal code, such as
@@ -328,7 +328,7 @@ impl SetCookie {
     ///
     /// # Errors
     ///
-    /// [`InvalidCookie::Name`] when Python's cookies would refuse the name,
+    /// [`InvalidCookie::Name`] for a name that can't be written,
     /// [`InvalidCookie::SameSiteNoneWithoutSecure`] for [`SameSite::None`] with
     /// [`secure(false)`](Self::secure), [`InvalidCookie::PartitionedWithoutSecure`] for a
     /// [partitioned](Self::partitioned) cookie with `secure(false)`,
@@ -438,7 +438,7 @@ impl SetCookie {
         {
             return Err(not_a_header());
         }
-        // Latin-1, as Starlette encodes its headers, which only a path or domain can still hold
+        // Latin-1, which only a path or domain can still hold beyond ASCII
         let bytes: Option<Vec<u8>> = cookie
             .chars()
             .map(|character| u8::try_from(u32::from(character)).ok())
@@ -463,7 +463,7 @@ fn is_legal_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || LEGAL.contains(&byte)
 }
 
-// Python's http.cookies._quote; `None` for a character beyond Latin-1, which Starlette fails to encode
+// in double quotes, `"` and `\` escaped by a backslash and other characters outside `LEGAL` and `UNESCAPED` as `\ooo`; `None` for a character beyond Latin-1, which no header can hold
 fn quote(value: &str) -> Option<String> {
     if is_legal(value) {
         return Some(value.to_owned());
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn quotes_a_value_escaping_quotes_backslashes_and_latin_1_as_python_does() {
+    fn quotes_a_value_escaping_quotes_backslashes_and_latin_1() {
         assert_eq!(quote("é\"\\").unwrap(), "\"\\351\\\"\\\\\"");
         assert_eq!(quote("a=b,c d").unwrap(), "\"a=b\\054c d\"");
         assert_eq!(quote("").unwrap(), "\"\"");
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_name_python_s_cookies_refuse() {
+    fn refuses_a_name_that_cannot_be_written() {
         for name in ["bad key", "", "expires", "Max-Age", "a;b", "é"] {
             assert_eq!(
                 SetCookie::new(name, "v").to_header_value(),

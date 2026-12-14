@@ -64,7 +64,7 @@ enum Kind {
     Time,
     DateTime(Offset),
     Uuid,
-    // any JSON value, like pydantic's Any
+    // any JSON value
     Any,
     // an uploaded file, which only a form can hold
     File,
@@ -74,10 +74,10 @@ enum Kind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UnknownFields {
-    /// The key is dropped, like pydantic's `extra="ignore"`.
+    /// The key is dropped.
     #[default]
     Ignore,
-    /// The key fails with `extra_forbidden`, like pydantic's `extra="forbid"`.
+    /// The key fails with `extra_forbidden`.
     Forbid,
     /// The key fails as with `Forbid`, and the route's [`BodyDecoder`](crate::BodyDecoder) refuses it too.
     ///
@@ -181,7 +181,7 @@ impl Schema {
 
     /// An integer from `minimum` to `maximum`, both included, such as the range of a `u8`.
     ///
-    /// A value outside the range fails as pydantic's `ge` and `le` constraints do, and the docs
+    /// A value outside the range fails as the `ge` and `le` constraints do, and the docs
     /// show the range as `minimum` and `maximum`. With `minimum` above `maximum` no value passes.
     /// Both bounds are clamped to `i64::MIN..=u64::MAX`, the integers a JSON number holds here.
     #[must_use]
@@ -212,19 +212,19 @@ impl Schema {
         Self::of(Kind::Array(Box::new(items)))
     }
 
-    /// A list whose items are all `items`, like pydantic's `set`; the docs mark its items as unique.
+    /// A list whose items are all `items`, without repeats; the docs mark its items as unique.
     #[must_use]
     pub fn set(items: Schema) -> Self {
         Self::of(Kind::Set(Box::new(items)))
     }
 
-    /// An object whose keys are any strings and whose values are all `values`, like pydantic's `dict[str, ...]`.
+    /// An object whose keys are any strings and whose values are all `values`.
     #[must_use]
     pub fn map(values: Schema) -> Self {
         Self::of(Kind::Map(Box::new(values)))
     }
 
-    /// One of the strings `values`, like a pydantic `str` enum, documented once in the docs' components under `name`.
+    /// One of the strings `values`, documented once in the docs' components under `name`.
     #[must_use]
     pub fn enumeration(
         name: impl Into<String>,
@@ -236,13 +236,13 @@ impl Schema {
         })
     }
 
-    /// A date written `YYYY-MM-DD`, like pydantic's `date`.
+    /// A date written `YYYY-MM-DD`.
     #[must_use]
     pub fn date() -> Self {
         Self::of(Kind::Date)
     }
 
-    /// A time of day without an offset, written `HH:MM:SS[.ffffff]` as RFC 3339 does, like pydantic's `time`.
+    /// A time of day without an offset, written `HH:MM:SS[.ffffff]` as RFC 3339 does.
     ///
     /// Validation writes it out in full, as `HH:MM:SS`, with the fraction when there is one.
     #[must_use]
@@ -250,7 +250,7 @@ impl Schema {
         Self::of(Kind::Time)
     }
 
-    /// A date and time with its offset from UTC, like pydantic's `AwareDatetime`.
+    /// A date and time with its offset from UTC.
     ///
     /// It is read from RFC 3339 text, such as `2032-04-23T10:20:30+02:00`, and written out the
     /// same way, with `Z` for UTC.
@@ -259,13 +259,14 @@ impl Schema {
         Self::of(Kind::DateTime(Offset::Required))
     }
 
-    /// A date and time without an offset, like pydantic's `NaiveDatetime`, read and written as `YYYY-MM-DDTHH:MM:SS[.ffffff]`.
+    /// A date and time without an offset, read and written as `YYYY-MM-DDTHH:MM:SS[.ffffff]`.
     #[must_use]
     pub fn naive_date_time() -> Self {
         Self::of(Kind::DateTime(Offset::Refused))
     }
 
-    /// A UUID, read in any form pydantic reads one and written out hyphenated in lowercase.
+    /// A UUID, read hyphenated, bare or in braces or after `urn:uuid:`, or as 32 hex digits bare
+    /// only, and written out hyphenated in lowercase.
     #[must_use]
     pub fn uuid() -> Self {
         Self::of(Kind::Uuid)
@@ -324,7 +325,7 @@ impl Schema {
         Self::of(Kind::Nullable(Box::new(inner)))
     }
 
-    /// Any JSON value, like pydantic's `Any`.
+    /// Any JSON value.
     #[must_use]
     pub fn any() -> Self {
         Self::of(Kind::Any)
@@ -339,7 +340,7 @@ impl Schema {
         Self::of(Kind::File)
     }
 
-    /// Requires a value greater than `limit`, like pydantic's `gt`; for integers and numbers.
+    /// Requires a value greater than `limit`; for integers and numbers.
     ///
     /// A value that is not fails with `greater_than`, and the docs show the limit as
     /// `exclusiveMinimum`. On an integer the limit must be a whole number, or adding the route
@@ -358,7 +359,7 @@ impl Schema {
         self
     }
 
-    /// Requires a value greater than or equal to `limit`, like pydantic's `ge`, shown as `minimum`.
+    /// Requires a value greater than or equal to `limit`, shown as `minimum`.
     ///
     /// On an integer of a narrower range, such as a `u8`'s, the stricter of the two is shown.
     #[must_use]
@@ -367,14 +368,14 @@ impl Schema {
         self
     }
 
-    /// Requires a value less than `limit`, like pydantic's `lt`, shown as `exclusiveMaximum`.
+    /// Requires a value less than `limit`, shown as `exclusiveMaximum`.
     #[must_use]
     pub fn less_than(mut self, limit: impl Into<Limit>) -> Self {
         self.constraints_mut().less_than = Some(limit.into());
         self
     }
 
-    /// Requires a value less than or equal to `limit`, like pydantic's `le`, shown as `maximum`.
+    /// Requires a value less than or equal to `limit`, shown as `maximum`.
     ///
     /// On an integer of a narrower range, such as a `u8`'s, the stricter of the two is shown.
     #[must_use]
@@ -383,9 +384,9 @@ impl Schema {
         self
     }
 
-    /// Requires a multiple of `divisor`, like pydantic's `multiple_of`, shown as `multipleOf`.
+    /// Requires a multiple of `divisor`, shown as `multipleOf`.
     ///
-    /// A number passes when it is within `1e-9` of a multiple, as in pydantic, so `0.3` is a
+    /// A number passes when it is within `1e-9` of a multiple, so `0.3` is a
     /// multiple of `0.1`. The divisor must be greater than 0.
     #[must_use]
     pub fn multiple_of(mut self, divisor: impl Into<Limit>) -> Self {
@@ -393,7 +394,7 @@ impl Schema {
         self
     }
 
-    /// Requires at least `length` characters of a string, or items of a list, set or map, like pydantic's `min_length`.
+    /// Requires at least `length` characters of a string, or items of a list, set or map.
     ///
     /// A string's length counts characters, not bytes. A set counts its items once each, after
     /// they are validated, so `["a", "a"]` is one item.
@@ -403,17 +404,17 @@ impl Schema {
         self
     }
 
-    /// Allows at most `length` characters of a string, or items of a list, set or map, like pydantic's `max_length`.
+    /// Allows at most `length` characters of a string, or items of a list, set or map.
     #[must_use]
     pub fn max_length(mut self, length: usize) -> Self {
         self.constraints_mut().max_length = Some(length);
         self
     }
 
-    /// Requires a string matching the regular expression `pattern`, like pydantic's `pattern`.
+    /// Requires a string matching the regular expression `pattern`.
     ///
     /// The pattern is searched for anywhere in the string, so `^` and `$` anchor it to the whole.
-    /// Its syntax is the [regex](https://docs.rs/regex) crate's, the engine pydantic uses too.
+    /// Its syntax is the [regex](https://docs.rs/regex) crate's, which matches in time linear in the input.
     /// A pattern that does not compile, or any pattern without the `regex` feature, fails when
     /// the route is added. It replaces an [`exact`](Self::exact) set before.
     #[must_use]
@@ -424,8 +425,7 @@ impl Schema {
 
     /// Requires a string equal to `text`, written as the [`pattern`](Self::pattern) `^text$` with `text` escaped.
     ///
-    /// The docs and a failure's `string_pattern_mismatch` show that pattern, as FastAPI's
-    /// `pattern="^password$"` does, but no regular expression is compiled, so it needs no
+    /// The docs and a failure's `string_pattern_mismatch` show that pattern, but no regular expression is compiled, so it needs no
     /// `regex` feature. It replaces a pattern set before.
     ///
     /// ```
@@ -439,7 +439,7 @@ impl Schema {
         self
     }
 
-    /// What an object does with a key none of its fields has, like pydantic's `extra`: ignored unless set.
+    /// What an object does with a key none of its fields has: ignored unless set.
     ///
     /// With [`UnknownFields::Forbid`] or [`UnknownFields::DecoderForbids`] each such key fails
     /// with `extra_forbidden`, after the fields' own errors, and the docs show the object with

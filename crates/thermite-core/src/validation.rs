@@ -53,7 +53,7 @@ pub(crate) enum ErrorKind {
 }
 
 impl ErrorKind {
-    // the same `type` and `msg` pairs that pydantic reports, a `{key}` in the message standing for that key of the context
+    // the `type` and `msg` of each kind, fixed so a client can match on them, a `{key}` in the message standing for that key of the context
     fn type_and_message(self) -> (&'static str, &'static str) {
         match self {
             Self::Missing => ("missing", "Field required"),
@@ -86,7 +86,7 @@ impl ErrorKind {
                 "Input should be a valid dictionary or object to extract fields from",
             ),
             Self::ExtraForbidden => ("extra_forbidden", "Extra inputs are not permitted"),
-            // Thermite's own, for a single value sent more than once, which pydantic never sees
+            // for a single value sent more than once
             Self::MultipleValues => ("multiple_values", "Input should be a single value"),
             Self::JsonInvalid => ("json_invalid", "JSON decode error"),
             Self::UploadFileType => (
@@ -489,7 +489,7 @@ impl fmt::Display for ValidationError {
     }
 }
 
-// fills each `{key}` with the context's value, text as it is and anything else as JSON, the way pydantic does
+// fills each `{key}` with the context's value, text as it is and anything else as JSON
 fn render(template: &'static str, context: Option<&Value>) -> Cow<'static, str> {
     let Some(context) = context
         .and_then(Value::as_object)
@@ -505,7 +505,7 @@ fn render(template: &'static str, context: Option<&Value>) -> Cow<'static, str> 
         message.push_str(before);
         match (key, context.get(key)) {
             (_, Some(Value::String(text))) => message.push_str(text),
-            // as pydantic-core writes a float limit, through Rust's Display: `0` for 0.0, `10.5`
+            // a float limit through Rust's Display: `0` for 0.0, `10.5`
             (_, Some(Value::Number(number))) if number.is_f64() => {
                 let _ = write!(message, "{}", number.as_f64().unwrap_or_default());
             }
@@ -532,7 +532,7 @@ fn render(template: &'static str, context: Option<&Value>) -> Cow<'static, str> 
     Cow::Owned(message)
 }
 
-// keeps going after a failure so the response lists every problem, like FastAPI
+// keeps going after a failure so the response lists every problem
 pub(crate) fn collect_all<T>(
     results: impl IntoIterator<Item = Result<T, Vec<ValidationError>>>,
 ) -> Result<Vec<T>, Vec<ValidationError>> {
@@ -551,7 +551,7 @@ pub(crate) fn collect_all<T>(
     }
 }
 
-/// FastAPI's `RequestValidationError`: why a request did not match its route, answered as a 422.
+/// Why a request did not match its route, answered as a 422.
 #[derive(Debug, Clone)]
 pub struct RequestValidationError {
     errors: Vec<ValidationError>,
@@ -686,11 +686,11 @@ mod tests {
     }
 
     #[test]
-    fn uses_the_type_and_message_pairs_of_pydantic() {
-        assert_eq!(KINDS.map(ErrorKind::type_and_message), PYDANTIC_PAIRS);
+    fn uses_a_fixed_type_and_message_for_each_kind() {
+        assert_eq!(KINDS.map(ErrorKind::type_and_message), EXPECTED_PAIRS);
     }
 
-    const PYDANTIC_PAIRS: [(&str, &str); 37] = [
+    const EXPECTED_PAIRS: [(&str, &str); 37] = [
         ("missing", "Field required"),
         ("string_type", "Input should be a valid string"),
         ("int_type", "Input should be a valid integer"),
@@ -810,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_float_limits_plurals_and_open_lengths_as_pydantic_does() {
+    fn writes_float_limits_plurals_and_open_lengths() {
         let message = |kind, context| {
             ValidationError::at(kind, json!(["body"]), json!(null))
                 .with_context(context)
@@ -966,7 +966,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_errors_in_fastapi_key_order() {
+    fn renders_errors_in_a_fixed_key_order() {
         let errors = vec![
             ValidationError::at(ErrorKind::StringType, json!(["body", "tags", 1]), json!(5)),
             ValidationError::at(ErrorKind::JsonInvalid, json!(["body"]), json!({}))

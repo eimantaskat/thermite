@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use super::{Field, Kind, Models, Schema, Text};
 use crate::validation::escaped_length;
 
-// what a password is echoed as, wherever it sits in an error's input, as pydantic writes a SecretStr
+// what a password is echoed as, wherever it sits in an error's input, the same ten stars whatever its length
 const MASK: &str = "**********";
 
 // the input an error echoes: each password masked, then cut to `limit` bytes of compact JSON

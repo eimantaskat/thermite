@@ -21,7 +21,7 @@ use crate::app::App;
 use cookie_jar::CookieJar;
 use test_url::{BaseUrl, TestUrl};
 
-// httpx's default max_redirects
+// redirects followed in a row by default
 const DEFAULT_MAX_REDIRECTS: usize = 20;
 const LARGEST_MAX_REDIRECTS: usize = 100;
 
@@ -33,7 +33,7 @@ pub use test_url::InvalidBaseUrl;
 #[cfg(feature = "websocket")]
 pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest};
 
-/// Sends requests to an app in process, like FastAPI's `TestClient`, without a socket.
+/// Sends requests to an app in process, without a socket.
 ///
 /// The app starts in [`start`](Self::start), like entering `with TestClient(app)`, and its
 /// resources stop in [`stop`](Self::stop), or at the end of [`run`](Self::run) even when the
@@ -41,9 +41,8 @@ pub use test_websocket::{TestWebSocket, TestWebSocketError, TestWebSocketRequest
 /// [catches panics](Self::catch_panics).
 ///
 /// Requests go to `https://testserver` unless the client has [another base URL](Self::with_base_url),
-/// where FastAPI's go to `http://testserver`, so a cookie, `Secure` by default, comes back as it
-/// would in production. The client keeps the cookies responses set and sends them back, as
-/// httpx's cookie jar does, and follows up to [20 redirects](Self::with_max_redirects) in a row
+/// so a cookie, `Secure` by default, comes back as it would in production. The client keeps
+/// the cookies responses set and sends them back, as a browser does, and follows up to [20 redirects](Self::with_max_redirects) in a row
 /// unless it [says not to](Self::follow_redirects), or a request
 /// [does](TestRequest::follow_redirects).
 ///
@@ -138,7 +137,7 @@ impl TestClient {
         })
     }
 
-    /// Sends requests to `url` and the paths under it, like FastAPI's `TestClient(app, base_url=...)`.
+    /// Sends requests to `url` and the paths under it.
     ///
     /// An `http` URL makes the requests plain, so a `Secure` cookie is neither kept nor sent, and
     /// an `https` one secure, as a [trusted proxy](crate::TrustedProxies) would say they are; the
@@ -315,7 +314,7 @@ impl TestClient {
         Ok(self)
     }
 
-    /// Sends every request as if through a proxy that strips `path`, as [`Server::with_root_path`](crate::Server::with_root_path) sets it, like FastAPI's `TestClient(app, root_path=...)`.
+    /// Sends every request as if through a proxy that strips `path`, as [`Server::with_root_path`](crate::Server::with_root_path) sets it.
     ///
     /// Requests still name the paths without the prefix.
     #[must_use]
@@ -379,13 +378,13 @@ impl TestClient {
         self.request(Method::TRACE, path)
     }
 
-    /// A WebSocket handshake for `path`, like `websocket_connect`, with the headers Starlette's `TestClient` sends.
+    /// A WebSocket handshake for `path`, with the headers a client sends.
     #[cfg(feature = "websocket")]
     pub fn websocket(&self, path: impl Into<String>) -> TestWebSocketRequest<'_> {
         TestWebSocketRequest::new(self.request(Method::GET, path))
     }
 
-    /// The value of the cookie `name` the client holds, like httpx's `client.cookies.get(name)`.
+    /// The value of the cookie `name` the client holds.
     ///
     /// Of several cookies with that name, set for different paths or domains, it is the one set last.
     #[must_use]
@@ -393,7 +392,7 @@ impl TestClient {
         self.jar().get(name, SystemTime::now()).map(str::to_owned)
     }
 
-    /// Keeps `cookie`, sent from now on with every request to its domain and path, like httpx's `client.cookies.set`.
+    /// Keeps `cookie`, sent from now on with every request to its domain and path.
     ///
     /// It replaces a cookie with the same name, domain and path, whether the test or a response
     /// set it; one for another domain or path stays beside it.
@@ -434,7 +433,7 @@ impl TestClient {
         Ok(())
     }
 
-    /// Forgets every cookie the client holds, like httpx's `client.cookies.clear()`.
+    /// Forgets every cookie the client holds.
     pub fn clear_cookies(&self) {
         self.jar().clear();
     }

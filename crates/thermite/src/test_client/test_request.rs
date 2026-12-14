@@ -35,7 +35,7 @@ pub enum TestRequestError {
     /// The app's streamed body failed while it was read.
     #[error("the response body failed while it was streamed")]
     ResponseBody(#[from] BodyError),
-    /// The app redirected more times in a row than the client [follows](crate::TestClient::with_max_redirects), as httpx's `TooManyRedirects`.
+    /// The app redirected more times in a row than the client [follows](crate::TestClient::with_max_redirects).
     #[error("the app redirected more than {max} times, the last time to `{location}`")]
     TooManyRedirects {
         /// Where the last redirect pointed.
@@ -124,7 +124,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
-    /// Sends `pairs` as an urlencoded form, like httpx's `data`.
+    /// Sends `pairs` as an urlencoded form.
     ///
     /// They are encoded as a browser does: every byte but letters, digits and `*-._` escaped, and spaces as `+`.
     #[must_use]
@@ -148,7 +148,7 @@ impl<'client> TestRequest<'client> {
         self
     }
 
-    /// Sends `form` as a multipart form, like httpx's `data` and `files`.
+    /// Sends `form` as a multipart form.
     #[must_use]
     pub fn multipart(mut self, form: &TestMultipart) -> Self {
         let (content_type, body) = form.encode();
@@ -157,10 +157,10 @@ impl<'client> TestRequest<'client> {
         self
     }
 
-    /// Whether a redirect is followed, in place of the client's [setting](crate::TestClient::follow_redirects), which follows them unless told not to, like httpx's `follow_redirects`.
+    /// Whether a redirect is followed, in place of the client's [setting](crate::TestClient::follow_redirects), which follows them unless told not to.
     ///
     /// Followed, a `301`, `302`, `303`, `307` or `308` with a `Location` is answered by a request
-    /// there, as httpx sends it: a `303`, a `302`, or a `301` to a `POST`, turns into a `GET` without
+    /// there, as a browser sends it: a `303`, a `302`, or a `301` to a `POST`, turns into a `GET` without
     /// the body; `Authorization` is dropped on the way to another host, and the cookies the app
     /// set on the way go along.
     #[must_use]
@@ -256,10 +256,10 @@ impl<'client> TestRequest<'client> {
         };
         let mut headers = self.headers?;
         let body = self.body?;
-        // httpx declares an empty body only for the methods that usually carry one
+        // an empty body is declared only for the methods that usually carry one
         let declares_length =
             !body.is_empty() || [Method::POST, Method::PUT, Method::PATCH].contains(&self.method);
-        // what httpx sends without being told, the host being the base URL's
+        // what a client sends without being told, the host being the base URL's
         if !headers.contains_key(HOST) {
             let host = HeaderValue::try_from(url.authority.as_str()).map_err(http::Error::from)?;
             headers.insert(HOST, host);
@@ -299,7 +299,7 @@ impl Prepared {
         Ok(request)
     }
 
-    // the request httpx sends after `response`, or None when it isn't a redirect to follow
+    // the request sent after `response`, or None when it isn't a redirect to follow
     fn redirected(&self, response: &Response) -> Option<Self> {
         let status = response.status();
         let redirects = [

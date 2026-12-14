@@ -9,20 +9,10 @@ The body's shape is a struct that derives [`Model`](../api/thermite/derive.Model
 {{#include ../../../docs_src/src/bin/body.rs:model}}
 ```
 
-This is the counterpart of a Pydantic model:
-
-```python
-class Item(BaseModel):
-    name: str
-    description: str | None = None
-    price: float
-    tax: float | None = None
-```
-
 `name` and `price` are required; `description` and `tax` may be left out, and are then `None`.
-`#[model(default = 5)]` on an `Option<i64>` field is Pydantic's `x: int | None = 5`: a missing field takes the default, while `null` is `None`, and the docs show the field as an `anyOf` of its type and `null`, with its `default`.
+`#[model(default = 5)]` on an `Option<i64>` field gives it a default: a missing field takes the default, while `null` is `None`, and the docs show the field as an `anyOf` of its type and `null`, with its `default`.
 
-`#[serde(deny_unknown_fields)]` refuses a field the model doesn't have, like Pydantic's `extra="forbid"`.
+`#[serde(deny_unknown_fields)]` refuses a field the model doesn't have.
 Every model read from a body, a form or a query says what it does with such fields: this attribute refuses them, and `#[model(unknown_fields = "ignore")]` drops them.
 A model that says neither, even one inside another, makes adding a route that reads it fail with `RouteError::UnknownFieldsNotChosen`; a model only ever sent needs neither.
 Refusing is the closed choice, so a misspelt field answers 422 instead of being dropped without a word, and serde refuses the field too, so the body is still read straight into the struct.
@@ -77,9 +67,10 @@ A body that doesn't fit is answered with every problem at once:
 }
 ```
 
-A JSON value keeps its type: a number sent as a string, such as `"45.2"`, answers 422 with `"type": "float_type"`, where Pydantic's default mode would read it as a number ([differences](../learn/differences.md#strict-input)).
+A JSON value keeps its type: a number sent as a string, such as `"45.2"`, answers 422 with `"type": "float_type"`.
+A value is taken only in the form its type is written in, JSON's own types in a body, so a quoted number is never guessed at.
 With `deny_unknown_fields`, a field the model doesn't have answers 422 with `"type": "extra_forbidden"`, one error for each after the errors of the model's own fields, as [Form data](request-forms.md#forbid-extra-form-fields) shows for a form.
-An object that repeats a key, such as `{"name": "Foo", "name": "Bar"}`, answers 422 with `"type": "json_invalid"` and `duplicate key` as its `error`, where Python's JSON parser keeps the last one.
+An object that repeats a key, such as `{"name": "Foo", "name": "Bar"}`, answers 422 with `"type": "json_invalid"` and `duplicate key` as its `error`, rather than one of the two being picked.
 
 A body that isn't valid JSON is reported with the position where it breaks:
 
@@ -101,14 +92,14 @@ A body that isn't valid JSON is reported with the position where it breaks:
 }
 ```
 
-The `ctx.error` message comes from the Rust JSON parser, so it is worded differently from Python's.
+The `ctx.error` message comes from the JSON parser, `serde_json`.
 
 ## An optional body
 
-Taking `Option<Json<Item>>` instead of `Json<Item>` makes the body optional, FastAPI's `item: Item | None = None`: an empty body gives `None`, whatever its `Content-Type`.
+Taking `Option<Json<Item>>` instead of `Json<Item>` makes the body optional: an empty body gives `None`, whatever its `Content-Type`.
 A body that is sent is read as a required one is, so one that isn't JSON answers 415 or 422 as above.
-A `null` body answers 422, as any other value that isn't an `Item` would, where FastAPI reads it as `None` ([differences](../learn/differences.md#types-and-validation)): leaving the body out is how a client sends none.
-The docs leave `required` out of the request body, as FastAPI does.
+A `null` body answers 422, as any other value that isn't an `Item` would: leaving the body out is how a client sends none, and the `Option` says only that the body may be left out.
+The docs leave `required` out of the request body, and show the body's own schema rather than an `anyOf` with `null`.
 A route that reads the same body as required in one place, such as a dependency, and as optional in another can't be added.
 
 A body that may be `null` is `Json<Option<Item>>`: the body is still required, and `null` gives `None`.
@@ -143,8 +134,8 @@ The model is listed once under `components.schemas`, and every route that uses i
 }
 ```
 
-It has the shape FastAPI writes for the same Pydantic model, so tools that read FastAPI's docs read these too.
-Three details differ: Thermite adds `"additionalProperties": false`, since the model refuses fields it doesn't have; FastAPI adds `"default": null` to the optional fields, and since `Item` is both read and returned here, it lists the model twice, as `Item-Input` and `Item-Output`.
+It is a JSON Schema in the OpenAPI document, which any OpenAPI tool reads.
+`"additionalProperties": false` says the model refuses fields it doesn't have, and a model both read and returned is listed once, under its own name.
 
 ## Path, query and body together
 
@@ -160,7 +151,7 @@ A handler can ask for each of them:
 {"item_id":5,"q":"x","item":{"name":"Foo","description":null,"price":45.2,"tax":null}}
 ```
 
-FastAPI decides where a parameter comes from by its type and name; here the wrapper says it, so `Path`, `Query` and `Json` can come in any order.
+The wrapper says where each parameter comes from, so `Path`, `Query` and `Json` can come in any order.
 A route has at most one body: two `Json` arguments make `app()` return an error.
 
 Both routes are listed in `app()`, and `main` is the same as in [First steps](first-steps.md):
@@ -169,7 +160,7 @@ Both routes are listed in `app()`, and `main` is the same as in [First steps](fi
 {{#include ../../../docs_src/src/bin/body.rs:app}}
 ```
 
-Limits on a field, such as Pydantic's `Field(gt=0)` and `max_length`, go in `#[model(...)]`, as [Validations](validations.md) shows.
+Limits on a field, such as `gt = 0` and `max_length`, go in `#[model(...)]`, as [Validations](validations.md) shows.
 
 ## Testing it
 

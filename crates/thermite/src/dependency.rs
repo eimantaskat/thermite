@@ -21,13 +21,13 @@ pub(crate) use close::{close_before_response, closing_on_panic};
 pub(crate) use overrides::DependencyOverrides;
 pub(crate) use route_dependencies::{RouteDependencies, RouteDependency};
 
-/// A value worked out from the request before the handler runs, like a FastAPI dependency.
+/// A value worked out from the request before the handler runs.
 ///
 /// A handler or another dependency takes it as [`Depends<T>`]. It runs once per request
 /// however many take it, unless [`RESOLVES`](Dependency::RESOLVES) says otherwise, and what it
 /// reads from the request shows in the docs as the route's.
 ///
-/// Like a FastAPI dependency with `yield`, it can clean up after the handler in
+/// It can clean up after the handler in
 /// [`close`](Dependency::close), such as to commit or roll back a transaction. A test can
 /// swap its [`resolve`](Dependency::resolve) for its own with
 /// [`App::dependency_override`](crate::App::dependency_override).
@@ -69,14 +69,14 @@ pub trait Dependency: Clone + Send + 'static {
     /// What it answers when it fails, in place of the handler's response.
     type Rejection: IntoResponse;
 
-    /// Whether [`close`](Dependency::close) runs, and when after a handler that succeeded, like FastAPI's `scope`.
+    /// Whether [`close`](Dependency::close) runs, and when after a handler that succeeded.
     ///
     /// [`Closes::Never`] by default, so a dependency without a `close` costs nothing after the
     /// handler and its value is dropped once the handler's copies are. A dependency that
     /// writes a `close` sets this too, or its `close` never runs.
     const CLOSES: Closes = Closes::Never;
 
-    /// Whether it runs once per request or again for each extractor that takes it, like FastAPI's `use_cache`.
+    /// Whether it runs once per request or again for each extractor that takes it.
     ///
     /// [`Resolves::OncePerRequest`] by default, so everything that takes it shares one value.
     /// With [`Resolves::EachUse`] each [`Depends`] resolves its own, never shared with another
@@ -112,7 +112,7 @@ pub trait Dependency: Clone + Send + 'static {
     /// Works out the value from what it needs, or fails with the response to answer.
     fn resolve(needs: Self::Needs) -> impl Future<Output = Result<Self, Self::Rejection>> + Send;
 
-    /// Cleans up after the handler, like the code after `yield` in a FastAPI dependency.
+    /// Cleans up after the handler, such as to commit a transaction.
     ///
     /// It runs only when [`CLOSES`](Dependency::CLOSES) isn't [`Closes::Never`], once per
     /// request, with the value [`resolve`](Dependency::resolve) made, the one the handler's
@@ -189,36 +189,36 @@ pub enum Outcome {
     Failed,
 }
 
-/// Whether a [`Dependency`] closes, and when after a handler that succeeded, like the `scope` of FastAPI's `Depends`.
+/// Whether a [`Dependency`] closes, and when after a handler that succeeded.
 ///
 /// After a failure, a dependency that closes does so before the error response is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Closes {
-    /// It has no [`close`](Dependency::close), like a FastAPI dependency that returns rather than yields.
+    /// It has no [`close`](Dependency::close).
     #[default]
     Never,
-    /// Once the response and its background tasks are sent, so a streamed body can still use the value; FastAPI's `scope="request"`.
+    /// Once the response and its background tasks are sent, so a streamed body can still use the value.
     AfterResponse,
-    /// Before the response is sent, so a failure to close, such as a failed commit, answers in its place; FastAPI's `scope="function"`.
+    /// Before the response is sent, so a failure to close, such as a failed commit, answers in its place.
     BeforeResponse,
 }
 
-/// Whether a [`Dependency`] runs once per request or again for each use, like the `use_cache` of FastAPI's `Depends`.
+/// Whether a [`Dependency`] runs once per request or again for each use.
 ///
-/// Unlike `use_cache`, it belongs to the dependency rather than to each place that takes it, so
-/// every [`Depends`] of one dependency resolves the same way.
+/// It belongs to the dependency rather than to each place that takes it, so every [`Depends`]
+/// of one dependency resolves the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Resolves {
-    /// Once per request, its value shared by everything that takes it; FastAPI's `use_cache=True`.
+    /// Once per request, its value shared by everything that takes it.
     #[default]
     OncePerRequest,
-    /// Again for each [`Depends`] that takes it; FastAPI's `use_cache=False`.
+    /// Again for each [`Depends`] that takes it.
     EachUse,
 }
 
-/// The extractor of a [`Dependency`], like FastAPI's `Depends`.
+/// The extractor of a [`Dependency`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Depends<T>(pub T);
 

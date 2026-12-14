@@ -92,7 +92,7 @@ async fn passes_decoded_path_parameters_to_the_handler() -> TestResult {
 }
 
 #[tokio::test]
-async fn returns_404_in_fastapi_format_when_no_route_matches() -> TestResult {
+async fn returns_404_with_a_detail_body_when_no_route_matches() -> TestResult {
     let router = one_route(described(Method::GET, "/items"), answering("list"))?;
     let server = RunningServer::start(router).await?;
 

@@ -87,9 +87,8 @@ pub enum StartupError {
     },
     /// A route requiring OAuth2 scopes that nothing it runs reads with [`SecurityScopes`](crate::SecurityScopes), so nothing checks them.
     ///
-    /// In FastAPI the scopes go on the `Security(...)` dependency that checks them; here they
-    /// go on the route, so the app refuses to start rather than document scopes it doesn't
-    /// require.
+    /// The scopes go on the route, apart from what checks them, so the app refuses to start
+    /// rather than document scopes it doesn't require.
     #[error(
         "{route} requires the scopes {scopes:?}, but nothing it runs takes SecurityScopes to check them"
     )]

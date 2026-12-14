@@ -99,7 +99,7 @@ async fn client() -> Result<TestClient, Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
-async fn hands_each_new_scheme_its_credentials_as_fastapi_reads_them() -> TestResult {
+async fn hands_each_new_scheme_its_credentials() -> TestResult {
     let client = client().await?;
 
     let code = client
@@ -128,7 +128,7 @@ async fn hands_each_new_scheme_its_credentials_as_fastapi_reads_them() -> TestRe
 }
 
 #[tokio::test]
-async fn answers_401_with_the_challenge_fastapi_sends() -> TestResult {
+async fn answers_401_with_the_challenge_of_each_new_scheme() -> TestResult {
     let client = client().await?;
 
     let basic = client.get("/basic").send().await?;
@@ -160,13 +160,13 @@ async fn answers_401_with_the_challenge_fastapi_sends() -> TestResult {
 
 #[cfg(feature = "openapi")]
 #[tokio::test]
-async fn documents_the_new_schemes_as_fastapi_does() -> TestResult {
+async fn documents_the_new_schemes() -> TestResult {
     let client = client().await?;
 
     let document: Value = client.get("/openapi.json").send().await?.json()?;
     client.stop().await;
 
-    // FastAPI 0.162 lists these, key for key and in this order
+    // key for key and in this order
     let schemes = &document["components"]["securitySchemes"];
     assert_eq!(
         schemes["HTTPBasic"].to_string(),
@@ -213,7 +213,7 @@ async fn a_realm_that_cannot_go_in_a_header_stops_the_route_being_added() {
 }
 
 #[tokio::test]
-async fn reads_the_login_form_as_fastapi_does() -> TestResult {
+async fn reads_the_login_form() -> TestResult {
     let client = client().await?;
 
     let login = client
@@ -260,7 +260,7 @@ async fn reads_the_login_form_as_fastapi_does() -> TestResult {
         other_grant.text()?,
         r#"{"detail":[{"type":"string_pattern_mismatch","loc":["body","grant_type"],"msg":"String should match pattern '^password$'","input":"other","ctx":{"pattern":"^password$"}}]}"#
     );
-    // unlike FastAPI, which reads the form as separate fields, the input is the whole form, its password masked
+    // the input is the whole form, its password masked
     assert_eq!(strict.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         strict.text()?,

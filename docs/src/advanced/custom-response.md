@@ -1,7 +1,6 @@
 # Custom responses
 
 Beside `Json<T>` and text, a handler can return HTML, plain text, a redirect or a file.
-They are FastAPI's `HTMLResponse`, `PlainTextResponse`, `RedirectResponse` and `FileResponse`.
 
 ```rust
 {{#include ../../../docs_src/src/bin/custom_response.rs:imports}}
@@ -14,8 +13,7 @@ They are FastAPI's `HTMLResponse`, `PlainTextResponse`, `RedirectResponse` and `
 ```
 
 `Html(...)` sends its text with `Content-Type: text/html; charset=utf-8`.
-In FastAPI, `response_class=HTMLResponse` on the route tells the docs the route sends HTML.
-In Thermite the return type says it, so `/items/` is listed as:
+The return type tells the docs what the route sends, so `/items/` is listed as:
 
 ```json
 "200": {
@@ -33,7 +31,7 @@ It is returned data, so the route's `status` and [`ResponseParts`](response-part
 {{#include ../../../docs_src/src/bin/custom_response.rs:text}}
 ```
 
-`PlainText(...)` sends `text/plain; charset=utf-8` and the docs list it as `text/plain`, as `response_class=PlainTextResponse` does.
+`PlainText(...)` sends `text/plain; charset=utf-8` and the docs list it as `text/plain`.
 A `String` or `&str` returned is sent and listed the same way; `PlainText` says so in the return type, and wraps any body, such as `Bytes`.
 
 ## Redirects
@@ -42,13 +40,13 @@ A `String` or `&str` returned is sent and listed the same way; `PlainText` says 
 {{#include ../../../docs_src/src/bin/custom_response.rs:redirect}}
 ```
 
-`Redirect::to(url)` answers `307 Temporary Redirect` with the URL in `Location` and an empty body, as `RedirectResponse(url)` does.
+`Redirect::to(url)` answers `307 Temporary Redirect` with the URL in `Location` and an empty body.
 `with_status` picks another redirect, such as `303 See Other`, which tells the browser to follow a form's `POST` with a `GET`.
 
-The URL is percent-encoded as Starlette encodes it: `/a path?x=é` becomes `/a%20path?x=%C3%A9`.
+The URL is percent-encoded, so a client never gets a `Location` it may refuse: `/a path?x=é` becomes `/a%20path?x=%C3%A9`.
 `%` is left alone, so a URL already encoded is sent as it is.
 
-The docs list a redirect as the default 200, as FastAPI does for a `RedirectResponse` returned.
+The docs list a redirect as the default 200, since its type doesn't say which redirect status it sends; `responses(...)` on the attribute lists the one it does.
 
 ### Redirects to a page the request names
 
@@ -74,7 +72,7 @@ Here a refused target sends the user to `/`; answering 400 is the other choice.
 
 `FileResponse::new(path)` sends a file from disk, read in chunks as it is sent, so a large file is never in memory whole.
 Like `StaticFiles`, it sends `ETag`, `Last-Modified`, `Accept-Ranges` and `X-Content-Type-Options: nosniff`, the last also on a 400 or 416 refusing its `Range`, answers a `Range` request with the part asked for, and a `HEAD` request with the headers only.
-As in Starlette, it never answers `304 Not Modified`: that is for `StaticFiles`.
+It never answers `304 Not Modified`, since a handler may send a different file at one URL: that is for `StaticFiles`.
 
 The media type is guessed from the file name, `text/plain; charset=utf-8` for `hello.txt`, and `.media_type(...)` sets one instead.
 `.filename("hello.txt")` asks the browser to save the file under that name:
@@ -86,7 +84,7 @@ content-disposition: attachment; filename="hello.txt"
 A name with a space or a letter outside ASCII is percent-encoded and sent as `filename*=utf-8''...`, and `.inline("hello.txt")` asks the browser to show the file instead of saving it.
 A file answers 200 unless told otherwise: `.with_status(StatusCode::NOT_FOUND)` or a `(StatusCode::NOT_FOUND, file)` pair sends an error page as a 404.
 
-The file is looked up when the response is sent, so a path that doesn't exist answers a 500, as the `RuntimeError` Starlette raises does.
+The file is looked up when the response is sent, so a path that doesn't exist answers a 500: a missing file the handler names is a mistake in the app, not in the request.
 A `FileError` is attached to it, which an [exception handler](exception-handlers.md) can turn into a 404 with `.exception_handler(|_: &FileError| StatusCode::NOT_FOUND)`.
 A handler, a rejection from an extractor or a dependency, and an [exception handler](exception-handlers.md#an-error-page-from-a-file) can send a file, since each answers for the request the file is read for.
 A `FileResponse` a middleware returns answers a 500 with an error naming the file: the request is kept for the route and the exception handlers, not for the middleware around them, so a middleware sends a page by building the `Response` itself.
@@ -104,4 +102,4 @@ $ cargo run --bin custom_response
 {{#include ../../../docs_src/src/bin/custom_response.rs:test}}
 ```
 
-The test client follows redirects, as FastAPI's does, so `.follow_redirects(false)` keeps the `307` to check where it points.
+The test client follows redirects, so `.follow_redirects(false)` keeps the `307` to check where it points.

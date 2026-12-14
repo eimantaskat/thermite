@@ -30,7 +30,7 @@ async fn create_item(Json(item): Json<Item>) -> Json<Item> {
 }
 
 #[tokio::test]
-async fn reports_every_broken_constraint_of_a_body_as_pydantic_does() -> TestResult {
+async fn reports_every_broken_constraint_of_a_body() -> TestResult {
     let client = TestClient::start(App::new().post("/items", create_item)?).await?;
 
     let created = client

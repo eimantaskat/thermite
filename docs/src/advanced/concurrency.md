@@ -1,7 +1,6 @@
 # Concurrency and async
 
-FastAPI's "Concurrency and async / await" page explains when to write `async def` and when plain `def`.
-In Thermite every handler is an `async fn`, and what matters instead is never to block inside one.
+Every handler is an `async fn`, and many requests share a few threads, so the rule that matters most is never to block inside one.
 This page explains why, and the two rules the compiler adds: what crosses threads must be `Send`, and a lock must not be held across an `.await`.
 
 ```rust
@@ -14,28 +13,27 @@ This page explains why, and the two rules the compiler adds: what crosses thread
 {{#include ../../../docs_src/src/bin/concurrency.rs:order}}
 ```
 
-As in Python, calling an `async fn` doesn't run it: it gives a future, Rust's coroutine, which runs when something awaits it.
+Calling an `async fn` doesn't run it: it gives a future, a computation that runs when something awaits it.
 `.await` is written after the value rather than before it, so calls chain, as in `client.get("/").send().await?`.
 While a future waits, here on a timer, the thread runs other futures, such as other requests.
 
-`tokio::join!` awaits several futures at once and gives all their results, like `asyncio.gather`.
+`tokio::join!` awaits several futures at once and gives all their results.
 `/order` waits for both timers together, so it takes about 100 ms rather than 200 ms, and answers:
 
 ```json
 {"burgers":"2 burgers","drinks":"2 drinks"}
 ```
 
-`tokio::time::sleep` is `asyncio.sleep`, and needs tokio's `time` feature.
-`std::thread::sleep` would be `time.sleep`, which blocks the whole thread.
+`tokio::time::sleep` waits without holding the thread, and needs tokio's `time` feature.
+`std::thread::sleep` would block the whole thread instead.
 
 ## Threads and the runtime
 
-Python's asyncio runs one event loop on one thread, and uvicorn uses several cores only when `--workers` starts several processes.
 [tokio](https://tokio.rs/), the runtime `#[tokio::main]` starts, runs a worker thread for each core, and any of them can run any request's future.
 So one process uses every core, and two requests can run their handlers at the same moment.
 
-FastAPI runs a plain `def` handler in a thread pool so that its blocking calls don't stop the event loop.
-Thermite has no such handler: an `async fn` runs on a worker thread, and a blocking call in it, such as `std::fs::read`, a synchronous database driver or a long computation, holds up that thread and every request waiting on it.
+A worker thread runs one future at a time and moves to another only at an `.await`.
+So a blocking call in a handler, such as `std::fs::read`, a synchronous database driver or a long computation, holds up that thread and every request waiting on it.
 Async libraries, such as `tokio::fs` or an async database driver, wait without blocking.
 
 ## Blocking work
@@ -44,7 +42,7 @@ Async libraries, such as `tokio::fs` or an async database driver, wait without b
 {{#include ../../../docs_src/src/bin/concurrency.rs:blocking}}
 ```
 
-`tokio::task::spawn_blocking` runs a plain function on a separate pool of threads kept for blocking work, the counterpart of FastAPI's thread pool, and its future gives the result when it is done.
+`tokio::task::spawn_blocking` runs a plain function on a separate pool of threads kept for blocking work, and its future gives the result when it is done.
 `/primes?limit=100` answers:
 
 ```json

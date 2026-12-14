@@ -87,7 +87,7 @@ fn app() -> Result<App, Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
-async fn follows_a_redirect_as_httpx_does() -> TestResult {
+async fn follows_a_redirect_as_a_browser_does() -> TestResult {
     let client = TestClient::start(app()?).await?;
 
     let mut seen = Vec::new();

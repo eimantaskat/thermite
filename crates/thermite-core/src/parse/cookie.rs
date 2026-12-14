@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-// Starlette's cookie_parser: a chunk without `=` has an empty name, and a pair counts unless both sides are empty
+// a chunk without `=` has an empty name, and a pair counts unless both sides are empty
 pub(crate) fn parse_cookies(header: &str) -> Vec<(&str, Cow<'_, str>)> {
     header
         .split(';')
@@ -12,14 +12,14 @@ pub(crate) fn parse_cookies(header: &str) -> Vec<(&str, Cow<'_, str>)> {
         .collect()
 }
 
-// Python's str.strip also treats the separators \x1c to \x1f as whitespace
+// the separators \x1c to \x1f count as whitespace too
 pub(crate) fn strip(text: &str) -> &str {
     text.trim_matches(|character: char| {
         character.is_whitespace() || ('\x1c'..='\x1f').contains(&character)
     })
 }
 
-// Python's http.cookies._unquote: quotes come off, then `\ooo` and `\<character>` escapes are decoded
+// quotes come off, then `\ooo` and `\<character>` escapes are decoded
 fn unquote(value: &str) -> Cow<'_, str> {
     let Some(inner) = value
         .strip_prefix('"')
@@ -36,7 +36,7 @@ fn unquote(value: &str) -> Cow<'_, str> {
             after
         } else {
             match after.chars().next() {
-                // Python's regex `.` does not match a newline, so that backslash stays
+                // a backslash before a newline escapes nothing, so it stays
                 Some(character) if character != '\n' => {
                     unquoted.push(character);
                     &after[character.len_utf8()..]
@@ -104,7 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn unquotes_values_like_python() {
+    fn unquotes_quoted_values_and_their_escapes() {
         assert_eq!(
             cookies(r#"a="Loves"; b="\"q\" \012\\"; c=\012; d=""; e=""#),
             [

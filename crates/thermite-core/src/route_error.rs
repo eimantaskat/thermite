@@ -163,7 +163,7 @@ pub enum RouteError {
         /// The field's name.
         name: String,
     },
-    /// A response listed with a body at a status sent without one, such as 204, which FastAPI refuses too.
+    /// A response listed with a body at a status sent without one, such as 204.
     #[error("`{path}` lists a body for {status}, a status sent without one")]
     BodyForBodilessStatus {
         /// The route's path, prefix included.
@@ -193,7 +193,7 @@ pub enum RouteError {
         /// The field's name.
         name: String,
     },
-    /// A constraint on a type it does not apply to, or with a value pydantic refuses too.
+    /// A constraint on a type it does not apply to, or with a value it cannot take.
     ///
     /// Such as `max_length` on a boolean, `gt = 0.5` on an integer, `multiple_of = 0`, or a
     /// `pattern` that is not a valid regular expression.
@@ -426,7 +426,7 @@ pub enum SchemaProblem {
         /// The field's name.
         name: String,
     },
-    /// A constraint on a type it does not apply to, or with a value pydantic refuses too.
+    /// A constraint on a type it does not apply to, or with a value it cannot take.
     #[error("has an invalid constraint: {reason}")]
     InvalidConstraint {
         /// What is wrong, naming the constraint and the field holding it.

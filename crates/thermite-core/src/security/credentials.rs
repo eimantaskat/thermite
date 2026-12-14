@@ -9,7 +9,7 @@ use super::ApiKeyLocation;
 use crate::handler::Request;
 use crate::parse::{decode_latin1, parse_cookies, query_pairs, strip};
 
-/// The username and password of HTTP basic authentication, like FastAPI's `HTTPBasicCredentials`.
+/// The username and password of HTTP basic authentication.
 ///
 /// Its `Debug` leaves the password out.
 #[derive(Clone, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct HttpBasicCredentials {
     pub password: String,
 }
 
-/// An `Authorization` header split into its scheme and credentials, like FastAPI's `HTTPAuthorizationCredentials`.
+/// An `Authorization` header split into its scheme and credentials.
 ///
 /// Its `Debug` leaves the credentials out.
 #[derive(Clone, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct HttpAuthorizationCredentials {
     pub credentials: String,
 }
 
-// kept out of logs, unlike in FastAPI's models
+// kept out of logs
 impl fmt::Debug for HttpBasicCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -52,7 +52,7 @@ impl fmt::Debug for HttpAuthorizationCredentials {
     }
 }
 
-/// Credentials a security scheme refuses even when it is optional, as FastAPI refuses basic credentials that do not decode.
+/// Credentials a security scheme refuses even when it is optional, such as basic credentials that do not decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidCredentials {
@@ -65,7 +65,7 @@ pub enum InvalidCredentials {
     Repeated,
 }
 
-/// The API key read from `location` under `name`; as in FastAPI, an empty value is no key.
+/// The API key read from `location` under `name`; an empty value is no key.
 ///
 /// # Errors
 ///
@@ -101,7 +101,7 @@ pub fn read_api_key(
     Ok(key.filter(|key| !key.is_empty()))
 }
 
-/// The whole `Authorization` header, as FastAPI's `OpenIdConnect` reads it, or `None` without one or with an empty one.
+/// The whole `Authorization` header, as the `open_id_connect` scheme reads it, or `None` without one or with an empty one.
 ///
 /// # Errors
 ///
@@ -148,7 +148,7 @@ pub fn read_bearer_credentials(
 ///
 /// # Errors
 ///
-/// Returns [`InvalidCredentials::Undecodable`] when they do not decode, which FastAPI refuses
+/// Returns [`InvalidCredentials::Undecodable`] when they do not decode, refused
 /// even when they are optional, and [`InvalidCredentials::Repeated`] for a second
 /// `Authorization` header.
 pub fn read_basic_credentials(
@@ -207,7 +207,7 @@ fn at_most_one<T>(mut items: impl Iterator<Item = T>) -> Result<Option<T>, Inval
     Ok(first)
 }
 
-// FastAPI's get_authorization_scheme_param: split at the first space, and strip what follows
+// split at the first space, and strip what follows
 fn split_scheme(authorization: &str) -> (&str, &str) {
     let (scheme, parameter) = authorization.split_once(' ').unwrap_or((authorization, ""));
     (scheme, strip(parameter))

@@ -1,4 +1,4 @@
-//! The exception handlers an app answers with by default, like `fastapi.exception_handlers`.
+//! The exception handlers an app answers with by default.
 //!
 //! An exception handler of the app's own can do something first, such as log the error, then
 //! answer as the default would.

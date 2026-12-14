@@ -11,7 +11,7 @@ impl ToSchema for String {
     }
 }
 
-// pydantic's `int`, with no range in the docs
+// the usual integer, with no range in the docs
 impl ToSchema for i64 {
     fn schema() -> Schema {
         Schema::integer()

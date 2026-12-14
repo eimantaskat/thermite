@@ -1,6 +1,5 @@
 # Server settings
 
-FastAPI apps are served by uvicorn, which takes its settings on the command line.
 Thermite's server is part of the program, so its settings are written in `main`, on the [`Server`](../api/thermite/struct.Server.html) before it serves the app.
 
 ```rust
@@ -38,11 +37,11 @@ The connection, background task and linger limits and the timeouts but the shutd
 ### Connections
 
 The connection limit counts a connection until it closes and the [background tasks](../tutorial/background-tasks.md) of its responses have run, and a WebSocket until it closes.
-At the limit the server stops accepting: a new client waits in the system's queue of pending connections and is served once another connection closes, rather than being answered 503 as uvicorn's `--limit-concurrency` does.
+At the limit the server stops accepting: a new client waits in the system's queue of pending connections and is served once another connection closes, rather than being answered 503, so a client past the limit waits instead of being refused, while the server spends nothing on it beyond the system's queue.
 A limit of 0 makes `serve` return `ServerError::LimitOutOfRange` before the app starts.
 
 The header read timeout runs from when a connection opens until its first request's headers are in, and for each later request from its first byte.
-The wait between requests on a keep-alive connection is the keep-alive timeout's, 5 seconds as in uvicorn.
+The wait between requests on a keep-alive connection is the keep-alive timeout's, 5 seconds.
 A gateway that keeps a pool of connections to the app needs a keep-alive timeout longer than its own idle timeout, or it may send a request on a connection as the app closes it, as [HTTPS](../deployment/https.md#idle-connections) explains.
 Neither runs once a connection has become a WebSocket, which has [pings and an idle timeout](websockets.md#message-size-pings-and-idle-clients) of its own.
 
@@ -108,7 +107,7 @@ Under `TestClient`, each request is answered as if on a connection of its own an
 
 A graceful shutdown stops accepting connections and closes WebSockets with 1012 (with the `websocket` feature), lets every request in progress finish and runs the background tasks that are left, and then stops the app's [resources](events.md).
 What hasn't finished when the shutdown timeout passes is dropped.
-The function is called a second time while shutting down, so a second Ctrl+C skips what is left of it, as in uvicorn.
+The function is called a second time while shutting down, so a second Ctrl+C skips what is left of it.
 
 The function is first called before the app's [resources](events.md) start, so a Ctrl+C while they start stops the server before it serves anything.
 The startup is let finish, within the shutdown timeout, so the resources it started are stopped again; a second Ctrl+C, or the timeout passing, drops it instead, and resources that had started are then dropped without their stop running.
@@ -123,10 +122,10 @@ In a container, `docker stop` sends `SIGTERM` rather than Ctrl+C's `SIGINT`; `to
 
 - `Server::bind(address)` takes `"127.0.0.1:8000"`, `"0.0.0.0:8000"` to listen on every network interface, or a `SocketAddr`; port `0` picks a free port, which `server.local_address()` then gives.
 - `Server::from_std(listener)` serves on a `std::net::TcpListener` made elsewhere.
-- `Server::bind_unix(path)` listens on a Unix socket, like uvicorn's `--uds`, for a gateway on the same machine, as the next section shows, `Server::bind_unix_with_permissions(path, mode)` gives the socket other permissions, and `Server::from_std_unix(listener)` serves on a `std::os::unix::net::UnixListener` made elsewhere. Both exist only on Unix systems such as Linux and macOS, not on Windows.
+- `Server::bind_unix(path)` listens on a Unix socket, for a gateway on the same machine, as the next section shows, `Server::bind_unix_with_permissions(path, mode)` gives the socket other permissions, and `Server::from_std_unix(listener)` serves on a `std::os::unix::net::UnixListener` made elsewhere. Both exist only on Unix systems such as Linux and macOS, not on Windows.
 
 The server runs on the tokio runtime that `#[tokio::main]` starts, with one thread for each CPU core.
-Every thread serves requests, so there is no counterpart of uvicorn's `--workers`: one process uses every core, as [Threads and workers](../deployment/server-workers.md) explains.
+Every thread serves requests, so one process uses every core, with no worker processes to start, as [Threads and workers](../deployment/server-workers.md) explains.
 
 ## A Unix socket
 
@@ -136,10 +135,10 @@ A gateway on the same machine, such as nginx, can reach the app through a Unix s
 {{#include ../../../docs_src/src/bin/unix_socket.rs:bind}}
 ```
 
-- Nothing may be at the path yet. A file there, even a socket an earlier server left behind after a crash, makes `bind_unix` fail with `ServerError::Bind`, where uvicorn removes a socket it finds, which could be another server's that is still running. Remove a stale socket before starting, as a service manager can do before each start. A relative path is made absolute against the working directory as the socket is made.
+- Nothing may be at the path yet. A file there, even a socket an earlier server left behind after a crash, makes `bind_unix` fail with `ServerError::Bind`, since a socket found there could be another server's that is still running, which removing it would leave running where no one can reach it. Remove a stale socket before starting, as a service manager can do before each start. A relative path is made absolute against the working directory as the socket is made.
 - The server removes the file once it stops accepting on a graceful shutdown, and when it is dropped any other way, such as returning before serving with a setting out of range, or its task being aborted. It leaves the file alone if something else has taken its place since, and only a process that is killed leaves it behind. A listener from `from_std_unix` keeps its file, which belongs to what made it.
-- Connecting needs write permission on the socket file itself. `bind_unix` gives it `0o600`, so only the app's own user can connect, where uvicorn makes every socket `0o666`, writable by every user on the machine. A gateway running as another user needs `bind_unix_with_permissions(path, 0o660)` and a group it shares with the app: the socket's group is the app's, or the directory's when the directory has the setgid bit. A mode with bits outside `0o777` is refused with `ServerError::SocketPermissions` before anything is made. The permissions are set just after the socket is made, so keep it in a directory only the app's user and that group can enter, such as `/run/app` with mode `0750`, which also covers that moment.
-- A request through the socket has no client address: `request.client()` is `None`, as Starlette's `request.client` is, and the access log shows `client=unix`. The gateway's `X-Forwarded-For` and `X-Forwarded-Proto` are believed only after `TrustedProxies::with_unix_socket()`; `TrustedProxies::any()` covers every address but not the socket, where uvicorn's `*` covers it too. Trust it only when nothing but the gateway can connect.
+- Connecting needs write permission on the socket file itself. `bind_unix` gives it `0o600`, so only the app's own user can connect, rather than every user on the machine. A gateway running as another user needs `bind_unix_with_permissions(path, 0o660)` and a group it shares with the app: the socket's group is the app's, or the directory's when the directory has the setgid bit. A mode with bits outside `0o777` is refused with `ServerError::SocketPermissions` before anything is made. The permissions are set just after the socket is made, so keep it in a directory only the app's user and that group can enter, such as `/run/app` with mode `0750`, which also covers that moment.
+- A request through the socket has no client address: `request.client()` is `None`, and the access log shows `client=unix`. The gateway's `X-Forwarded-For` and `X-Forwarded-Proto` are believed only after `TrustedProxies::with_unix_socket()`; `TrustedProxies::any()` covers every address but not the socket, so trusting every address doesn't make the server believe the headers of a local user who can reach the socket. Trust it only when nothing but the gateway can connect.
 - A trust that no peer can match is refused when the server starts: trusted proxies without `with_unix_socket()` on a Unix socket make `serve` fail with `ServerError::UnixSocketNotTrusted`, and `with_unix_socket()` on a TCP address with `ServerError::UnixSocketTrustedOnTcp`. Addresses beside `with_unix_socket()` stay useful, since they tell which entries of `X-Forwarded-For` other trusted proxies wrote.
 - With no `Host` header and no address of its own, the URLs the app builds name `localhost`, so the gateway has to pass `Host` on.
 - `local_path()` gives the socket's path, and `local_address()` fails with `ServerError::LocalAddress`, since there is no address.
@@ -159,7 +158,7 @@ It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under t
 
 - TLS is not supported: HTTPS is done by a gateway in front, which holds the certificate, as [Behind a proxy](behind-a-proxy.md) explains.
 - HTTP/2 is not supported: the gateway speaks it with clients and HTTP/1.1 with the app.
-- Nor is uvicorn's `--reload`; [`bacon`](https://crates.io/crates/bacon) rebuilds and restarts on changes.
+- The server doesn't reload on changes; [`bacon`](https://crates.io/crates/bacon) rebuilds and restarts the app.
 
 ## Testing it
 

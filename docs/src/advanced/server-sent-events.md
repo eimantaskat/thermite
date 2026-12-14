@@ -2,7 +2,6 @@
 
 Server-sent events are a [stream](stream-data.md) a browser reads with `EventSource`, getting one event at a time over a single response that stays open.
 They suit updates that go only from the server to the client, such as progress or notifications; for messages both ways there are [WebSockets](websockets.md).
-This is FastAPI's `EventSourceResponse` and `ServerSentEvent`, added in FastAPI 0.135.
 
 ```rust
 {{#include ../../../docs_src/src/bin/server_sent_events.rs:imports}}
@@ -16,7 +15,7 @@ This is FastAPI's `EventSourceResponse` and `ServerSentEvent`, added in FastAPI 
 {{#include ../../../docs_src/src/bin/server_sent_events.rs:stream}}
 ```
 
-A `ServerSentEvent` is built field by field, under the names FastAPI's has:
+A `ServerSentEvent` is built field by field:
 
 | Method | Field | Fails |
 | --- | --- | --- |
@@ -58,7 +57,7 @@ id: 2
 Each event is its fields, one per line, and an empty line.
 `Cache-Control: no-cache` keeps a browser from caching the stream, and `X-Accel-Buffering: no` tells nginx not to hold the events back in its buffer.
 
-When no event has been sent for 15 seconds, the response sends a `: ping` comment, as FastAPI does, so a proxy doesn't close a stream that looks idle.
+When no event has been sent for 15 seconds, the response sends a `: ping` comment, so a proxy doesn't close a stream that looks idle.
 
 ## Resuming after a reconnect
 
@@ -82,11 +81,11 @@ The iterator becomes the response's stream, which outlives the handler, so the `
 
 ## In the docs
 
-An event stream is listed as a 200 without content, where FastAPI lists `text/event-stream` with a schema for the events.
+An event stream is listed as a 200 without content, since the stream's type says nothing of what its events hold.
 
-## What is missing
+## Models as events
 
-FastAPI also streams a handler that yields models with `response_class=EventSourceResponse`, writing each as an event's data; here each one is wrapped in a `ServerSentEvent` by hand.
+A model sent as an event is wrapped in a `ServerSentEvent` by the stream that makes it, so each event says in one place which fields it has.
 
 ## Testing it
 

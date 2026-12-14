@@ -23,7 +23,7 @@ The route is listed in `app()`, and `main` is the same as in [First steps](first
 ## Underscores become hyphens
 
 Header names are written with hyphens, `User-Agent`, which a Rust field name can't hold.
-As in FastAPI, the field `user_agent` reads the header `user-agent`, and header names are compared without regard to case.
+So the field `user_agent` reads the header `user-agent`, and header names are compared without regard to case.
 The docs list the header as `user-agent`.
 
 Cookies keep their names as written: `ads_id` reads the cookie `ads_id`.
@@ -35,7 +35,7 @@ Decoding anything more would be a guess at an encoding the cookie may not use, a
 ## Repeated headers
 
 A `Vec<String>` field reads every value of a header sent more than once.
-A field of one value refuses a header sent twice, and a cookie set twice in the `Cookie` header, with a 422 `multiple_values`, where FastAPI takes the first header and the last cookie.
+A field of one value refuses a header sent twice, and a cookie set twice in the `Cookie` header, with a 422 `multiple_values`: picking one of the two would hide a client's mistake, and two parts of a stack picking differently could slip a value past a check.
 A request with
 
 ```text

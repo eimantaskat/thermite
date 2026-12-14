@@ -1,6 +1,6 @@
 use std::fmt;
 
-// RFC 3339's grammar, with the reasons speedate gives where pydantic has one
+// RFC 3339's grammar, with a reason for each way a value breaks it
 const TOO_SHORT: &str = "input is too short";
 const EXTRA_CHARACTERS: &str = "unexpected extra characters at the end of the input";
 const UNKNOWN_OFFSET: &str = "the offset `-00:00` stands for an unknown offset";
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_dates_with_the_reasons_pydantic_gives() {
+    fn refuses_dates_with_a_reason_for_each_break() {
         let cases = [
             ("2024-01", TOO_SHORT),
             ("20x4-01-01", "invalid character in year"),

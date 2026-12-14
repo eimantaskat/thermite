@@ -9,7 +9,7 @@ use thermite_core::{Schema, UploadReader, UploadedFile, UploadedFiles, Value};
 
 use crate::model::ToSchema;
 
-/// FastAPI's `UploadFile`: a file part of a multipart form, kept in memory or, once the form is past its memory limit, in a temporary file.
+/// A file part of a multipart form, kept in memory or, once the form is past its memory limit, in a temporary file.
 ///
 /// It is a field of a [`Form`](crate::Form) model. The form is read whole before the handler
 /// runs, so its files are all there; a file is read with [`bytes`](Self::bytes) or, a piece at
@@ -49,7 +49,7 @@ impl UploadFile {
         self.0.in_memory()
     }
 
-    /// The file's bytes, like FastAPI's `await file.read()`, read whole into memory if they are in a temporary file.
+    /// The file's bytes, read whole into memory if they are in a temporary file.
     ///
     /// # Errors
     ///

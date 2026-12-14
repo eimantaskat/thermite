@@ -130,7 +130,7 @@ impl InProcessWebSocket {
 
     /// Closes the connection and waits for the app's handler to finish, raising its panic if it panicked.
     ///
-    /// Like leaving Starlette's `websocket_connect`. The answer says how the connection closed.
+    /// The answer says how the connection closed.
     pub async fn close(&mut self, code: CloseCode, reason: &str) -> WebSocketDisconnect {
         let closed = self.socket.close(code, reason).await;
         if let Some(mut running) = self.running.take() {

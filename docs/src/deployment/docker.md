@@ -1,7 +1,7 @@
 # Docker
 
 A Docker image holds the app together with everything it needs to run, so the same image runs on your machine, in CI and in production.
-FastAPI's image copies the Python source and installs its packages; a Thermite image only needs the compiled executable, so it is built in two stages: one with Rust to compile the app, and a small one that receives only the executable.
+A Thermite image only needs the compiled executable, so it is built in two stages: one with Rust to compile the app, and a small one that receives only the executable.
 
 ## The Dockerfile
 

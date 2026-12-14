@@ -19,7 +19,7 @@ impl InvalidBaseUrl {
     }
 }
 
-// what every request is sent to unless it names an absolute URL, httpx's base_url
+// what every request is sent to unless it names an absolute URL
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BaseUrl {
     secure: bool,
@@ -54,7 +54,7 @@ impl BaseUrl {
         })
     }
 
-    // a path is put after the base URL's own, as httpx merges them; an absolute URL replaces it
+    // a path is put after the base URL's own; an absolute URL replaces it
     pub(super) fn join(&self, target: &str) -> Option<TestUrl> {
         if target.starts_with('/') {
             return Some(TestUrl {
@@ -87,7 +87,7 @@ impl TestUrl {
         if authority.as_str().contains('@') {
             return None;
         }
-        // httpx leaves the scheme's default port out of the URL, and so out of the Host header
+        // the scheme's default port is left out of the URL, and so out of the Host header
         if authority.port_u16() == Some(default_port(secure)) {
             authority = authority.host().parse().ok()?;
         }
@@ -123,12 +123,12 @@ impl TestUrl {
             .unwrap_or(default_port(self.secure))
     }
 
-    // the scheme, host and port, which httpx compares to decide whether credentials go along
+    // the scheme, host and port, compared to decide whether credentials go along
     pub(super) fn same_origin(&self, other: &Self) -> bool {
         self.secure == other.secure && self.host() == other.host() && self.port() == other.port()
     }
 
-    // http to https on the same host and default ports, which httpx lets keep its Authorization header
+    // http to https on the same host and default ports, which keeps its Authorization header
     pub(super) fn is_upgraded_to(&self, other: &Self) -> bool {
         !self.secure
             && other.secure
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_the_default_port_of_the_scheme_as_httpx_does() {
+    fn leaves_out_the_default_port_of_the_scheme() {
         for (given, expected) in [
             ("https://example.com:443/x", "https://example.com/x"),
             ("http://example.com:80", "http://example.com/"),

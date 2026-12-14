@@ -4,10 +4,10 @@ use crate::connection::{scheme, url_with};
 use crate::handler::{Request, Response};
 use crate::response::Redirect;
 
-/// Starlette's `TrustedHostMiddleware`: answers 400 to a request whose `Host` header names none of the allowed hosts, guarding against Host header attacks.
+/// Answers 400 to a request whose `Host` header names none of the allowed hosts, guarding against Host header attacks.
 ///
 /// A pattern is a host such as `example.com`, a domain wildcard such as `*.example.com`, or `*`
-/// for any host. As in Starlette, a request for `example.com` is redirected to
+/// for any host. A request for `example.com` is redirected to
 /// `www.example.com` when only that is allowed, and WebSocket handshakes are checked too.
 ///
 /// ```
@@ -24,12 +24,12 @@ pub struct TrustedHostMiddleware {
 }
 
 impl TrustedHostMiddleware {
-    /// Allows the hosts matching `patterns`, like Starlette's `allowed_hosts`.
+    /// Allows the hosts matching `patterns`.
     ///
     /// # Errors
     ///
     /// Returns [`InvalidHostPattern::MisplacedWildcard`] for a pattern with a `*` anywhere but
-    /// alone or at the start of `*.`, where Starlette fails an assertion.
+    /// alone or at the start of `*.`.
     /// Returns [`InvalidHostPattern::NotAHost`] for a pattern that is not a host without a port,
     /// such as `example.com:8000` or `*.`, [`InvalidHostPattern::EmptyPattern`] for a pattern `""`, which no host matches, and
     /// [`InvalidHostPattern::NoHosts`] when `patterns` is empty.
@@ -42,7 +42,7 @@ impl TrustedHostMiddleware {
         })
     }
 
-    /// Whether a request for a host whose `www.` form is allowed is redirected there; `true` by default, as in Starlette.
+    /// Whether a request for a host whose `www.` form is allowed is redirected there; `true` by default.
     #[must_use]
     pub fn www_redirect(mut self, redirect: bool) -> Self {
         self.www_redirect = redirect;

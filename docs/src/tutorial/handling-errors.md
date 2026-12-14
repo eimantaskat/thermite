@@ -1,12 +1,12 @@
 # Handling errors
 
-Python raises an exception to stop a handler and answer with an error.
-Rust has no exceptions: a function that can fail returns a `Result`, either `Ok(value)` or `Err(error)`, and the caller decides what to do with the error.
+A handler stops and answers with an error by returning one.
+A function that can fail returns a `Result`, either `Ok(value)` or `Err(error)`, and the caller decides what to do with the error.
 A handler that can fail returns a `Result` too, and Thermite answers with whichever side it gets.
 
 ## HttpError
 
-`HttpError` is the counterpart of FastAPI's `HTTPException`:
+`HttpError` is an error answered with a status and a detail:
 
 ```rust
 {{#include ../../../docs_src/src/bin/handling_errors.rs:imports}}
@@ -20,7 +20,7 @@ A handler that can fail returns a `Result` too, and Thermite answers with whiche
 {"detail":"Item not found"}
 ```
 
-The detail can be any JSON value, as in FastAPI: anything that converts into a `thermite::Value`, such as a string or a `Value` holding an object.
+The detail can be any JSON value: anything that converts into a `thermite::Value`, such as a string or a `Value` holding an object.
 
 `cargo run -p docs_src --bin handling_errors` runs this page's app.
 
@@ -32,7 +32,7 @@ The detail can be any JSON value, as in FastAPI: anything that converts into a `
 {{#include ../../../docs_src/src/bin/handling_errors.rs:header}}
 ```
 
-This reads like FastAPI's `raise`: the rest of the handler runs only when the item was found.
+The rest of the handler runs only when the item was found.
 
 ### Headers
 
@@ -55,15 +55,15 @@ To cross into `thermite::Error` it must also be safe to send between threads (`S
 
 `impl Error for UnicornError {}` has an empty body: the trait's methods all have defaults, so declaring it is enough.
 
-On its own, an error that is not an `HttpError` answers 500 with `Internal Server Error` in plain text, as an unhandled exception does in FastAPI.
-To answer it differently, register an exception handler for its type, the counterpart of `@app.exception_handler(UnicornException)`:
+On its own, an error that is not an `HttpError` answers 500 with `Internal Server Error` in plain text, so its message, which may hold internal details, never reaches the client.
+To answer it differently, register an exception handler for its type:
 
 ```rust
 {{#include ../../../docs_src/src/bin/handling_errors.rs:app}}
 ```
 
-The handler is a closure, `|_: &RequestInfo, error: &UnicornError| ...`, a function written inline, like a Python `lambda` that can hold several statements.
-It gets the request and the error, as FastAPI's `(request, exc)`, and `_` names the request it doesn't read.
+The handler is a closure, `|_: &RequestInfo, error: &UnicornError| ...`, a function written inline that can use the values around it.
+It gets the request and the error, and `_` names the request it doesn't read.
 It borrows both (`&`), which Thermite still owns and lends to it, and returns anything a route handler can return.
 
 `/unicorns/yolo` now answers 418 with:
@@ -118,15 +118,15 @@ A request that doesn't fit what the handler asks for never reaches the handler, 
 
 `detail` lists the problems with the request, up to 100 of them, each with:
 
-- `type`: what kind of problem, using Pydantic's names (`missing`, `int_parsing`, `json_invalid`, ...)
+- `type`: what kind of problem, a name a program can match on (`missing`, `int_parsing`, `json_invalid`, ...)
 - `loc`: where it is, starting with `path`, `query`, `header`, `cookie` or `body`, then the field names and list positions on the way to it; for a body that isn't valid JSON, the position where it breaks
-- `msg`: a message for people, the same as Pydantic's
+- `msg`: a message for people, the same for every error of one type
 - `input`: the value that was sent; for a missing parameter `null`, and for a missing body field the object it is missing from. A field declared as a password, such as `OAuth2PasswordRequestForm`'s, is echoed as `"**********"`, and an input longer than 1 KiB of JSON is cut to fit
-- `ctx`: for some types, more about the problem, worded by Thermite rather than by Pydantic
+- `ctx`: for some types, more about the problem, such as the limit that was broken
 
-Since the shape is FastAPI's, a client written for a FastAPI service reads these errors as they are.
+Every invalid parameter or body answers in this one shape, so a client reads every 422 the same way.
 The number of errors and the size of each `input` are limits, so an invalid request can't make the answer larger than the request; [Defaults and limits](../advanced/defaults-and-limits.md#validation-errors) lists them and how to change them.
-The docs list it under the `HTTPValidationError` schema, as FastAPI does.
+The docs list it under the `HTTPValidationError` schema.
 
 ### Changing it
 

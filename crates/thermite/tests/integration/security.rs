@@ -138,7 +138,7 @@ async fn hands_each_scheme_its_credentials() -> TestResult {
 }
 
 #[tokio::test]
-async fn answers_401_with_the_challenge_of_the_scheme_like_fastapi() -> TestResult {
+async fn answers_401_with_the_challenge_of_the_scheme() -> TestResult {
     let client = client().await?;
     let mut answers = Vec::new();
 

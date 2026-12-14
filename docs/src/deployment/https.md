@@ -1,6 +1,6 @@
 # HTTPS
 
-Thermite's server speaks plain HTTP, like uvicorn in most deployments.
+Thermite's server speaks plain HTTP/1.1.
 HTTPS is done by a gateway in front of it, which holds the certificate, talks HTTPS and HTTP/2 with clients and passes the requests on over HTTP, as [Behind a proxy](../advanced/behind-a-proxy.md) explains.
 The gateway might be a cloud load balancer, an ingress in Kubernetes, nginx, Traefik or Kong.
 
@@ -50,7 +50,7 @@ Each is done in one place, the gateway or the app, so there is one answer to cha
 
 Caddy keeps a pool of connections to the app and reuses them for later requests, by default keeping an idle one for up to two minutes.
 The app's [keep-alive timeout](../advanced/server-settings.md#connections) closes a connection that waits longer than that for its next request, and a gateway that sends a request just as the app closes the connection can answer the client with a 502.
-The server's default is 5 seconds, as in uvicorn, so the complete app raises it to 30 with `KEEP_ALIVE_TIMEOUT_SECONDS`, and the `Caddyfile` sets `keepalive 25s`: Caddy closes an idle connection before the app would.
+The server's default is 5 seconds, so the complete app raises it to 30 with `KEEP_ALIVE_TIMEOUT_SECONDS`, and the `Caddyfile` sets `keepalive 25s`: Caddy closes an idle connection before the app would.
 The app keeps a timeout, which still frees the connections of an idle client that reaches it some other way than through Caddy.
 
 Another gateway needs the same: an idle timeout towards the app shorter than the app's keep-alive timeout, such as nginx's `keepalive_timeout` in an `upstream` block.

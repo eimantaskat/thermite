@@ -10,10 +10,10 @@ use crate::handler::Response;
 use crate::parse::percent_encode;
 use crate::response::{attach_error, internal_server_error};
 
-/// Starlette's `FileResponse`: a file sent from disk, as a handler answers with it.
+/// A file sent from disk, as a handler answers with it.
 ///
 /// It has the `ETag`, `Last-Modified`, `X-Content-Type-Options: nosniff` and range answers of
-/// `StaticFiles`, but, as in Starlette, never a `304`: `If-None-Match` and `If-Modified-Since`
+/// `StaticFiles`, but never a `304`, since a handler may send a different file at one URL: `If-None-Match` and `If-Modified-Since`
 /// are left to `StaticFiles`. It needs no feature, where `StaticFiles` needs `static-files`.
 /// The media type is guessed from the file name.
 ///
@@ -82,7 +82,7 @@ impl FileResponse {
 
     /// Asks the browser to save the file as `filename`, with `Content-Disposition: attachment`, whose extension also gives the media type.
     ///
-    /// A name of anything other than letters, digits, `_.-~` and `/` is percent-encoded, and sent as `filename*=utf-8''...`, as Starlette sends it.
+    /// A name of anything other than letters, digits, `_.-~` and `/` is percent-encoded, and sent as `filename*=utf-8''...`.
     #[must_use]
     pub fn filename(mut self, filename: impl Into<String>) -> Self {
         self.disposition = Some(Disposition::Attachment(filename.into()));
@@ -98,14 +98,14 @@ impl FileResponse {
         self
     }
 
-    /// Answers with `status` instead of 200, such as a 404 for an error page; as in Starlette, only a 200 answers a range request.
+    /// Answers with `status` instead of 200, such as a 404 for an error page; only a 200 answers a range request.
     #[must_use]
     pub fn with_status(mut self, status: StatusCode) -> Self {
         self.status = status;
         self
     }
 
-    /// Sends `media_type` instead of the one guessed; as in Starlette, a `text/` type without a charset gets `; charset=utf-8`.
+    /// Sends `media_type` instead of the one guessed; a `text/` type without a charset gets `; charset=utf-8`.
     #[must_use]
     pub fn media_type(mut self, media_type: HeaderValue) -> Self {
         self.media_type = Some(media_type);
@@ -123,7 +123,7 @@ impl FileResponse {
     /// Only the request's method and headers are read, so its body may be of any type, such as
     /// none for a request's head kept apart from its body.
     ///
-    /// A missing file, or a path that is not a file, answers a 500 with a [`FileError`] attached, as Starlette raises a `RuntimeError`.
+    /// A missing file, or a path that is not a file, answers a 500 with a [`FileError`] attached, since the handler named a file that isn't there.
     pub async fn respond<RequestBody: Sync>(
         self,
         request: &http::Request<RequestBody>,
@@ -164,7 +164,7 @@ impl Disposition {
         }
     }
 
-    // Starlette's: `filename="..."` when quoting leaves the name as it is
+    // `filename="..."` when quoting leaves the name as it is
     fn to_header_value(&self) -> Option<HeaderValue> {
         let filename = self.filename();
         let kind = match self {
@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_the_file_to_save_as_starlette_does() {
+    async fn names_the_file_to_save_quoted_or_percent_encoded() {
         let directory = TemporaryDirectory::new("named");
         let respond = |file: FileResponse| async move {
             let response = file.respond(&get()).await;

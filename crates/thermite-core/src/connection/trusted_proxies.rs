@@ -8,10 +8,10 @@ use super::{Connection, Peer, Scheme};
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
-/// The proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers the server believes, like uvicorn's `--forwarded-allow-ips`.
+/// The proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers the server believes.
 ///
 /// A request from one of them gets its [client address](crate::client_address) and
-/// [scheme](crate::scheme) from those headers, as uvicorn's `--proxy-headers` reads them; a
+/// [scheme](crate::scheme) from those headers; a
 /// request from anywhere else keeps its own, so a client can't pretend to be someone else.
 /// [`Server::with_trusted_proxies`](crate::Server::with_trusted_proxies) sets them; by default
 /// the server trusts none. A peer on a Unix socket has no address, so only
@@ -106,7 +106,7 @@ impl InvalidProxy {
 }
 
 impl TrustedProxies {
-    /// Trusts these addresses and networks, such as `127.0.0.1`, `::1` or `10.0.0.0/8`; `*` among them trusts any peer with an address, as in uvicorn.
+    /// Trusts these addresses and networks, such as `127.0.0.1`, `::1` or `10.0.0.0/8`; `*` among them trusts any peer with an address.
     ///
     /// # Errors
     ///
@@ -129,10 +129,11 @@ impl TrustedProxies {
         Ok(proxies)
     }
 
-    /// Trusts any peer with an address, uvicorn's `--forwarded-allow-ips '*'`, for a server only a proxy can reach.
+    /// Trusts any peer with an address, for a server only a proxy can reach.
     ///
-    /// Unlike uvicorn's `*`, it doesn't trust the peer of a Unix socket, which
-    /// `with_unix_socket` does.
+    /// It doesn't trust the peer of a Unix socket, which `with_unix_socket` does, so trusting
+    /// every address doesn't make the server believe the headers of a local user who can reach
+    /// the socket.
     #[must_use]
     pub fn any() -> Self {
         Self {
@@ -198,12 +199,12 @@ impl TrustedProxies {
         }
     }
 
-    // what uvicorn's ProxyHeadersMiddleware does to the scope, for a peer it trusts
+    // the client and scheme the headers name, for a peer the server trusts
     pub(crate) fn apply(&self, connection: &mut Connection, headers: &HeaderMap) {
         if !self.trusts_peer(connection.client) {
             return;
         }
-        // uvicorn keeps the last of several, taking it only when it is one of the four it knows
+        // the last of several counts, and only when it is one of the four schemes known
         if let Some(proto) = headers.get_all(X_FORWARDED_PROTO).iter().next_back() {
             match proto.to_str().map(str::trim) {
                 Ok("https" | "wss") => connection.scheme = Scheme::Https,
@@ -241,7 +242,7 @@ impl TrustedProxies {
     }
 }
 
-// uvicorn's reading: a bare address, `a.b.c.d:port` or `[v6]:port`, the port 0 when absent
+// a bare address, `a.b.c.d:port` or `[v6]:port`, the port 0 when absent
 fn parse_host_port(entry: &str) -> Option<SocketAddr> {
     let (host, port) = if let Some(bracketed) = entry.strip_prefix('[') {
         let (host, rest) = bracketed.split_once(']')?;
@@ -298,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_entries_uvicorn_reads() {
+    fn reads_bare_addresses_and_addresses_with_ports() {
         let proxies = TrustedProxies::new(["127.0.0.1", " ::1", "10.0.0.0/8", "fd00::/8"]).unwrap();
 
         for trusted in [
@@ -371,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_headers_as_uvicorn_does() {
+    fn reads_the_client_and_scheme_from_a_trusted_peers_headers() {
         let cases: [(Headers<'_>, &str, Scheme); 9] = [
             (
                 &[(&X_FORWARDED_FOR, "1.2.3.4:99")],

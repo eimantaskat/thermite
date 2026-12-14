@@ -129,7 +129,7 @@ impl Driver {
                 event = self.socket.next(), if reading => self.read(event).await,
                 due = sleep_until(due), if open => self.on_due(due).await,
                 () = self.shutdown.requested(), if open => {
-                    // like uvicorn, which closes every WebSocket when it shuts down, whatever its handler is doing
+                    // every WebSocket closes when the server shuts down, whatever its handler is doing
                     self.socket.close(CloseCode::SERVICE_RESTART, "").await;
                 }
             }

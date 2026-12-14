@@ -58,7 +58,7 @@ async fn reads_a_model_from_a_form_body() -> TestResult {
 }
 
 #[tokio::test]
-async fn answers_missing_and_invalid_form_fields_with_fastapi_422() -> TestResult {
+async fn answers_missing_and_invalid_form_fields_with_422() -> TestResult {
     let client = TestClient::start(login_app()?).await?;
 
     let response = client

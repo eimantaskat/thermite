@@ -47,7 +47,7 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    // FastAPI's order: those closing before the response first, then the rest, each the last resolved first
+    // those closing before the response first, then the rest, each the last resolved first
     pub(super) fn in_closing_order(mut resolved: Vec<Close>) -> Self {
         resolved.sort_by_key(|close| close.closes == Closes::BeforeResponse);
         Self {

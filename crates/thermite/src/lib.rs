@@ -1,8 +1,8 @@
-//! A web framework in the style of FastAPI, for Rust.
+//! A web framework for typed, self-documenting APIs in Rust.
 //!
 //! Handlers are async functions whose arguments say what they read from a request, such as
 //! [`Path`], [`Query`] and [`Json`], and whose output says what they answer. From those types
-//! Thermite validates every request, answering FastAPI's 422 when it does not match, and, with
+//! Thermite validates every request, answering a 422 that lists each problem when it does not match, and, with
 //! the `openapi` feature, writes the app's OpenAPI document and Swagger UI docs.
 //!
 //! ```no_run
@@ -37,7 +37,7 @@
 //! All are off by default, so an app builds only the parts it uses.
 //!
 //! - `chrono`: models can hold chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
-//!   `DateTime`, read as pydantic reads dates and times
+//!   `DateTime`, read as RFC 3339 writes dates and times, up to microseconds
 //! - `gzip`: `GZipMiddleware`
 //! - `multipart`: forms sent as `multipart/form-data`, and `UploadFile` fields in them; without
 //!   it a `Form` reads only an urlencoded body, and adding a route whose form takes a file fails

@@ -1,12 +1,12 @@
 const DEFAULT_QUERY_PARAMETER_LIMIT: usize = 1000;
-// Starlette's limits for `request.form()`, which FastAPI keeps
+// the form limits
 const DEFAULT_FORM_FIELD_LIMIT: usize = 1000;
 #[cfg(feature = "multipart")]
 const DEFAULT_FILE_LIMIT: usize = 1000;
 const DEFAULT_FIELD_SIZE_LIMIT: usize = 1024 * 1024;
 #[cfg(feature = "multipart")]
 const DEFAULT_FILE_SIZE_LIMIT: usize = 1024 * 1024;
-// Starlette's spool size for an UploadFile, here for all the files of a form
+// what the files of a form hold in memory together before going to disk
 #[cfg(feature = "multipart")]
 const DEFAULT_FILE_MEMORY_LIMIT: usize = 1024 * 1024;
 #[cfg(feature = "multipart")]
@@ -171,7 +171,7 @@ impl InputLimits {
     /// The most errors a 422 lists, 100 by default.
     ///
     /// Validating the parameters, and then the body, each stops once it has found that many, so
-    /// a body of many invalid items costs no more than the errors listed. The errors kept are the first found, in FastAPI's order; with
+    /// a body of many invalid items costs no more than the errors listed. The errors kept are the first found, parameters before the body; with
     /// a limit of 0 the 422's `detail` is empty.
     #[must_use]
     pub const fn with_error_limit(mut self, limit: usize) -> Self {
@@ -326,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_starlette_limits() {
+    fn defaults_to_a_thousand_fields_of_a_mebibyte_each() {
         let limits = InputLimits::default();
 
         assert_eq!(limits.query_parameter_limit(), 1000);
@@ -339,7 +339,7 @@ mod tests {
 
     #[cfg(feature = "multipart")]
     #[test]
-    fn defaults_to_starlette_file_limits_and_a_file_as_large_as_a_field() {
+    fn defaults_to_a_thousand_files_and_a_file_as_large_as_a_field() {
         let limits = InputLimits::default();
 
         assert_eq!(limits.file_limit(), 1000);

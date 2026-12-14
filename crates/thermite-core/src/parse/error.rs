@@ -104,7 +104,7 @@ impl fmt::Display for Expected {
     }
 }
 
-// in KB as Starlette writes it when the limit is whole kibibytes, so its default reads the same
+// in KB when the limit is whole kibibytes, else in bytes
 struct Size(usize);
 
 impl fmt::Display for Size {
@@ -122,7 +122,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_what_starlette_says_at_its_defaults() {
+    fn writes_the_default_limits_in_whole_kilobytes() {
         #[cfg(feature = "multipart")]
         assert_eq!(
             InputError::TooManyFiles(1000).to_string(),

@@ -9,7 +9,7 @@ use crate::rejection::ModelMismatch;
 #[cfg(feature = "multipart")]
 use crate::upload::reading_files;
 
-/// A form body, like FastAPI's `Annotated[Model, Form()]`: each field of the model is a field of the form, urlencoded or, with the `multipart` feature, multipart.
+/// A form body: each field of the model is a field of the form, urlencoded or, with the `multipart` feature, multipart.
 ///
 /// A multipart body needs the `multipart` feature; without it the form is read only from an
 /// urlencoded body, and any other answers 415. With it, a field of type `UploadFile` takes a

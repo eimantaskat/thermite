@@ -33,7 +33,7 @@ impl InvalidHandshake {
     }
 }
 
-// what uvicorn hands to an app as a WebSocket rather than as a request
+// what counts as a WebSocket handshake rather than a plain request
 pub(crate) fn is_handshake<Body>(request: &http::Request<Body>) -> bool {
     is_handshake_head(request.method(), request.headers())
 }
@@ -61,7 +61,7 @@ pub(crate) fn valid_key(request: &Request) -> Result<&HeaderValue, InvalidHandsh
     }
 }
 
-// like uvicorn's answer to a WebSocket that is closed before it is accepted
+// the answer to a WebSocket that is closed before it is accepted
 pub(crate) fn refusal(status: StatusCode) -> Response {
     let mut response = Response::default();
     *response.status_mut() = status;

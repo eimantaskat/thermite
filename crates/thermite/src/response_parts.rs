@@ -11,11 +11,11 @@ use crate::extract::FromRequest;
 use crate::requirements::Requirements;
 use crate::response::{DefaultStatus, ReturnedError};
 
-/// FastAPI's `response: Response` parameter: headers, cookies and a status added to the response the handler's return makes.
+/// Headers, cookies and a status added to the response the handler's return makes.
 ///
 /// A handler and its dependencies take it as an argument, and each gets the same one for the
 /// request, so a dependency can set a cookie too. What they add is put on the response once the
-/// handler returns. As in FastAPI, nothing is added when the handler fails: when it returns
+/// handler returns. Nothing is added when the handler fails: when it returns
 /// an `Err`, such as an [`HttpError`](crate::HttpError) or a `StatusCode`, or an extractor
 /// rejects the request.
 ///
@@ -73,9 +73,9 @@ pub enum InvalidHeader {
 }
 
 impl ResponseParts {
-    /// Answers with `status` instead of the route's, as `response.status_code = ...` does in FastAPI.
+    /// Answers with `status` instead of the route's.
     ///
-    /// Like FastAPI, it changes the status of returned data, such as a `Json` or a `String`. A
+    /// It changes the status of returned data, such as a `Json` or a `String`. A
     /// response that brings its own status keeps it: a [`Response`] built by hand, a
     /// [`Redirect`](crate::Redirect), or a `(StatusCode, T)` pair.
     pub fn set_status(&self, status: StatusCode) {
@@ -120,7 +120,7 @@ impl ResponseParts {
         Ok(())
     }
 
-    /// Sets a cookie, as Starlette's `response.set_cookie` does, in a `Set-Cookie` header of its own.
+    /// Sets a cookie, in a `Set-Cookie` header of its own.
     ///
     /// # Errors
     ///
@@ -186,7 +186,7 @@ impl FromRequest for ResponseParts {
     }
 }
 
-// FastAPI appends the headers beside those of the response, and sets the status only of returned data
+// the headers go beside those of the response, and the status is set only on returned data
 pub(crate) fn add_parts(request: &Request, response: &mut Response) {
     let Some(parts) = request.extensions().get::<ResponseParts>() else {
         return;

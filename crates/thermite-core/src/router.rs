@@ -71,7 +71,7 @@ use websocket::WebSocketRoute;
 #[derive(Debug)]
 pub struct Router {
     routes: RouteTable<Route>,
-    // like Starlette, a WebSocket route answers only handshakes, which no other route answers
+    // a WebSocket route answers only handshakes, which no other route answers
     #[cfg(feature = "websocket")]
     websockets: RouteTable<WebSocketRoute>,
     // the deepest first, so a mount inside another answers for its own paths
@@ -325,7 +325,7 @@ impl Router {
         Ok(())
     }
 
-    /// Serves `files` under `path`, for the paths below it that no route matches, as a Starlette mount after its routes would.
+    /// Serves `files` under `path`, for the paths below it that no route matches.
     ///
     /// # Errors
     ///

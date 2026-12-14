@@ -329,7 +329,7 @@ async fn documents_the_status_and_responses_the_attribute_lists() -> TestResult 
     Ok(())
 }
 
-// FastAPI refuses a response model on a 204 route too
+// a body could never be sent at 204
 #[post("/items/echo", status = 204)]
 async fn echo_item(Json(item): Json<Item>) -> Json<Item> {
     Json(item)

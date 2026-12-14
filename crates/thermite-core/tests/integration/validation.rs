@@ -152,7 +152,7 @@ async fn parses_text_from_the_url_and_headers_but_keeps_the_types_of_a_json_body
 }
 
 #[tokio::test]
-async fn returns_422_in_fastapi_format_when_a_path_parameter_does_not_parse() -> TestResult {
+async fn returns_422_with_the_error_list_when_a_path_parameter_does_not_parse() -> TestResult {
     let description = RouteDescription::new(Method::GET, "/items/{item_id}")
         .parameter(Parameter::path("item_id", Schema::integer()));
     let server = RunningServer::start(one_route(description, answering_called())?).await?;

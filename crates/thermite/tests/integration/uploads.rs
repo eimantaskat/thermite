@@ -77,7 +77,7 @@ async fn reads_files_and_text_from_a_multipart_form() -> TestResult {
 }
 
 #[tokio::test]
-async fn answers_a_missing_file_and_text_sent_as_one_with_fastapi_422() -> TestResult {
+async fn answers_a_missing_file_and_text_sent_as_one_with_422() -> TestResult {
     let client = TestClient::start(upload_app()?).await?;
     let form = TestMultipart::new()
         .text("title", "report")
@@ -109,7 +109,7 @@ async fn answers_a_missing_file_and_text_sent_as_one_with_fastapi_422() -> TestR
 }
 
 #[tokio::test]
-async fn answers_a_malformed_multipart_body_with_starlette_400() -> TestResult {
+async fn answers_a_malformed_multipart_body_with_400() -> TestResult {
     let client = TestClient::start(upload_app()?).await?;
 
     let no_boundary = client
@@ -245,7 +245,7 @@ async fn an_upload_gives_its_part_headers_and_its_content() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_file_input_left_empty_is_missing_like_fastapi() -> TestResult {
+async fn a_file_input_left_empty_is_missing() -> TestResult {
     let client = TestClient::start(upload_app()?).await?;
     let form = TestMultipart::new()
         .text("title", "report")

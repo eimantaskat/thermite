@@ -15,7 +15,7 @@ pub(crate) enum PairsError {
     Encoding(EncodingError),
 }
 
-// like Starlette's parse_qsl with keep_blank_values: `+` is a space and `name` alone has an empty value
+// `+` is a space and `name` alone has an empty value
 pub(crate) fn query_pairs(query: &str) -> impl Iterator<Item = Result<Pair<'_>, EncodingError>> {
     query
         .split('&')

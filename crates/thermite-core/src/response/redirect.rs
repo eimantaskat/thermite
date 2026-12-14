@@ -5,10 +5,10 @@ use crate::body::Body;
 use crate::handler::Response;
 use crate::parse::percent_encode;
 
-// what Starlette's RedirectResponse leaves unquoted, so a URL already encoded stays as it is
+// what a redirect leaves unquoted, so a URL already encoded stays as it is
 const SAFE: &str = ":/%#?=@[]!$&'()*+,;";
 
-/// Starlette's `RedirectResponse`: a `307 Temporary Redirect` to a URL, with an empty body.
+/// A `307 Temporary Redirect` to a URL, with an empty body.
 ///
 /// ```
 /// use thermite_core::Redirect;
@@ -46,7 +46,7 @@ pub enum NotLocal {
 }
 
 impl Redirect {
-    /// A redirect to `url`, a path or a whole URL, which is percent-encoded as Starlette does.
+    /// A redirect to `url`, a path or a whole URL, which is percent-encoded.
     ///
     /// Letters, digits and `_.-~:/%#?=@[]!$&'()*+,;` stay as they are, so an escape already in
     /// the URL is kept; anything else, a space or a non-ASCII letter, becomes `%` and the hex of
@@ -131,7 +131,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encodes_the_url_as_starlette_does() {
+    fn percent_encodes_the_url_keeping_escapes_and_reserved_characters() {
         let redirect = Redirect::to("https://example.com/café x?q=%41&r=a b#frag");
 
         assert_eq!(
