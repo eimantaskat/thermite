@@ -6,12 +6,13 @@ mod with_status;
 use std::any::type_name;
 use std::future::Future;
 use std::marker::PhantomData;
+use std::sync::{Arc, OnceLock};
 
 use http::StatusCode;
 use thermite_core::{
     Arguments, BackgroundTasks, Request, Response, ResponseDescription, RouteDescription,
-    RouteHandler, attach_background_tasks, attach_final_task, attach_request_background_tasks,
-    request_background_tasks, response_error,
+    RouteHandler, RouteUrls, attach_background_tasks, attach_final_task,
+    attach_request_background_tasks, request_background_tasks, response_error,
 };
 pub use with_dependency::WithDependency;
 pub use with_response::WithResponse;
@@ -347,15 +348,22 @@ pub(crate) struct RequestSetup {
     scope: RequestScope,
     // only when an extractor reads them and the route requires some
     security_scopes: Option<SecurityScopes>,
+    // only when an extractor builds a `RequestInfo`; filled when the app starts
+    route_urls: Option<Arc<OnceLock<RouteUrls>>>,
 }
 
 impl RequestSetup {
-    pub(crate) fn new(scope: RequestScope, scopes: &[String]) -> Self {
+    pub(crate) fn new(
+        scope: RequestScope,
+        scopes: &[String],
+        route_urls: &Arc<OnceLock<RouteUrls>>,
+    ) -> Self {
         let security_scopes =
             (scope.security_scopes && !scopes.is_empty()).then(|| SecurityScopes::new(scopes));
         Self {
             scope,
             security_scopes,
+            route_urls: scope.route_urls.then(|| Arc::clone(route_urls)),
         }
     }
 
@@ -372,6 +380,9 @@ impl RequestSetup {
         }
         if let Some(scopes) = &self.security_scopes {
             request.extensions_mut().insert(scopes.clone());
+        }
+        if let Some(urls) = self.route_urls.as_deref().and_then(OnceLock::get) {
+            request.extensions_mut().insert(urls.clone());
         }
     }
 }
@@ -526,6 +537,7 @@ mod tests {
                 background_tasks: true,
                 security_scopes: false,
                 response_parts: true,
+                route_urls: false,
             }
         );
     }
@@ -536,16 +548,16 @@ mod tests {
         let scopes = ["me".to_owned()];
         let mut request = Request::default();
 
-        RequestSetup::new(reads, &scopes).set_up(&mut request);
+        RequestSetup::new(reads, &scopes, &Arc::default()).set_up(&mut request);
         assert_eq!(
             request.extensions().get::<SecurityScopes>(),
             Some(&SecurityScopes::new(&scopes))
         );
         let mut unread = Request::default();
-        RequestSetup::new(RequestScope::default(), &scopes).set_up(&mut unread);
+        RequestSetup::new(RequestScope::default(), &scopes, &Arc::default()).set_up(&mut unread);
         assert!(unread.extensions().get::<SecurityScopes>().is_none());
         let mut none = Request::default();
-        RequestSetup::new(reads, &[]).set_up(&mut none);
+        RequestSetup::new(reads, &[], &Arc::default()).set_up(&mut none);
         assert!(none.extensions().get::<SecurityScopes>().is_none());
     }
 

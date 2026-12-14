@@ -10,12 +10,20 @@ use thermite_core::{
 };
 
 use crate::extract::FromRequest;
+use crate::requirements::Requirements;
 
 /// What a handler knows of its request beside its parameters, like taking FastAPI's `request: Request`.
 ///
 /// It holds the method, URL, headers and extensions, not the body, which the handler reads with
 /// [`Json`](crate::Json) or [`Form`](crate::Form). An [exception handler](crate::App::exception_handler)
 /// gets one too. The example tests it with a `TestClient`, from the `test-client` feature.
+///
+/// The table [`url_for`](Self::url_for) reads goes to the requests of the routes that take a
+/// `RequestInfo`, which the app learns from each extractor's [`require`](FromRequest::require),
+/// and to the copy an exception handler gets; middleware doesn't get it. An extractor of your own
+/// that makes a `RequestInfo` inside its `from_request` forwards to it, as
+/// `<RequestInfo as FromRequest>::require(requirements)`; otherwise `url_for` on that
+/// `RequestInfo` returns [`UrlForError::NoRouteTable`], whatever the other routes read.
 ///
 /// ```
 /// use serde::Deserialize;
@@ -55,6 +63,14 @@ impl RequestInfo {
         *head.headers_mut() = request.headers().clone();
         *head.extensions_mut() = request.extensions().clone();
         Self(head)
+    }
+
+    // an exception handler's copy gets the table, which the request itself only has when its route reads it
+    pub(crate) fn with_route_urls(mut self, urls: Option<&RouteUrls>) -> Self {
+        if let Some(urls) = urls {
+            self.0.extensions_mut().insert(urls.clone());
+        }
+        self
     }
 
     // the head as a request without its body, which a file sent from an exception handler reads
@@ -134,13 +150,16 @@ impl RequestInfo {
     ///
     /// Returns a [`UrlForError`] when no route has that name and exactly those parameters, or a
     /// value is empty, `.`, `..` or holds a `/`. Returned from a handler with `?`, it answers 500, as
-    /// Starlette's `NoMatchFound` does.
+    /// Starlette's `NoMatchFound` does. [`UrlForError::NoRouteTable`] says the request was given
+    /// no route table: it did not come through a started app, or an extractor built the
+    /// `RequestInfo` without forwarding its [`require`](FromRequest::require), as the type's own
+    /// docs describe.
     pub fn url_for<'parameter, Value: Display>(
         &self,
         name: &str,
         parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
     ) -> Result<String, UrlForError> {
-        self.urls().url_for(&self.0, name, parameters)
+        self.urls(name)?.url_for(&self.0, name, parameters)
     }
 
     /// The path of the route named `name`, like Starlette's `url_path_for`: [`url_for`](Self::url_for) without the base URL.
@@ -153,17 +172,26 @@ impl RequestInfo {
         name: &str,
         parameters: impl IntoIterator<Item = (&'parameter str, Value)>,
     ) -> Result<String, UrlForError> {
-        self.urls().path_for(name, parameters)
+        self.urls(name)?.path_for(name, parameters)
     }
 
-    // an app that never started has no table, so every name is unknown
-    fn urls(&self) -> RouteUrls {
-        self.extension::<RouteUrls>().cloned().unwrap_or_default()
+    fn urls(&self, name: &str) -> Result<&RouteUrls, UrlForError> {
+        self.extension::<RouteUrls>()
+            .ok_or_else(|| UrlForError::NoRouteTable {
+                name: name.to_owned(),
+                reason: NO_ROUTE_TABLE,
+            })
     }
 }
 
+const NO_ROUTE_TABLE: &str = "either it did not come through a started app, or an extractor that makes a `RequestInfo` in its own `from_request` does not call `RequestInfo::require` from its `require`";
+
 impl FromRequest for RequestInfo {
     type Rejection = Infallible;
+
+    fn require(requirements: &mut Requirements) {
+        requirements.read_request_info();
+    }
 
     fn from_request(
         request: &Request,
@@ -179,16 +207,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_of_an_app_never_started_finds_no_route() {
+    fn a_request_without_the_route_table_says_why_no_url_is_built() {
         let request = RequestInfo::new(&Request::default());
 
+        let error = request.url_path_for("root", [("a", 1)]).unwrap_err();
+
         assert_eq!(
-            request.url_path_for("root", [("a", 1)]),
-            Err(UrlForError::NoRoute {
+            error,
+            UrlForError::NoRouteTable {
                 name: "root".to_owned(),
-                parameters: vec!["a".to_owned()]
-            })
+                reason: NO_ROUTE_TABLE
+            }
         );
+        assert!(error.to_string().contains("`RequestInfo::require`"));
+        assert_eq!(request.url_for("root", [("a", 1)]), Err(error));
         assert_eq!(request.client(), None);
         assert_eq!(request.base_url(), "http://localhost/");
         assert_eq!(request.url(), "http://localhost/");

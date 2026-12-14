@@ -19,7 +19,8 @@ const MOUNT_PARAMETER: &str = "path";
 /// The paths of the app's named routes and mounts, which build the URL of a route from its name, like Starlette's `url_for`.
 ///
 /// [`Router::urls`](crate::Router::urls) makes it once the routes are added. An app puts it in
-/// each request's extensions, where a handler or middleware finds it.
+/// the extensions of the requests whose route builds URLs, where a handler finds it; middleware
+/// doesn't get it.
 ///
 /// ```
 /// use http::Method;
@@ -364,6 +365,14 @@ pub enum UrlForError {
         /// The path given.
         path: String,
     },
+    /// The request carries no route table to look the name up in, for the reason a front-end gives.
+    #[error("no URL can be built for `{name}`, since the request carries no route table: {reason}")]
+    NoRouteTable {
+        /// The name asked for.
+        name: String,
+        /// Why the request carries none, and what to change.
+        reason: &'static str,
+    },
 }
 
 struct ParameterList<'parameters>(&'parameters [String]);
@@ -695,8 +704,8 @@ mod tests {
         } else {
             super::super::path::decode_segments(path)
                 .unwrap()
-                .into_iter()
-                .map(std::borrow::Cow::into_owned)
+                .iter()
+                .map(|segment| segment.as_ref().to_owned())
                 .collect()
         };
         Target::Mount {

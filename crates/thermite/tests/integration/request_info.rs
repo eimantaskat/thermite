@@ -1,12 +1,15 @@
+use std::convert::Infallible;
+use std::future::{Future, ready};
+
 use http::header::HOST;
 use serde::Deserialize;
-#[cfg(feature = "websocket")]
-use thermite::WebSocket;
 use thermite::{
-    App, Error, Extension, HttpError, Model, Next, Path, Request, RequestInfo,
-    RequestValidationError, Response, Router, StatusCode, TestClient, UrlForError, Value,
-    exception_handlers, get, routes,
+    App, Arguments, Dependency, Depends, Error, Extension, FromRequest, HttpError, Method, Model,
+    Next, Path, Request, RequestInfo, RequestValidationError, Requirements, Response, Route,
+    Router, StatusCode, TestClient, UrlForError, Value, exception_handlers, get, routes,
 };
+#[cfg(feature = "websocket")]
+use thermite::{WebSocket, WebSocketDisconnect};
 
 use crate::support::{RunningServer, TestResult};
 
@@ -287,5 +290,204 @@ async fn a_validation_handler_can_build_on_the_default() -> TestResult {
         serde_json::json!(["query", "limit"])
     );
     client.stop().await;
+    Ok(())
+}
+
+// builds a route's path from a `RequestInfo` it makes itself, forwarding its needs or not
+struct OwnPath<const FORWARDS: bool>(Result<String, UrlForError>);
+
+impl<const FORWARDS: bool> FromRequest for OwnPath<FORWARDS> {
+    type Rejection = Infallible;
+
+    fn require(requirements: &mut Requirements) {
+        if FORWARDS {
+            <RequestInfo as FromRequest>::require(requirements);
+        }
+    }
+
+    async fn from_request(request: &Request, arguments: &Arguments) -> Result<Self, Infallible> {
+        let Ok(info) = RequestInfo::from_request(request, arguments).await;
+        Ok(Self(info.url_path_for::<&str>("own", [])))
+    }
+}
+
+async fn forwards(OwnPath(path): OwnPath<true>) -> Result<String, Error> {
+    Ok(path?)
+}
+
+async fn forgets(OwnPath(path): OwnPath<false>) -> String {
+    match path {
+        Ok(path) => path,
+        Err(error) => error.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn an_extractor_forwarding_request_info_s_needs_builds_urls() -> TestResult {
+    let app = App::new().routes([Route::new(Method::GET, "/own", forwards).name("own")])?;
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/own").send().await?;
+
+    assert_eq!(response.text()?, "/own");
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_extractor_forgetting_request_info_s_needs_is_told_what_to_forward() -> TestResult {
+    let app = App::new().routes([Route::new(Method::GET, "/own", forgets).name("own")])?;
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/own").send().await?;
+
+    assert_eq!(
+        response.text()?,
+        "no URL can be built for `own`, since the request carries no route table: either it did \
+         not come through a started app, or an extractor that makes a `RequestInfo` in its own \
+         `from_request` does not call `RequestInfo::require` from its `require`"
+    );
+    client.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_forgetful_extractor_fails_whatever_the_other_routes_read() -> TestResult {
+    let app = App::new()
+        .routes([
+            Route::new(Method::GET, "/own", forgets).name("own"),
+            Route::new(Method::GET, "/forwards", forwards),
+        ])?
+        .exception_handler(|_: &RequestInfo, error: &HttpError| (error.status(), "handled"));
+    let client = TestClient::start(app).await?;
+
+    let forgotten = client.get("/own").send().await?;
+    let forwarded = client.get("/forwards").send().await?;
+
+    assert!(
+        forgotten
+            .text()?
+            .starts_with("no URL can be built for `own`"),
+        "{}",
+        forgotten.text()?
+    );
+    assert_eq!(forwarded.text()?, "/own");
+    client.stop().await;
+    Ok(())
+}
+
+#[cfg(feature = "websocket")]
+async fn sends_own_path(
+    socket: WebSocket,
+    request: RequestInfo,
+) -> Result<(), WebSocketDisconnect> {
+    let path = request
+        .url_path_for::<&str>("own", [])
+        .unwrap_or_else(|error| error.to_string());
+    let mut connection = socket.accept().await?;
+    connection.send_text(path).await?;
+    Ok(())
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn a_websocket_handler_taking_request_info_gets_the_route_table() -> TestResult {
+    let app = App::new().routes([Route::websocket("/own", sends_own_path).name("own")])?;
+    let client = TestClient::start(app).await?;
+
+    let mut socket = client.websocket("/own").connect().await?;
+    let path = socket.receive_text().await?;
+
+    assert_eq!(path, "/own");
+    client.stop().await;
+    Ok(())
+}
+
+// fails the route unless its request carries the table
+#[derive(Clone)]
+struct BuildsUrls;
+
+impl Dependency for BuildsUrls {
+    type Needs = RequestInfo;
+    type Rejection = Error;
+
+    fn resolve(request: RequestInfo) -> impl Future<Output = Result<Self, Error>> + Send {
+        ready(
+            request
+                .url_path_for::<&str>("own", [])
+                .map(|_| Self)
+                .map_err(Error::from),
+        )
+    }
+}
+
+async fn reads_nothing() -> &'static str {
+    "read"
+}
+
+#[tokio::test]
+async fn an_app_dependency_needing_request_info_gets_the_route_table() -> TestResult {
+    let app = App::new().dependency::<BuildsUrls>().routes([Route::new(
+        Method::GET,
+        "/own",
+        reads_nothing,
+    )
+    .name("own")])?;
+    let client = TestClient::start(app).await?;
+
+    let response = client.get("/own").send().await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.text()?, "read");
+    client.stop().await;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct OwnUrl(String);
+
+impl Dependency for OwnUrl {
+    type Needs = RequestInfo;
+    type Rejection = Error;
+
+    fn resolve(request: RequestInfo) -> impl Future<Output = Result<Self, Error>> + Send {
+        ready(
+            request
+                .url_path_for::<&str>("own", [])
+                .map(Self)
+                .map_err(Error::from),
+        )
+    }
+}
+
+async fn through_a_dependency(Depends(OwnUrl(path)): Depends<OwnUrl>) -> String {
+    path
+}
+
+async fn plain_failure() -> Result<&'static str, HttpError> {
+    Err(HttpError::new(StatusCode::NOT_FOUND, "gone"))
+}
+
+#[tokio::test]
+async fn the_route_table_reaches_dependencies_and_exception_handlers() -> TestResult {
+    let through =
+        App::new().routes([Route::new(Method::GET, "/own", through_a_dependency).name("own")])?;
+    let handled = App::new()
+        .routes([Route::new(Method::GET, "/own", plain_failure).name("own")])?
+        .exception_handler(|request: &RequestInfo, _: &HttpError| {
+            request
+                .url_path_for::<&str>("own", [])
+                .unwrap_or_else(|error| error.to_string())
+        });
+    let through = TestClient::start(through).await?;
+    let handled = TestClient::start(handled).await?;
+
+    let from_dependency = through.get("/own").send().await?;
+    let from_handler = handled.get("/own").send().await?;
+
+    assert_eq!(from_dependency.text()?, "/own");
+    assert_eq!(from_handler.text()?, "/own");
+    through.stop().await;
+    handled.stop().await;
     Ok(())
 }

@@ -22,7 +22,10 @@ impl Mount {
             Vec::new()
         } else {
             match decode_segments(trimmed) {
-                Ok(segments) => segments.into_iter().map(Cow::into_owned).collect(),
+                Ok(segments) => segments
+                    .iter()
+                    .map(|segment| segment.as_ref().to_owned())
+                    .collect(),
                 Err(_) => return Err(RouteError::InvalidMountPath { path }),
             }
         };

@@ -84,6 +84,7 @@ It fails with a `UrlForError` when no route has that name and exactly those para
 It also fails, with `UrlForError::Ambiguous`, when routes at different paths share the name and the parameters, as handlers of the same name in two modules do, such as `v1::read_items` and `v2::read_items`: the name can't tell which URL is meant, and naming one of them by hand settles it.
 With `?`, the error answers a 500, as Starlette's `NoMatchFound` does, since a wrong name is a mistake in the app.
 The app builds the table of names when it starts, so it holds every route, whenever it was added.
+Handing the table to a request has a cost, so the app hands it only to what can read it: the requests of a route that takes `RequestInfo`, directly or through a dependency, and the copy of the request an exception handler gets. A middleware doesn't get it.
 
 ### Naming a route by hand
 
@@ -115,6 +116,8 @@ Reading a header can't fail here, so the rejection is `Infallible`, a type with 
 
 `Request` is `http::Request<Bytes>`, the `http` crate's request with its body already read, so an extractor sees `request.body()` too, except for a multipart form, which the router reads as it arrives and hands over as the form's values and files, leaving `request.body()` empty.
 The second argument, `&Arguments`, holds the path, query, header and cookie values the route declared, already validated; an extractor that reads only the request ignores it with `_`.
+An extractor built on another one, such as one that makes a `RequestInfo` inside its `from_request`, also implements `require` and calls the other's, as `<RequestInfo as FromRequest>::require(requirements)`: that is how the app learns what its routes read.
+Without it, `url_for` on that `RequestInfo` fails with `UrlForError::NoRouteTable`, whose message names the `require` to call, whatever the other routes read.
 
 `cargo run -p docs_src --bin using_request_directly` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
 
