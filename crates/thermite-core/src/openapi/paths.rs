@@ -1,7 +1,7 @@
 /// Where an app serves its OpenAPI document and, with the `docs-ui` feature, the Swagger UI and ReDoc pages that read it.
 ///
 /// An app serves none of them until it is given these paths. [`DocsPaths::new`] serves the
-/// document at `/openapi.json`, as FastAPI does, and each page is served only when named, so a
+/// document at `/openapi.json`, and each page is served only when named, so a
 /// crate turning on `docs-ui` elsewhere in the build adds no page to an app.
 ///
 /// ```
@@ -37,14 +37,14 @@ impl DocsPaths {
         Self::default()
     }
 
-    /// Serves the document at `path` in place of `/openapi.json`, like FastAPI's `openapi_url`.
+    /// Serves the document at `path` in place of `/openapi.json`.
     #[must_use]
     pub fn openapi(mut self, path: impl Into<String>) -> Self {
         self.openapi = path.into();
         self
     }
 
-    /// Serves Swagger UI at `path`, like FastAPI's `docs_url`, which is `/docs` there.
+    /// Serves Swagger UI at `path`, such as `/docs`.
     ///
     /// Its files are served under `path`, and so is the page Swagger UI's OAuth2 login returns
     /// to, at `path` followed by `/oauth2-redirect`.
@@ -55,7 +55,7 @@ impl DocsPaths {
         self
     }
 
-    /// Serves ReDoc at `path`, like FastAPI's `redoc_url`, which is `/redoc` there; its files are served under `path`.
+    /// Serves ReDoc at `path`, such as `/redoc`; its files are served under `path`.
     #[cfg(feature = "docs-ui")]
     #[must_use]
     pub fn redoc(mut self, path: impl Into<String>) -> Self {

@@ -151,7 +151,7 @@ impl ExceptionHandlers {
         self.0.is_empty()
     }
 
-    // searched newest first, so a later handler for the same type replaces an earlier one, as in FastAPI
+    // searched newest first, so a later handler for the same type replaces an earlier one
     pub(crate) async fn handle(
         &self,
         request: Option<&RequestInfo>,

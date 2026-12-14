@@ -68,7 +68,7 @@ async fn hidden() -> &'static str {
 }
 
 #[cfg(feature = "websocket")]
-/// Not in the docs, as in FastAPI
+/// Not in the docs
 #[websocket("/chat")]
 async fn chat(_socket: thermite::WebSocket) {}
 

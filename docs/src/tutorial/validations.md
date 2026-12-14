@@ -1,11 +1,11 @@
 # Validations
 
-Pydantic's `Field(gt=0, max_length=50)` and FastAPI's `Query(min_length=3)` and `Path(le=1000)` put limits on a value beyond its type.
-In Thermite the same limits go in `#[model(...)]` on a field, under the same names, whether the model is read from the query, the path, a header or the body.
+Limits such as `gt = 0`, `max_length = 50` or `le = 1000` restrict a value beyond its type.
+They go in `#[model(...)]` on a field, whether the model is read from the query, the path, a header or the body.
 
 ## Strings in the query
 
-FastAPI's example takes an optional `q` of 3 to 50 characters that matches a pattern:
+This route takes an optional `q` of 3 to 50 characters that matches a pattern:
 
 ```rust
 {{#include ../../../docs_src/src/bin/validations.rs:imports}}
@@ -19,7 +19,7 @@ FastAPI's example takes an optional `q` of 3 to 50 characters that matches a pat
 {"items":[{"item_id":"Foo"},{"item_id":"Bar"}],"q":"fixedquery"}
 ```
 
-`/items?q=fq` is too short, and answers 422 with Pydantic's error for it:
+`/items?q=fq` is too short, and answers 422 with a `string_too_short` error:
 
 ```json
 {
@@ -48,10 +48,10 @@ and `/items?q=nonfixedquery` doesn't match:
 ```
 
 On an `Option` field the limits apply to the value inside it, so a missing `q` is still fine.
-A length counts characters, not bytes, so `"é"` is one character long, as in Python.
+A length counts characters, not bytes, so `"é"` is one character long.
 
-A pattern is searched for anywhere in the text, as Pydantic searches for it, so `^` and `$` are what make it match the whole.
-Its syntax is that of the [regex](https://docs.rs/regex) crate, which Pydantic itself uses for patterns, so a pattern matches the same text in both; `\d` matches any digit, as in Python, not only `0` to `9`.
+A pattern is searched for anywhere in the text, so `^` and `$` are what make it match the whole.
+Its syntax is that of the [regex](https://docs.rs/regex) crate, which runs in time linear in the text, so no pattern can be made to take long on a crafted input; `\d` matches any Unicode digit, not only `0` to `9`.
 Patterns need Thermite's `regex` feature, which builds that crate, so this page's app turns it on; without it `#[model(pattern = ...)]` doesn't compile, as [Cargo features](../advanced/features.md) explains:
 
 ```toml
@@ -87,17 +87,17 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["regex
 }
 ```
 
-| Pydantic | Thermite | For |
-| --- | --- | --- |
-| `gt=0`, `ge=0` | `#[model(gt = 0)]`, `#[model(ge = 0)]` | integers and numbers: greater than, or equal to |
-| `lt=10`, `le=10` | `#[model(lt = 10)]`, `#[model(le = 10)]` | integers and numbers: less than, or equal to |
-| `multiple_of=5` | `#[model(multiple_of = 5)]` | integers and numbers |
-| `min_length=3`, `max_length=50` | `#[model(min_length = 3, max_length = 50)]` | strings, lists, sets and maps |
-| `pattern="^a"` | `#[model(pattern = "^a")]` | strings |
+| Limit | For |
+| --- | --- |
+| `#[model(gt = 0)]`, `#[model(ge = 0)]` | integers and numbers: greater than, or equal to |
+| `#[model(lt = 10)]`, `#[model(le = 10)]` | integers and numbers: less than, or equal to |
+| `#[model(multiple_of = 5)]` | integers and numbers |
+| `#[model(min_length = 3, max_length = 50)]` | strings, lists, sets and maps |
+| `#[model(pattern = "^a")]` | strings |
 
 A limit is any expression of a number, such as `0`, `0.5` or a constant, and a number field takes an integer limit too, as `gt = 0` on an `f64`.
 On an integer the limit must be a whole number.
-A number counts as a multiple when it is within a billionth of one, as in Pydantic, so `0.3` is a multiple of `0.1` despite how floats round.
+A number counts as a multiple when it is within a billionth of one, so `0.3` is a multiple of `0.1` despite how floats round.
 
 A `u8` already can't be above 255, and a limit inside that range narrows it: `#[model(le = 100)] quantity: u8` refuses 300 with "less than or equal to 100".
 
@@ -132,10 +132,10 @@ The same settings work on a body's fields, beside `default`:
 }
 ```
 
-The limit of a number field is reported as a float, `{"gt": 0.0}`, as Pydantic reports it.
-A set counts each item once, after its items are validated, so `["a", "a"]` is one item long; a set or map past its `max_length` reports `"actual_length": null` and "not more", since Pydantic stops counting there, and does so even when some of its items failed.
+The limit of a number field is reported as a float, `{"gt": 0.0}`, even when it was written as an integer, so a client reads every limit one way.
+A set counts each item once, after its items are validated, so `["a", "a"]` is one item long; a set or map past its `max_length` reports `"actual_length": null` and "not more", since counting stops at the limit, and does so even when some of its items failed.
 
-The default is checked against the limits too, and a default outside them makes `app()` return an error, where Pydantic only checks a default when asked to.
+The default is checked against the limits too, and a default outside them makes `app()` return an error, so a default can never be a value the field would refuse.
 
 ### Passwords
 
@@ -163,8 +163,7 @@ A limit that can't apply, such as `max_length` on a `bool` or `gt = 0.5` on an i
 query parameter of `/flags` has an invalid constraint: `max_length` of `active` applies only to strings, lists, sets and maps
 ```
 
-Pydantic raises the same mistakes when the class is defined.
-Here the derive can't tell them apart from valid ones, since a macro sees a field's type only as its name, so they surface when the route is added, which in practice is at startup or in the first test.
+The derive can't tell them apart from valid ones, since a macro sees a field's type only as its name, so they surface when the route is added, which in practice is at startup or in the first test.
 
 ## In the docs
 

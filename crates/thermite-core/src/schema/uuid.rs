@@ -1,4 +1,4 @@
-// the uuid crate's formats and reasons, which pydantic reads UUIDs with
+// the uuid crate's formats and reasons
 const GROUP_STARTS: [usize; 5] = [0, 9, 14, 19, 24];
 const GROUP_LENGTHS: [usize; 5] = [8, 4, 4, 4, 12];
 const URN_PREFIX: &str = "urn:uuid:";
@@ -91,7 +91,7 @@ mod tests {
     const HYPHENATED: &str = "a8098c1a-f86e-11da-bd1a-00112444be1e";
 
     #[test]
-    fn reads_every_form_pydantic_reads() {
+    fn reads_a_uuid_hyphenated_or_not_in_braces_or_as_a_urn() {
         for text in [
             HYPHENATED,
             "A8098C1A-F86E-11DA-BD1A-00112444BE1E",

@@ -4,7 +4,7 @@ use super::info::optional_entries;
 
 const SERVERS: &str = "servers";
 
-/// A URL the API is served at, an entry of FastAPI's `servers`, which Swagger UI offers to send requests to.
+/// A URL the API is served at, an entry of the document's `servers`, which Swagger UI offers to send requests to.
 ///
 /// ```
 /// use thermite_core::ApiServer;
@@ -47,7 +47,7 @@ impl ApiServer {
     }
 }
 
-// FastAPI's openapi route: the root path first among the servers, unless one already has its URL
+// the root path first among the servers, unless one already has its URL
 pub(super) fn with_root_path_server(document: &Value, root_path: &str) -> Value {
     let Value::Object(entries) = document else {
         return document.clone();

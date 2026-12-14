@@ -1,6 +1,6 @@
 # Path parameters
 
-A path can hold parameters, written in braces as in FastAPI:
+A path can hold parameters, written in braces:
 
 ```rust
 {{#include ../../../docs_src/src/bin/path_params.rs:imports}}
@@ -9,7 +9,7 @@ A path can hold parameters, written in braces as in FastAPI:
 ```
 
 The parameters are fields of a struct that derives `Model` and serde's `Deserialize`, and the handler asks for that struct wrapped in `Path`.
-Where FastAPI reads `item_id: int` from the function's signature, Thermite reads `item_id: i64` from the struct.
+The field's type, `item_id: i64`, says what the parameter must be.
 
 `Path(ItemPath { item_id }): Path<ItemPath>` takes the argument apart where it is declared: the pattern on the left of the `:` unwraps the `Path` and then the struct, so the body uses `item_id` directly.
 Rust allows such a pattern wherever it binds a name, in `let`, in `match` and in function arguments.
@@ -26,7 +26,7 @@ The `main` function is the same as in [First steps](first-steps.md), and `cargo 
 ```
 
 The `3` came in as text, and Thermite parsed it into an `i64` before the handler ran.
-[http://127.0.0.1:8000/items/foo](http://127.0.0.1:8000/items/foo) isn't an integer, so the handler isn't called and the answer is a 422 in FastAPI's shape:
+[http://127.0.0.1:8000/items/foo](http://127.0.0.1:8000/items/foo) isn't an integer, so the handler isn't called and the answer is a 422:
 
 ```json
 {"detail":[{"type":"int_parsing","loc":["path","item_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"foo"}]}
@@ -36,7 +36,7 @@ The `3` came in as text, and Thermite parsed it into an `i64` before the handler
 `/items/4.2` fails the same way, since `4.2` is not an integer.
 [Handling errors](handling-errors.md) covers the 422 body in full.
 
-Integers are `i64`, Pydantic's `int`, and floats `f64`.
+Integers are usually `i64`, and floats `f64`.
 The other integer types, such as `u8` or `u32`, work too and keep to their range: `/items/300` for a `u8` answers a 422 saying the input "should be less than or equal to 255".
 A text parameter is a `String`.
 
@@ -63,8 +63,7 @@ A fixed path like `/users/me` can sit beside `/users/{user_id}`:
 
 `/users/me` answers `{"user_id":"the current user"}`, and `/users/ada` answers `{"user_id":"ada"}`.
 
-This differs from FastAPI, where routes are tried in the order they were added, so `/users/me` has to be declared first.
-Thermite always tries the fixed segment first, in whatever order the routes are listed:
+A fixed segment is always tried first, in whatever order the routes are listed, so a route can't be shadowed by one added before it:
 
 ```rust
 {{#include ../../../docs_src/src/bin/path_params.rs:app}}
@@ -72,17 +71,16 @@ Thermite always tries the fixed segment first, in whatever order the routes are 
 
 ## Predefined values
 
-FastAPI takes a path parameter from a fixed set of values with a `str` `Enum`.
-In Thermite it is a Rust `enum` that derives `Model`:
+A path parameter that takes one of a fixed set of values is a Rust `enum` that derives `Model`:
 
 ```rust
 {{#include ../../../docs_src/src/bin/path_params.rs:models}}
 ```
 
 A Rust `enum` is a type whose value is exactly one of its variants, here `ModelName::Alexnet`, `ModelName::Resnet` or `ModelName::Lenet`.
-Serde reads each variant from its name, and `#[serde(rename_all = "lowercase")]` makes those names `alexnet`, `resnet` and `lenet`, the values of FastAPI's `ModelName`; `#[serde(rename = "...")]` on a variant picks a name of its own.
+Serde reads each variant from its name, and `#[serde(rename_all = "lowercase")]` makes those names `alexnet`, `resnet` and `lenet`; `#[serde(rename = "...")]` on a variant picks a name of its own.
 
-`match` takes the variant apart where FastAPI compares with `is` and `==`.
+`match` picks the arm for the variant it is given.
 The compiler checks that every variant has an arm, so a variant added to `ModelName` later doesn't build until `get_model` handles it.
 The `match` only compares `model_name` with each variant and binds nothing out of it, so the value isn't moved and can still go into the response afterwards.
 

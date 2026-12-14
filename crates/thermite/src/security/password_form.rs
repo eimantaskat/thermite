@@ -6,7 +6,7 @@ use thermite_core::{Field, Schema, Value};
 
 use crate::model::Model;
 
-/// The login form of OAuth2's password flow, like FastAPI's `OAuth2PasswordRequestForm`, read with [`Form`](crate::Form).
+/// The login form of OAuth2's password flow, read with [`Form`](crate::Form).
 ///
 /// A client posts it to the `token_url` of an `oauth2_password` scheme, as the docs'
 /// Authorize button does. `grant_type` may be left out but must be `password` when sent; the
@@ -31,7 +31,7 @@ pub struct OAuth2PasswordRequestForm {
     pub username: String,
     /// The user's password.
     pub password: String,
-    /// The scopes asked for, sent as one field separated by spaces, like FastAPI's `scopes`.
+    /// The scopes asked for, sent as one `scope` field separated by spaces.
     pub scopes: Vec<String>,
     /// The client's id, for a client that sends it in the form.
     pub client_id: Option<String>,
@@ -39,7 +39,7 @@ pub struct OAuth2PasswordRequestForm {
     pub client_secret: Option<String>,
 }
 
-/// The login form of OAuth2's password flow with `grant_type` required, like FastAPI's `OAuth2PasswordRequestFormStrict`.
+/// The login form of OAuth2's password flow with `grant_type` required.
 ///
 /// It is read and checked as [`OAuth2PasswordRequestForm`] is, apart from `grant_type`.
 #[derive(Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub struct OAuth2PasswordRequestFormStrict {
     pub username: String,
     /// The user's password.
     pub password: String,
-    /// The scopes asked for, sent as one field separated by spaces, like FastAPI's `scopes`.
+    /// The scopes asked for, sent as one `scope` field separated by spaces.
     pub scopes: Vec<String>,
     /// The client's id, for a client that sends it in the form.
     pub client_id: Option<String>,
@@ -61,7 +61,7 @@ pub struct OAuth2PasswordRequestFormStrict {
 
 const GRANT_TYPE: &str = "password";
 
-// the fields FastAPI declares, in its order; the strict form keeps the password formats FastAPI's drops, so a 422 masks them too
+// the fields of the spec, in a fixed order; both forms mark the secrets as passwords, so a 422 masks them
 fn fields(grant_type: Field) -> Vec<Field> {
     vec![
         grant_type,
@@ -102,7 +102,7 @@ impl<'de> Deserialize<'de> for OAuth2PasswordRequestForm {
         let grant_type = take("grant_type")?;
         let username = take("username")?.ok_or_else(|| D::Error::missing_field("username"))?;
         let password = take("password")?.ok_or_else(|| D::Error::missing_field("password"))?;
-        // like Python's `str.split()`
+        // split at any run of whitespace, empty pieces dropped
         let scopes = take("scope")?
             .unwrap_or_default()
             .split_whitespace()
@@ -135,7 +135,7 @@ impl<'de> Deserialize<'de> for OAuth2PasswordRequestFormStrict {
     }
 }
 
-// kept out of logs, unlike in FastAPI: the one place both forms leave the secrets out
+// kept out of logs: the one place both forms leave the secrets out
 fn redacted(
     formatter: &mut fmt::Formatter<'_>,
     name: &str,

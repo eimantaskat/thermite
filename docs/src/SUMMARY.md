@@ -2,14 +2,6 @@
 
 [Thermite](index.md)
 
-# Coming from Python
-
-- [Rust types intro](learn/rust-types.md)
-- [Rust in a handler](learn/rust-in-a-handler.md)
-- [Concurrency and async](learn/concurrency.md)
-- [FastAPI to Thermite](learn/fastapi-to-thermite.md)
-- [Differences from FastAPI](learn/differences.md)
-
 # Tutorial
 
 - [First steps](tutorial/first-steps.md)
@@ -24,10 +16,10 @@
 - [Form data](tutorial/request-forms.md)
 - [Request files](tutorial/request-files.md)
 - [Handling errors](tutorial/handling-errors.md)
-- [Route settings in the docs](tutorial/path-operation-configuration.md)
+- [Route settings in the docs](tutorial/route-configuration.md)
 - [Dependencies](tutorial/dependencies.md)
 - [Dependencies on routes, routers and the app](tutorial/route-dependencies.md)
-- [Dependencies with yield](tutorial/dependencies-with-yield.md)
+- [Dependencies with cleanup](tutorial/dependencies-with-cleanup.md)
 - [Security](tutorial/security.md)
 - [Middleware](tutorial/middleware.md)
 - [CORS](tutorial/cors.md)
@@ -51,6 +43,7 @@
 - [Exception handlers](advanced/exception-handlers.md)
 - [Advanced middleware](advanced/middleware.md)
 - [Using the request directly](advanced/using-request-directly.md)
+- [Concurrency and async](advanced/concurrency.md)
 - [Server settings](advanced/server-settings.md)
 - [Cargo features](advanced/features.md)
 - [Defaults and limits](advanced/defaults-and-limits.md)

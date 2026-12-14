@@ -80,7 +80,7 @@ impl HttpBody for ResponseBody {
     }
 }
 
-// as Starlette skips them when the body raises, though not when the client goes away
+// skipped when the body fails, since the response was never sent whole, though not when the client goes away
 pub(super) fn warn_skipped_tasks() {
     tracing::warn!("skipping the background tasks of a response whose stream failed");
 }

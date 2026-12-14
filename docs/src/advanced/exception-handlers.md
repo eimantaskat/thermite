@@ -13,8 +13,7 @@ This page replaces how every `HttpError` is answered, and says which errors reac
 {{#include ../../../docs_src/src/bin/exception_handlers.rs:handler}}
 ```
 
-FastAPI's example answers every `HTTPException` in plain text, by registering a handler for Starlette's `HTTPException`.
-This is the same: the handler gets the request and the `HttpError`, as FastAPI's gets `(request, exc)`, and builds the response from the error's status and detail.
+This one answers every `HttpError` in plain text: the handler gets the request and the `HttpError`, and builds the response from the error's status and detail.
 The request is a [`RequestInfo`](using-request-directly.md), with the method, path, headers and client of the request that failed; this handler doesn't need it, so it names it `_`.
 
 The detail is a JSON `Value`, so a text detail is taken as it is with `as_str()`, and any other value is written as JSON.
@@ -60,8 +59,7 @@ Its future borrows the request and the error, and it holds no lock of the standa
 
 ## Reusing the default handlers
 
-FastAPI's `fastapi.exception_handlers` holds the handlers it answers with by default, so a handler of your own can do something first, then answer as they do.
-`thermite::exception_handlers` holds the same two:
+`thermite::exception_handlers` holds the two handlers the app answers with by default, so a handler of your own can do something first, then answer as they do:
 
 ```rust
 {{#include ../../../docs_src/src/bin/exception_handlers_reuse.rs:imports}}
@@ -71,7 +69,7 @@ FastAPI's `fastapi.exception_handlers` holds the handlers it answers with by def
 
 `exception_handlers::http_error` answers `{"detail": ...}` with the error's status and headers, and `exception_handlers::request_validation_error` answers the 422, as the app does without a handler.
 They take the same two arguments as any handler, so `.exception_handler(exception_handlers::http_error)` is a handler too.
-Here each one logs through `tracing` first, where FastAPI's example prints, along with the path of the request that failed.
+Here each one logs through `tracing` first, along with the path of the request that failed.
 This app serves the same `read_item`; `cargo run -p docs_src --bin exception_handlers_reuse` runs it.
 
 ## An error page from a file
@@ -106,12 +104,12 @@ A handler sees an error that ends up in a response:
 
 It doesn't see:
 
-- a panic, which answers a plain-text 500 `Internal Server Error`, as an exception does when it reaches Starlette's outermost middleware;
+- a panic, which answers a plain-text 500 `Internal Server Error`, so nothing about the panic reaches the client;
 - the 413 of a whole body over the server's limit, which the server answers before the app sees the request;
-- what a middleware answers by itself, since handlers run inside the middleware, which then see the replaced response, as in Starlette.
+- what a middleware answers by itself, since handlers run inside the middleware, which then see the replaced response.
 
 A handler is picked by the exact type of the error.
-For a type with two handlers, the one added last is used, as in FastAPI.
+For a type with two handlers, the one added last is used.
 An error no handler takes keeps its own answer: its status and detail for an `HttpError`, and a plain-text 500 for any other, which the app also logs through `tracing`.
 
 ## In the docs

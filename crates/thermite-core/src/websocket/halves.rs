@@ -146,7 +146,7 @@ impl WebSocketReceiver {
     /// # Errors
     ///
     /// Returns a [`WebSocketDisconnect`] once the connection has closed. A binary message
-    /// closes it with 1003, where Starlette would fail on it.
+    /// closes it with 1003, "unsupported data".
     pub async fn receive_text(&mut self) -> Result<String, WebSocketDisconnect> {
         match self.receive().await? {
             Message::Text(text) => Ok(text),
@@ -188,7 +188,7 @@ impl WebSocketReceiver {
         }
     }
 
-    /// The text messages from the client, ending when the connection closes, like Starlette's `iter_text`.
+    /// The text messages from the client, ending when the connection closes.
     ///
     /// A binary message closes the connection with 1003, which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
@@ -201,7 +201,7 @@ impl WebSocketReceiver {
         .boxed()
     }
 
-    /// The binary messages from the client, ending when the connection closes, like Starlette's `iter_bytes`.
+    /// The binary messages from the client, ending when the connection closes.
     ///
     /// A text message closes the connection with 1003, which ends the stream.
     /// The stream doesn't say how the connection ended; [`receive`](Self::receive) answers that once it has.
@@ -214,7 +214,7 @@ impl WebSocketReceiver {
         .boxed()
     }
 
-    /// The messages from the client read as JSON of `T`, ending when the connection closes, like Starlette's `iter_json`.
+    /// The messages from the client read as JSON of `T`, ending when the connection closes.
     ///
     /// A message that is not JSON of `T`, or has an object that repeats a key, closes the
     /// connection with 1007, and a binary one with 1003, either of which ends the stream.

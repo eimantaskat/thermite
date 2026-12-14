@@ -115,7 +115,7 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
         (Some(_), Some(DefaultSetting::Value(default))) if is_none(default) => {
             return Err(Error::new(default.span(), OPTION_DEFAULTS_TO_NONE));
         }
-        // like pydantic's `x: int | None = 5`, the default is the value inside the `Option`
+        // the default is the value inside the `Option`
         (Some(_), Some(DefaultSetting::Value(default))) => {
             quote!(.optional().with_default(#default))
         }
@@ -123,7 +123,7 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
             return Err(Error::new(field.span(), OPTION_DEFAULTS_TO_NONE));
         }
     };
-    // like pydantic's, the constraints of an `Option` field apply to the value inside it
+    // the constraints of an `Option` field apply to the value inside it
     let constraints = model.constraints.iter().map(|constraint| {
         let (method, value) = (&constraint.method, &constraint.value);
         quote!(.#method(#value))

@@ -3,7 +3,7 @@ use thermite_core::{Body, Response, ResponseDescription, Schema};
 
 use super::{IntoResponse, returned_data, with_content_type};
 
-/// FastAPI's `HTMLResponse`: a page of HTML, which the docs list as `text/html`, as `response_class=HTMLResponse` does.
+/// A page of HTML, which the docs list as `text/html`.
 ///
 /// It is returned data, so the route's `status` and [`ResponseParts`](crate::ResponseParts) apply to it.
 ///
@@ -22,7 +22,7 @@ use super::{IntoResponse, returned_data, with_content_type};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Html<T>(pub T);
 
-/// FastAPI's `PlainTextResponse`: text, which the docs list as `text/plain`, as they do a returned `String` or `&str`.
+/// Text, which the docs list as `text/plain`, as they do a returned `String` or `&str`.
 ///
 /// It is returned data, so the route's `status` and [`ResponseParts`](crate::ResponseParts) apply to it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

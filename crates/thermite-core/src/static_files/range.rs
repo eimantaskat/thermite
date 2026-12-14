@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-// Starlette's limit, past which a request is answered with the whole file
+// past this many ranges a request is answered with the whole file
 const MAX_RANGES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,7 +12,7 @@ pub(super) enum RangeRequest {
     NotSatisfiable,
 }
 
-// read as Starlette reads it: a part it cannot read is skipped, not refused
+// a part that cannot be read is skipped, not refused
 pub(super) fn parse(header: &str, size: u64) -> RangeRequest {
     let Some((units, ranges)) = header.split_once('=') else {
         return RangeRequest::Malformed("Malformed range header.");
@@ -66,7 +66,7 @@ fn parse_part(part: &str, size: u64) -> Option<Range<u64>> {
     Some(start..end)
 }
 
-// Python's integers have no limit, so a number too large for u64 still reaches past any file
+// a number too large for u64 still reaches past any file, so it is read as the largest
 fn number(text: &str) -> Option<u64> {
     text.parse().ok().or_else(|| {
         let digits = text.strip_prefix('+').unwrap_or(text);
@@ -121,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_with_starlettes_messages() {
+    fn refuses_with_a_message_for_each_reason() {
         assert_eq!(
             parse("bytes 0-9", 100),
             RangeRequest::Malformed("Malformed range header.")

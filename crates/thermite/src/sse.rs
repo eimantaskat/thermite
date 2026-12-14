@@ -13,7 +13,7 @@ use tokio::time::{Instant, Sleep, sleep};
 
 use crate::response::IntoResponse;
 
-// FastAPI's, sent after this long without an event, so proxies keep an idle stream open
+// sent after this long without an event, so proxies keep an idle stream open
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const PING: &[u8] = b": ping\n\n";
 
@@ -32,7 +32,7 @@ pub enum EventError {
     InvalidId,
 }
 
-/// FastAPI's `ServerSentEvent`: one event of an [`EventSourceResponse`].
+/// One event of an [`EventSourceResponse`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerSentEvent {
     comment: Option<String>,
@@ -49,7 +49,7 @@ impl ServerSentEvent {
         Self::default()
     }
 
-    /// The event's data, written as JSON, as FastAPI writes `data`.
+    /// The event's data, written as JSON.
     ///
     /// # Errors
     ///
@@ -58,7 +58,7 @@ impl ServerSentEvent {
         Ok(self.raw_data(serde_json::to_string(data)?))
     }
 
-    /// The event's data, written as it is, as FastAPI writes `raw_data`; each line becomes a `data:` line.
+    /// The event's data, written as it is; each line becomes a `data:` line.
     #[must_use]
     pub fn raw_data(mut self, data: impl Into<String>) -> Self {
         self.data = Some(data.into());
@@ -107,7 +107,7 @@ impl ServerSentEvent {
         self
     }
 
-    // in FastAPI's order: comment, event, data, id, retry, each line of a field under its own prefix
+    // in a fixed order: comment, event, data, id, retry, each line of a field under its own prefix
     fn encode(&self) -> Bytes {
         let mut encoded = String::new();
         let mut write = |prefix: &str, value: &str| {
@@ -140,7 +140,7 @@ impl ServerSentEvent {
     }
 }
 
-/// FastAPI's `EventSourceResponse`: a `text/event-stream` of events, with a ping comment after 15 seconds without one.
+/// A `text/event-stream` of events, with a ping comment after 15 seconds without one.
 #[derive(Debug)]
 pub struct EventSourceResponse {
     body: Body,
@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_each_field_in_fastapi_order_and_each_line_under_its_prefix() {
+    fn writes_each_field_in_a_fixed_order_and_each_line_under_its_prefix() {
         let event = ServerSentEvent::new()
             .retry(Duration::from_millis(1500))
             .id("7")

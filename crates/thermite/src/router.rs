@@ -19,7 +19,7 @@ use crate::websocket::WebSocketHandler;
 #[cfg(feature = "static-files")]
 use mount::Mount;
 
-/// A group of routes with a shared prefix, tags and dependencies, like FastAPI's `APIRouter`.
+/// A group of routes with a shared prefix, tags and dependencies.
 ///
 /// A route can read path parameters from the prefixes around it, so routes are checked only
 /// once the router is included in the app, by [`App::include_router`](crate::App::include_router).
@@ -70,7 +70,7 @@ impl Router {
 
     /// Puts `prefix` in front of every route's path, such as `/users`.
     ///
-    /// As in FastAPI, it starts with `/` and does not end with one; any other prefix makes
+    /// It starts with `/` and does not end with one; any other prefix makes
     /// including the router fail. It may hold path parameters, which its routes can read.
     #[must_use]
     pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
@@ -189,7 +189,7 @@ impl Router {
         self
     }
 
-    /// Runs the dependency `T` for every route of the router, its value unused, like FastAPI's `APIRouter(dependencies=[...])`.
+    /// Runs the dependency `T` for every route of the router, its value unused.
     ///
     /// It counts for every route, whether added before or after it, and for the routes of the
     /// routers included in this one. It runs before their own dependencies and is documented
@@ -241,7 +241,7 @@ impl Router {
         self
     }
 
-    /// Requires OAuth2 scopes on every route of the router, ahead of the route's own, as FastAPI's `APIRouter(dependencies=[Security(..., scopes=[...])])` does.
+    /// Requires OAuth2 scopes on every route of the router, ahead of the route's own.
     ///
     /// Like [`dependency`](Router::dependency), it counts for every route of the router and of
     /// the routers included in it, and the scopes of the routers around this one come first.

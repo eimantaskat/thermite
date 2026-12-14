@@ -2,8 +2,7 @@
 
 ## The return type is the response model
 
-FastAPI takes a `response_model`, or reads the return annotation, to filter and document what a handler sends.
-In Thermite the return type does both: `Json<UserOut>` sends a `UserOut` and nothing else, and the docs show its schema.
+A handler's return type says what it sends, and the docs read it from there: `Json<UserOut>` sends a `UserOut` and nothing else, and the docs show its schema.
 
 A model for what comes in and another for what goes out keep a password from ever being sent back:
 
@@ -55,23 +54,23 @@ The docs show `UserOut` as the 200 response:
 A `Json<Option<T>>` sends `null` for `None`, and the docs show it as `anyOf` `T`'s schema and `null`.
 A map such as `Json<HashMap<String, u8>>` is shown with its values' schema under `additionalProperties`, and an integer narrower than `i64` with its type's `minimum` and `maximum`, as it is in a request.
 
-A returned `String` is sent as plain text, where FastAPI's `return "x"` sends the JSON string `"x"`; `Json(text)` sends JSON.
+A returned `String` is sent as plain text, and the docs list it as `text/plain`; `Json(text)` sends the JSON string instead.
 
 `&'static str` is text written into the program, which lives as long as it runs (`'static`), so the handler can return it without copying it.
 
 ## Status codes
 
-FastAPI's `status_code=201` is `status = 201` on the route attribute:
+`status = 201` on the route attribute sets the status of a success:
 
 ```rust
 {{#include ../../../docs_src/src/bin/response_model.rs:status}}
 ```
 
 The `Item` the handler returns is sent with a 201.
-The status can also be one of `StatusCode`'s named constants, `status = StatusCode::CREATED`, as FastAPI's `status.HTTP_201_CREATED`; a number that is not a status, such as `status = 42`, does not compile.
-As in FastAPI, the route's status applies to the data a handler returns, a `Json`, text or `()`; an error keeps its own status, and so does a status the handler picks as it runs, with `(StatusCode, body)` or a `Response`.
-A stream also keeps its 200, as in FastAPI, though the docs list it at the route's status.
-A status sent without a body, such as `status = 204`, is sent without one, and a route with it whose handler returns a `Json` or text is refused when it is added, as FastAPI refuses a response model on a 204.
+The status can also be one of `StatusCode`'s named constants, `status = StatusCode::CREATED`; a number that is not a status, such as `status = 42`, does not compile.
+The route's status applies to the data a handler returns, a `Json`, text or `()`; an error keeps its own status, and so does a status the handler picks as it runs, with `(StatusCode, body)` or a `Response`.
+A stream also keeps its 200, though the docs list it at the route's status.
+A status sent without a body, such as `status = 204`, is sent without one, and a route with it whose handler returns a `Json` or text is refused when it is added, since the body it returns could never be sent.
 An `Err` keeps its own status, so text or JSON returned as an error isn't listed at the route's status; the docs list only the error statuses `E` describes, such as the 401 of a security scheme's `NotAuthenticated`.
 
 The docs list the 201 in place of the 200, beside the 413, 415 and 422 any route with a body can answer:
@@ -89,7 +88,7 @@ The docs list the 201 in place of the 200, beside the 413, 415 and 422 any route
 
 ## Other responses in the docs
 
-A handler can answer statuses its types don't show, such as a 404 from a `Response` it builds; FastAPI's `responses=` lists them, and so does `responses(...)` on the attribute:
+A handler can answer statuses its types don't show, such as a 404 from a `Response` it builds; `responses(...)` on the attribute lists them:
 
 ```rust
 {{#include ../../../docs_src/src/bin/response_model.rs:responses}}

@@ -13,14 +13,14 @@ use crate::route_error::{RouteError, SchemaLocation};
 use crate::schema::Schema;
 use crate::security::SecuritySchemeDescription;
 
-// what a route reads from each request, in the order FastAPI reports its errors
+// what a route reads from each request, in the order its errors are reported
 #[derive(Debug, Default)]
 pub(super) struct Inputs {
     pub(super) parameters: Vec<Parameter>,
     pub(super) body: Option<Schema>,
     pub(super) encoding: BodyEncoding,
     pub(super) body_presence: BodyPresence,
-    // like FastAPI, body errors follow the values of the group that declared the body
+    // body errors follow the values of the group that declared the body
     pub(super) body_position: usize,
     // worked out once, so a route without a query parameter never reads the query
     pub(super) query: QueryUse,
@@ -211,7 +211,7 @@ fn forbids_unknown_query(declarations: &Declarations) -> bool {
         || declarations.dependencies.iter().any(forbids_unknown_query)
 }
 
-// like FastAPI, unknown ones follow the errors of the last query parameter, or come before the body's
+// unknown ones follow the errors of the last query parameter, or come before the body's
 fn unknown_query(inputs: &Inputs, security: &[SecuritySchemeDescription]) -> UnknownQuery {
     let last_query = inputs
         .parameters
@@ -232,7 +232,7 @@ fn unknown_query(inputs: &Inputs, security: &[SecuritySchemeDescription]) -> Unk
     }
 }
 
-// like FastAPI, a group's dependencies come before its own values, depth first
+// a group's dependencies come before its own values, depth first
 fn flatten(declarations: Declarations, path: &str, inputs: &mut Inputs) -> Result<(), RouteError> {
     let Declarations {
         mut parameters,
@@ -338,7 +338,7 @@ fn check_parameter(
         ParameterLocation::Header if parameter.header_name().is_none() => {
             return Err(RouteError::InvalidHeaderName { path, name });
         }
-        // like Starlette, a cookie name holds one value, so a list could never validate
+        // a cookie name holds one value, so a list could never validate
         ParameterLocation::Path | ParameterLocation::Cookie => field.schema().is_scalar(),
         ParameterLocation::Query | ParameterLocation::Header => {
             field.schema().is_scalar_or_list_of_scalars()

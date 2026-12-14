@@ -100,7 +100,7 @@ pub(super) fn build<'docs>(
     Ok(Value::Object(document))
 }
 
-// in FastAPI's key order, with only what the app gave
+// in a fixed key order, with only what the app gave
 fn info(openapi: &OpenApi) -> Value {
     let mut info = entries([("title", openapi.title.clone().into())]);
     info.extend(optional_entries([
@@ -118,7 +118,7 @@ fn info(openapi: &OpenApi) -> Value {
     Value::Object(info)
 }
 
-// unlike FastAPI, where the last scheme of a name replaces the others, two different ones are refused
+// two different schemes under one name are refused rather than one replacing the other
 fn add_security_schemes<'router>(
     known: &mut Vec<&'router SecuritySchemeDescription>,
     operation: &Operation<'router>,
@@ -152,7 +152,7 @@ fn reads_input(operation: &Operation<'_>) -> bool {
     !operation.parameters.is_empty() || operation.body.is_some()
 }
 
-// in FastAPI's key order
+// in a fixed key order
 fn describe<'router>(
     operation: &Operation<'router>,
     validation: &Validation<'router>,
@@ -179,7 +179,7 @@ fn describe<'router>(
         .clone()
         .unwrap_or_else(|| operation_id(operation));
     described.insert("operationId".to_owned(), operation_id.into());
-    // like FastAPI, one requirement per scheme, which OpenAPI reads as alternatives
+    // one requirement per scheme, which OpenAPI reads as alternatives
     if !operation.security.is_empty() {
         let security = operation
             .security
@@ -209,7 +209,7 @@ fn describe<'router>(
         let mut request_body = json!({
             "content": { encoding.media_type(body): { "schema": body.json_schema(components)? } }
         });
-        // like FastAPI, an optional body leaves `required` out rather than writing false
+        // an optional body leaves `required` out rather than writing false
         if presence == BodyPresence::Required {
             request_body["required"] = true.into();
         }
@@ -229,11 +229,11 @@ fn describe<'router>(
 struct Documented<'router> {
     status: StatusCode,
     descriptions: Vec<&'router str>,
-    // each with its media type, which FastAPI lists apart; a media type without a schema is listed empty
+    // each with its media type, listed apart; a media type without a schema is listed empty
     schemas: Vec<(&'router str, Option<Value>)>,
 }
 
-// like FastAPI, a route that declares no success still gets the default one, first
+// a route that declares no success still gets the default one, first
 fn describe_responses<'router>(
     operation: &Operation<'router>,
     validation: &Validation<'router>,
@@ -322,7 +322,7 @@ fn merge_declared<'router>(
     Ok(())
 }
 
-// unlike FastAPI, where a declared 422 replaces its own, every description and body of a status is listed
+// every description and body of a status is listed, so a declared 422 adds to the route's own rather than hiding it
 fn merge<'router>(
     documented: &mut Vec<Documented<'router>>,
     status: StatusCode,
@@ -394,7 +394,7 @@ fn describe_parameter<'router>(
     }))
 }
 
-// FastAPI's generate_unique_id; a route without a name, such as a closure, goes by path and method
+// the route's name, path and method joined into one word; a route without a name, such as a closure, goes by path and method
 fn operation_id(operation: &Operation<'_>) -> String {
     let words = |text: &str| -> String {
         text.chars()
@@ -431,7 +431,7 @@ fn http_error() -> Result<Value, NameConflict> {
         .map(Value::Object)
 }
 
-// the shape of FastAPI's 422 body, as the core writes it
+// the shape of the 422 body, as the core writes it
 fn http_validation_error() -> JsonSchema {
     entries([
         (
@@ -510,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn names_operations_the_way_fastapi_does() {
+    fn names_operations_after_name_path_and_method() {
         assert_eq!(
             operation_id(&operation(Some("read_item"), "/items/{item_id}")),
             "read_item_items__item_id__get"
@@ -542,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn the_info_lists_what_the_app_gave_in_fastapis_order() {
+    fn the_info_lists_only_what_the_app_gave_in_a_fixed_order() {
         let openapi = OpenApi::new()
             .version("0.0.1")
             .license(License::spdx("Apache 2.0", "Apache-2.0"))
@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_route_docs_where_fastapi_does() {
+    fn writes_the_route_docs_under_their_keys() {
         let description = items()
             .with_name("create_item")
             .with_tag("items")
@@ -795,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_a_media_type_without_a_schema_empty_as_fastapi_does() {
+    fn lists_a_media_type_without_a_schema_empty() {
         let image =
             ResponseDescription::new(StatusCode::OK, "An image").with_media_type("image/png");
         let gone = ResponseDescription::new(StatusCode::GONE, "Gone");
@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_required_out_of_an_optional_body_like_fastapi() {
+    fn leaves_required_out_of_an_optional_body() {
         let item = Schema::model("Item", [Field::new("name", Schema::string())]);
 
         let document = document(items().optional_body(item)).unwrap();

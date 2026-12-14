@@ -21,7 +21,7 @@ impl<'schema> Components<'schema> {
         self.schemas.insert(name, (None, schema));
     }
 
-    // like FastAPI, sorted by name
+    // sorted by name
     pub(crate) fn into_json(self) -> JsonSchema {
         self.schemas
             .into_iter()
@@ -48,7 +48,7 @@ impl<'schema> Components<'schema> {
     }
 }
 
-// keys are sorted the way pydantic sorts them, except the fields under `properties`
+// keys are sorted alphabetically, except the fields under `properties`
 impl Schema {
     pub(crate) fn json_schema<'schema>(
         &'schema self,
@@ -126,11 +126,11 @@ impl Field {
             Presence::Nullable(_) if !self.schema.is_nullable() => nullable(schema),
             Presence::Required | Presence::Default(_) | Presence::Nullable(_) => schema,
         };
-        // like pydantic, a reference stands for the model, which carries its own title
+        // a reference stands for the model, which carries its own title
         if !schema.contains_key("$ref") {
             schema.insert("title".to_owned(), title(&self.name).into());
         }
-        // unlike pydantic, `x: int | None = None` shows no `default: null`; `x: int | None = 5` shows its default
+        // an optional field without a default shows no `default: null`; one with a default shows it
         match &self.presence {
             Presence::Required | Presence::Nullable(Value::Null) => {}
             Presence::Default(value) | Presence::Nullable(value) => {
@@ -142,7 +142,7 @@ impl Field {
     }
 }
 
-// pydantic's default title: `item_id` becomes `Item Id`, through Python's str.title()
+// the default title: `item_id` becomes `Item Id`, each letter after a non-letter capitalised and the rest lowercased
 pub(crate) fn title(name: &str) -> String {
     let mut title = String::with_capacity(name.len());
     let mut follows_letter = false;
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn titles_names_the_way_pydantic_does() {
+    fn titles_names_by_capitalising_each_word() {
         assert_eq!(title("item_id"), "Item Id");
         assert_eq!(title("x-token"), "X-Token");
         assert_eq!(title("HTTP_version2b"), "Http Version2B");
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn describes_the_other_types_as_pydantic_does() {
+    fn describes_the_other_types() {
         let cases = [
             (Schema::integer(), json!({"type": "integer"})),
             (
@@ -297,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn describes_an_object_forbidding_unknown_fields_as_pydantic_does() {
+    fn describes_an_object_forbidding_unknown_fields() {
         let fields = [Field::new("name", Schema::string())];
         let inline = Schema::object(fields.clone()).unknown_fields(UnknownFields::Forbid);
         let model = Schema::model("Login", fields.clone()).unknown_fields(UnknownFields::Forbid);
@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn describes_a_nullable_field_with_a_default_like_pydantic_whichever_order_it_was_given_in() {
+    fn describes_a_nullable_field_with_a_default_whichever_order_it_was_given_in() {
         let optional_first = Field::new("limit", Schema::integer())
             .optional()
             .with_default(5);

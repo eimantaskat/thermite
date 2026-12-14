@@ -218,7 +218,7 @@ async fn missing_item(Depends(session): Depends<Session>) -> (StatusCode, &'stat
 }
 
 #[tokio::test]
-async fn an_error_status_returned_as_data_is_a_success_as_in_fastapi() -> TestResult {
+async fn an_error_status_returned_as_data_is_a_success() -> TestResult {
     let log = Log::default();
     let client = TestClient::start(app(&log).get("/items", missing_item)?).await?;
 
@@ -270,7 +270,7 @@ async fn closes_failed_what_resolved_before_an_extractor_that_rejects() -> TestR
 
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     assert_eq!(after_refusal, ["session resolved", "session closed Failed"]);
-    // the parameters are validated before any extractor runs, where FastAPI resolves dependencies first
+    // the parameters are validated before any extractor runs, so a 422 resolves no dependency
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(log.recorded(), after_refusal);
     client.stop().await;

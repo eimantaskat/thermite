@@ -12,7 +12,7 @@ use thermite_core::{
 use crate::extract::FromRequest;
 use crate::requirements::Requirements;
 
-/// What a handler knows of its request beside its parameters, like taking FastAPI's `request: Request`.
+/// What a handler knows of its request beside its parameters.
 ///
 /// It holds the method, URL, headers and extensions, not the body, which the handler reads with
 /// [`Json`](crate::Json) or [`Form`](crate::Form). An [exception handler](crate::App::exception_handler)
@@ -84,7 +84,7 @@ impl RequestInfo {
         self.0.method()
     }
 
-    /// The request's URI as sent: its path and query, like Starlette's `request.url` without the scheme and host.
+    /// The request's URI as sent: its path and query, without the scheme and host.
     #[must_use]
     pub fn uri(&self) -> &Uri {
         self.0.uri()
@@ -96,13 +96,13 @@ impl RequestInfo {
         self.0.headers()
     }
 
-    /// The whole URL of the request, like Starlette's `request.url`: the [`base_url`](Self::base_url), then the path and query.
+    /// The whole URL of the request: the [`base_url`](Self::base_url), then the path and query.
     #[must_use]
     pub fn url(&self) -> String {
         request_url(&self.0)
     }
 
-    /// The scheme the client used: `http` or `https`, or `ws` or `wss` for a WebSocket handshake, like Starlette's `request.url.scheme`.
+    /// The scheme the client used: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
     ///
     /// It is `https` only when a [trusted proxy](crate::TrustedProxies) says so, or in a test
     /// when the `TestClient` sends the request to an `https` URL.
@@ -111,13 +111,13 @@ impl RequestInfo {
         scheme(&self.0)
     }
 
-    /// The prefix the proxy in front strips, like Starlette's `request.scope["root_path"]`: empty, or the path [`Server::with_root_path`](crate::Server::with_root_path) sets.
+    /// The prefix the proxy in front strips: empty, or the path [`Server::with_root_path`](crate::Server::with_root_path) sets.
     #[must_use]
     pub fn root_path(&self) -> &str {
         root_path(&self.0)
     }
 
-    /// The address of the client, like Starlette's `request.client`.
+    /// The address of the client.
     ///
     /// A `TestClient` reports `127.0.0.1:50000`, and behind a [trusted proxy](crate::TrustedProxies)
     /// it is the address the proxy names. `None` when no server received the request, and for
@@ -128,7 +128,7 @@ impl RequestInfo {
         client_address(&self.0)
     }
 
-    /// A value of type `T` a middleware put in the request's extensions, like reading FastAPI's `request.state`.
+    /// A value of type `T` a middleware put in the request's extensions.
     ///
     /// [`Extension<T>`](crate::Extension) takes one as an argument instead.
     #[must_use]
@@ -136,21 +136,21 @@ impl RequestInfo {
         self.0.extensions().get::<T>()
     }
 
-    /// The URL the app is served at, like Starlette's `request.base_url`: the scheme, the `Host` header and the root path, ending with `/`.
+    /// The URL the app is served at: the scheme, the `Host` header and the root path, ending with `/`.
     #[must_use]
     pub fn base_url(&self) -> String {
         base_url(&self.0)
     }
 
-    /// The absolute URL of the route named `name`, its `{parameters}` filled from `parameters`, like Starlette's `request.url_for`.
+    /// The absolute URL of the route named `name`, its `{parameters}` filled from `parameters`.
     ///
     /// A route made by an attribute is named after its handler. Each value is percent-encoded.
     ///
     /// # Errors
     ///
     /// Returns a [`UrlForError`] when no route has that name and exactly those parameters, or a
-    /// value is empty, `.`, `..` or holds a `/`. Returned from a handler with `?`, it answers 500, as
-    /// Starlette's `NoMatchFound` does. [`UrlForError::NoRouteTable`] says the request was given
+    /// value is empty, `.`, `..` or holds a `/`. Returned from a handler with `?`, it answers 500,
+    /// since a wrong name is a mistake in the app. [`UrlForError::NoRouteTable`] says the request was given
     /// no route table: it did not come through a started app, or an extractor built the
     /// `RequestInfo` without forwarding its [`require`](FromRequest::require), as the type's own
     /// docs describe.
@@ -162,7 +162,7 @@ impl RequestInfo {
         self.urls(name)?.url_for(&self.0, name, parameters)
     }
 
-    /// The path of the route named `name`, like Starlette's `url_path_for`: [`url_for`](Self::url_for) without the base URL.
+    /// The path of the route named `name`: [`url_for`](Self::url_for) without the base URL.
     ///
     /// # Errors
     ///

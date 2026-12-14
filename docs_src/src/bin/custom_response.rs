@@ -32,9 +32,9 @@ async fn main_page() -> PlainText<&'static str> {
 // ANCHOR_END: text
 
 // ANCHOR: redirect
-#[get("/typer")]
-async fn redirect_typer() -> Redirect {
-    Redirect::to("https://typer.tiangolo.com")
+#[get("/elsewhere")]
+async fn redirect_elsewhere() -> Redirect {
+    Redirect::to("https://example.com/")
 }
 
 #[post("/subscribe")]
@@ -70,7 +70,7 @@ fn app() -> Result<App, RouteError> {
     App::new().routes(routes![
         read_items,
         main_page,
-        redirect_typer,
+        redirect_elsewhere,
         subscribe,
         login,
         download
@@ -98,13 +98,17 @@ mod tests {
         let client = TestClient::start(app()?).await?;
 
         let html = client.get("/items/").send().await?;
-        let typer = client.get("/typer").follow_redirects(false).send().await?;
+        let elsewhere = client
+            .get("/elsewhere")
+            .follow_redirects(false)
+            .send()
+            .await?;
         let file = client.get("/hello").send().await?;
 
         assert_eq!(html.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
         assert!(html.text()?.contains("<h1>Look ma! HTML!</h1>"));
-        assert_eq!(typer.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(typer.headers()[LOCATION], "https://typer.tiangolo.com");
+        assert_eq!(elsewhere.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(elsewhere.headers()[LOCATION], "https://example.com/");
         assert_eq!(
             file.headers()[CONTENT_DISPOSITION],
             r#"attachment; filename="hello.txt""#
@@ -182,7 +186,7 @@ mod shown_tests {
             json!({"text/plain": {"schema": {"type": "string"}}})
         );
         assert_eq!(
-            openapi["paths"]["/typer"]["get"]["responses"]["200"]["content"],
+            openapi["paths"]["/elsewhere"]["get"]["responses"]["200"]["content"],
             json!({"application/json": {"schema": {}}})
         );
         client.stop().await;

@@ -89,7 +89,7 @@ async fn allowing_every_method_and_header_with_credentials_names_the_origin() ->
 }
 
 #[test]
-fn refuses_any_origin_with_credentials_which_starlette_answers_by_mirroring_the_origin() {
+fn refuses_any_origin_with_credentials_when_the_middleware_is_built() {
     let refused = CorsMiddleware::builder()
         .allow_origins(["*"])
         .allow_credentials(true)

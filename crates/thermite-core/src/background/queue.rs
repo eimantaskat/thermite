@@ -90,7 +90,7 @@ fn start(tasks: &BackgroundTasks) -> Option<BackgroundTasks> {
     Some(tasks.clone())
 }
 
-// one after another, so a panic skips the tasks after it, as in Starlette
+// one after another, so a panic skips the tasks after it
 pub(crate) async fn run_in_order(mut tasks: TaskQueue) {
     while let Some(task) = tasks.next() {
         task.await;

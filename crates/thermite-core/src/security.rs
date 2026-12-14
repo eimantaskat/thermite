@@ -42,7 +42,7 @@ impl ApiKeyLocation {
 
 /// A security scheme as the docs show it, such as an OAuth2 password flow or an API key header.
 ///
-/// Its name defaults to the kind of scheme, as in FastAPI, such as `HTTPBearer`. A route
+/// Its name defaults to the kind of scheme, such as `HTTPBearer`. A route
 /// lists its [scopes](crate::RouteDescription::with_scopes) beside each OAuth2 and OpenID Connect
 /// scheme it requires.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +61,7 @@ enum Kind {
     OpenIdConnect { url: String },
 }
 
-// only the 401 names it, so two schemes the docs show alike are one scheme whatever their realms, as in FastAPI
+// only the 401 names it, so two schemes the docs show alike are one scheme whatever their realms
 #[derive(Debug, Clone, Default)]
 struct Realm(Option<String>);
 
@@ -119,7 +119,7 @@ impl SecuritySchemeDescription {
         }
     }
 
-    /// An API key read from `location` under `name`, like FastAPI's `APIKeyQuery`, `APIKeyHeader` and `APIKeyCookie`.
+    /// An API key read from `location` under `name`: the query, a header or a cookie.
     #[must_use]
     pub fn api_key(location: ApiKeyLocation, name: impl Into<String>) -> Self {
         let scheme_name = match location {
@@ -140,15 +140,15 @@ impl SecuritySchemeDescription {
         Self::new(scheme_name, Kind::ApiKey(key))
     }
 
-    /// HTTP basic authentication, like FastAPI's `HTTPBasic`.
+    /// HTTP basic authentication.
     #[must_use]
     pub fn http_basic() -> Self {
         Self::new("HTTPBasic", Kind::HttpBasic { realm: Realm(None) })
     }
 
-    /// HTTP basic authentication in `realm`, like FastAPI's `HTTPBasic(realm=...)`, which its 401 names as `Basic realm="..."`.
+    /// HTTP basic authentication in `realm`, which its 401 names as `Basic realm="..."`.
     ///
-    /// A `"` or `\` in the realm is escaped, which FastAPI leaves as it is. The docs don't
+    /// A `"` or `\` in the realm is escaped, so the challenge stays one quoted string. The docs don't
     /// show the realm, so the scheme is the same as any other basic scheme of its name. A realm
     /// that can't go in a header, such as one with a line break, makes adding a route requiring the scheme fail with
     /// [`RouteError::InvalidRealm`](crate::RouteError::InvalidRealm).
@@ -158,7 +158,7 @@ impl SecuritySchemeDescription {
         Self::new("HTTPBasic", Kind::HttpBasic { realm })
     }
 
-    /// A bearer token in the `Authorization` header, like FastAPI's `HTTPBearer`.
+    /// A bearer token in the `Authorization` header.
     #[must_use]
     pub fn http_bearer() -> Self {
         Self::new(
@@ -169,14 +169,14 @@ impl SecuritySchemeDescription {
         )
     }
 
-    /// A bearer token the docs say is in `bearer_format`, such as `JWT`, like FastAPI's `HTTPBearer(bearerFormat=...)`.
+    /// A bearer token the docs say is in `bearer_format`, such as `JWT`.
     #[must_use]
     pub fn http_bearer_with_format(bearer_format: impl Into<String>) -> Self {
         let bearer_format = Some(bearer_format.into());
         Self::new("HTTPBearer", Kind::HttpBearer { bearer_format })
     }
 
-    /// OAuth2's password flow, like FastAPI's `OAuth2PasswordBearer`: a bearer token got from `token_url`.
+    /// OAuth2's password flow: a bearer token got from `token_url`.
     ///
     /// The docs' Authorize button logs in by posting a form to `token_url`. It is
     /// [`oauth2`](Self::oauth2) with [`OAuth2Flow::password`], which also takes a refresh URL
@@ -186,13 +186,13 @@ impl SecuritySchemeDescription {
         Self::oauth2(OAuth2Flow::password(token_url))
     }
 
-    /// A bearer token got through `flow`, named after it: `OAuth2PasswordBearer` or `OAuth2AuthorizationCodeBearer`, as in FastAPI.
+    /// A bearer token got through `flow`, named after it: `OAuth2PasswordBearer` or `OAuth2AuthorizationCodeBearer`.
     #[must_use]
     pub fn oauth2(flow: OAuth2Flow) -> Self {
         Self::new(flow.scheme_name(), Kind::OAuth2(flow))
     }
 
-    /// OpenID Connect, like FastAPI's `OpenIdConnect`: the docs find how to log in at `url`, the provider's discovery document.
+    /// OpenID Connect: the docs find how to log in at `url`, the provider's discovery document.
     #[must_use]
     pub fn open_id_connect(url: impl Into<String>) -> Self {
         let url = url.into();
@@ -263,7 +263,7 @@ impl SecuritySchemeDescription {
             .with_schema(HttpError::text_schema())
     }
 
-    /// FastAPI's 401 for a request without the credentials, with the scheme's `WWW-Authenticate` challenge.
+    /// The 401 for a request without the credentials, with the scheme's `WWW-Authenticate` challenge.
     #[must_use]
     pub fn not_authenticated(&self) -> HttpError {
         let challenge = match &self.kind {
@@ -281,7 +281,7 @@ impl SecuritySchemeDescription {
     }
 
     #[cfg(feature = "openapi")]
-    // in the key order of FastAPI's models
+    // in a fixed key order, so the document is the same on every build
     pub(crate) fn json_schema(&self) -> JsonSchema {
         let kind = match self.kind {
             Kind::ApiKey(_) => "apiKey",
@@ -299,7 +299,7 @@ impl SecuritySchemeDescription {
                 insert("in", key.location.as_str().into());
                 insert("name", key.name.as_str().into());
             }
-            // the realm is only for the challenge, as in FastAPI
+            // the realm is only for the challenge, since OpenAPI has no field for it
             Kind::HttpBasic { .. } => {
                 insert("scheme", "basic".into());
             }
@@ -334,7 +334,7 @@ mod tests {
 
     #[cfg(feature = "openapi")]
     #[test]
-    fn documents_each_kind_of_scheme_as_fastapi_does() {
+    fn documents_each_kind_of_scheme() {
         assert_eq!(
             schema(&SecuritySchemeDescription::api_key(
                 ApiKeyLocation::Cookie,
@@ -468,7 +468,7 @@ mod tests {
 
     #[cfg(feature = "openapi")]
     #[test]
-    fn names_each_scheme_after_its_fastapi_class_unless_renamed() {
+    fn names_each_scheme_after_its_kind_unless_renamed() {
         let names = [
             SecuritySchemeDescription::api_key(ApiKeyLocation::Query, "key"),
             SecuritySchemeDescription::api_key(ApiKeyLocation::Header, "key"),
@@ -499,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn challenges_with_the_scheme_fastapi_names() {
+    fn challenges_with_the_scheme_of_the_kind() {
         let challenges = [
             SecuritySchemeDescription::api_key(ApiKeyLocation::Header, "x-key"),
             SecuritySchemeDescription::http_basic(),

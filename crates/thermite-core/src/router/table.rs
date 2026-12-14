@@ -194,7 +194,7 @@ impl<T> fmt::Debug for RouteTable<T> {
     }
 }
 
-// like Starlette, a GET route also answers HEAD
+// a GET route also answers HEAD
 fn allow(allowed: &mut Vec<Method>, method: &Method) {
     let implied = (*method == Method::GET).then_some(Method::HEAD);
     for method in std::iter::once(method.clone()).chain(implied) {

@@ -299,7 +299,7 @@ fn events_app() -> Result<App, Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn sends_server_sent_events_as_fastapi_writes_them() -> TestResult {
+async fn sends_the_same_server_sent_events_in_process_and_on_the_wire() -> TestResult {
     let client = TestClient::start(events_app()?).await?;
     let server = RunningServer::start(events_app()?).await?;
 

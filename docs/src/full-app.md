@@ -1,7 +1,7 @@
 # A complete app
 
 `examples/full-app` puts the guide's pieces together into one app of the kind you would deploy: settings from the environment, a database pool in [state](advanced/events.md), [routers](tutorial/bigger-applications.md), login with hashed passwords, and tests.
-It is the small counterpart of FastAPI's [full-stack template](https://github.com/fastapi/full-stack-fastapi-template), without the frontend: users sign up, log in and keep a list of items that only they can see.
+It is a small API without a frontend: users sign up, log in and keep a list of items that only they can see.
 
 ```console
 SERVE_DOCS=true cargo run -p full-app
@@ -73,7 +73,7 @@ The connections use SQLite's write-ahead log, so queries reading the database do
 Handlers take it as `State<Database>` and pass `database.pool()` to their queries; the pool lends each query a connection and takes it back afterwards, so every worker thread shares it.
 
 The tables are created by `schema.sql` with `CREATE TABLE IF NOT EXISTS`, which suits an example.
-A real app that changes its tables over time keeps numbered migrations, as Alembic does for FastAPI; `sqlx` has them behind its `migrate` and `macros` features, and the `sqlx-cli` tool.
+A real app that changes its tables over time keeps numbered migrations; `sqlx` has them behind its `migrate` and `macros` features, and the `sqlx-cli` tool.
 
 For PostgreSQL, the `postgres` feature takes the place of `sqlite-bundled`, `PgPool` the place of `SqlitePool`, and the queries use `$1` where SQLite uses `?`.
 
@@ -86,7 +86,7 @@ One error type covers both, so `?` works on every call:
 {{#include ../../examples/full-app/src/error.rs}}
 ```
 
-`#[from]` makes `thiserror` write a `From` conversion for each variant, which is what `?` calls, as [Rust in a handler](learn/rust-in-a-handler.md) explains.
+`#[from]` makes `thiserror` write a `From` conversion for each variant, which is what `?` calls when it passes an error on.
 `IntoResponse` turns the error into the answer: an `HttpError` as it is, anything else logged with its cause and answered with a plain 500, so the client never sees a database's message.
 
 ## Who is asking
@@ -102,8 +102,8 @@ A route that needs a user takes the `CurrentUser` dependency, which looks the to
 An expired token matches no row, as does a token that was logged out, since logout deletes its row; both answer 401.
 Passwords are stored hashed with Argon2, through the pure-Rust [`argon2`](https://crates.io/crates/argon2) crate, and checked on the blocking thread pool, as [Threads and workers](deployment/server-workers.md#blocking-work) shows.
 
-FastAPI's template uses JWTs instead, tokens that carry the user and an expiry signed with a secret, so checking one needs no database.
-The price is that a JWT stays valid until it expires, so logging out cannot end it; a session table can, at the cost of one query per request.
+A session table is chosen over JWTs, tokens that carry the user and an expiry signed with a secret, which need no database to check.
+A JWT stays valid until it expires, so logging out cannot end it; a session table can, at the cost of one query per request.
 The token is stored as it is sent, so someone who can read the database can use a live session; storing a hash of it, such as SHA-256 from the `sha2` crate, closes that gap.
 
 ## A handler
@@ -137,5 +137,5 @@ The database is gone once its last connection closes, which is why the pool neve
 
 ## What it leaves out
 
-Next to FastAPI's template, the app has no frontend, no email for password recovery, no superuser or user administration, and no migrations.
+The app has no frontend, no email for password recovery, no superuser or user administration, and no migrations.
 The pages on [deployment](deployment/index.md) build it into a [Docker](deployment/docker.md) image and put it behind a gateway with [HTTPS](deployment/https.md).

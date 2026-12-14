@@ -13,10 +13,10 @@ use super::pattern::Pattern;
 use super::{Kind, UnknownFields, json_integer};
 use crate::validation::ErrorKind;
 
-// pydantic's tolerance for a float being a multiple of the divisor
+// the tolerance for a float being a multiple of the divisor
 const MULTIPLE_TOLERANCE: f64 = 1e-9;
 
-/// A limit or divisor of a numeric constraint, an integer or a float, as pydantic's `gt=` takes either.
+/// A limit or divisor of a numeric constraint, an integer or a float.
 ///
 /// It comes from any integer type up to 64 bits, `f32` or `f64`, so `0`, `-1` and `0.5` all
 /// convert into one.
@@ -72,7 +72,7 @@ impl Eq for Limit {}
 const WHOLE_FLOAT_RANGE: f64 = 18_446_744_073_709_551_616.0;
 
 impl Limit {
-    // like pydantic, a whole float such as `1.0` limits an integer as the integer it equals
+    // a whole float such as `1.0` limits an integer as the integer it equals
     fn as_integer(self) -> Option<i128> {
         match self.0 {
             LimitValue::Integer(integer) => Some(integer),
@@ -87,14 +87,14 @@ impl Limit {
     fn as_float(self) -> f64 {
         match self.0 {
             #[allow(clippy::cast_precision_loss)]
-            // pydantic compares a number to its limit as a float too
+            // a number is compared to its limit as a float too
             LimitValue::Integer(integer) => integer as f64,
             LimitValue::Float(float) => float,
         }
     }
 
     #[cfg(feature = "openapi")]
-    // as given, the way pydantic shows a limit in the docs
+    // as given, so the docs show the limit as it was written
     fn to_json(self) -> Value {
         match self.0 {
             LimitValue::Integer(integer) => json_integer(integer),
@@ -110,7 +110,7 @@ impl Limit {
     }
 }
 
-// pydantic's `Field` constraints, each applying to some kinds of schema only
+// the field constraints, each applying to some kinds of schema only
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Constraints {
     pub(super) greater_than: Option<Limit>,
@@ -181,7 +181,7 @@ impl ConstraintProblem {
 }
 
 impl Constraints {
-    // pydantic's order, stopping at the first that fails: le, lt, ge, then gt
+    // checked in this order, stopping at the first that fails: le, lt, ge, then gt
     fn bounds(&self) -> [Bound; 4] {
         [
             (
@@ -334,7 +334,7 @@ impl Constraints {
         Ok(())
     }
 
-    // like pydantic, a number's limits are floats, so `ge=2` reports `{"ge": 2.0}`
+    // a number's limits are floats, so `ge=2` reports `{"ge": 2.0}`
     pub(super) fn check_number(&self, number: f64) -> Result<(), Refusal> {
         if let Some(divisor) = self.multiple_of.map(Limit::as_float) {
             let nearest = (number / divisor).round() * divisor;
@@ -437,7 +437,7 @@ impl Constraints {
     }
 }
 
-// a list, set or map with fewer items than `min_length`, as pydantic reports it
+// a list, set or map with fewer items than `min_length`
 pub(super) fn too_short(collection: &'static str, minimum: usize, actual: usize) -> Refusal {
     Refusal::with_context(
         ErrorKind::TooShort,
@@ -445,7 +445,7 @@ pub(super) fn too_short(collection: &'static str, minimum: usize, actual: usize)
     )
 }
 
-// `actual` is None where pydantic stops counting once the limit is passed, as for sets and maps
+// `actual` is None where counting stops once the limit is passed, as for sets and maps
 pub(super) fn too_long(collection: &'static str, maximum: usize, actual: Option<usize>) -> Refusal {
     Refusal::with_context(
         ErrorKind::TooLong,
@@ -492,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn checks_an_integer_in_the_order_pydantic_does() {
+    fn checks_an_integer_against_le_lt_ge_then_gt() {
         let integer = Schema::integer()
             .greater_than(1)
             .greater_than_or_equal(2)
@@ -783,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    // as pydantic 2.14.2 answers; 2.12 checked a map's values first and reported its length
+    // the length outweighs the values' errors, so a map past its limit reports only that
     fn a_map_counts_the_values_that_pass_and_past_its_limit_reports_only_that() {
         let at_most_one = Schema::map(Schema::integer()).max_length(1);
         let at_least_three = Schema::map(Schema::integer()).min_length(3);

@@ -58,7 +58,7 @@ impl<T: ToSchema + DeserializeOwned + Send + 'static> FromRequest for Json<T> {
     }
 }
 
-// like FastAPI's `item: Item | None = None` an empty body is none, but a `null` one is validated against `T`
+// an empty body is none, but a `null` one is validated against `T`
 impl<T: ToSchema + DeserializeOwned + Send + 'static> OptionalFromRequest for Json<T> {
     type Rejection = ModelMismatch;
 

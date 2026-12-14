@@ -126,7 +126,7 @@ pub(crate) enum BodyPresence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BodyEncoding {
     Json(Option<Decoder>),
-    // fields read like FastAPI's `Form`, from an urlencoded or a multipart body
+    // form fields, from an urlencoded or a multipart body
     Form,
 }
 
@@ -145,7 +145,7 @@ impl BodyEncoding {
         )
     }
 
-    // FastAPI documents a form model holding files as urlencoded, which no client could send
+    // a form model holding files is multipart, the only form encoding that can carry a file
     #[cfg(feature = "openapi")]
     pub(crate) fn media_type(&self, schema: &Schema) -> &'static str {
         let has_files = || {
@@ -292,42 +292,42 @@ impl RouteDescription {
         self
     }
 
-    /// Gives the operation a summary in the docs, in place of the one made from its name, like FastAPI's `summary`.
+    /// Gives the operation a summary in the docs, in place of the one made from its name.
     #[must_use]
     pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
         self.docs.summary = Some(summary.into());
         self
     }
 
-    /// Gives the operation a description in the docs, in Markdown, like FastAPI's `description` or a handler's docstring.
+    /// Gives the operation a description in the docs, in Markdown.
     #[must_use]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.docs.description = Some(description.into());
         self
     }
 
-    /// Describes the route's own success, each [`ResponseDescription::success`], in place of `Successful Response`, like FastAPI's `response_description`.
+    /// Describes the route's own success, each [`ResponseDescription::success`], in place of `Successful Response`.
     #[must_use]
     pub fn with_response_description(mut self, description: impl Into<String>) -> Self {
         self.docs.response_description = Some(description.into());
         self
     }
 
-    /// Gives the operation this id in the docs, in place of the one made from its name, path and method, like FastAPI's `operation_id`.
+    /// Gives the operation this id in the docs, in place of the one made from its name, path and method.
     #[must_use]
     pub fn with_operation_id(mut self, operation_id: impl Into<String>) -> Self {
         self.docs.operation_id = Some(operation_id.into());
         self
     }
 
-    /// Marks the operation deprecated in the docs, like FastAPI's `deprecated=True`; it is still served.
+    /// Marks the operation deprecated in the docs; it is still served.
     #[must_use]
     pub fn deprecated(mut self) -> Self {
         self.docs.deprecated = true;
         self
     }
 
-    /// Leaves the route out of the docs while still serving it, like FastAPI's `include_in_schema=False`.
+    /// Leaves the route out of the docs while still serving it.
     #[must_use]
     pub fn excluded_from_schema(mut self) -> Self {
         self.docs.in_schema = false;
@@ -336,7 +336,7 @@ impl RouteDescription {
 
     /// Puts `prefix` in front of the path.
     ///
-    /// As in FastAPI, a prefix starts with `/` and does not end with one; any other prefix makes
+    /// A prefix starts with `/` and does not end with one; any other prefix makes
     /// adding the route fail with [`RouteError::InvalidPrefix`](crate::RouteError::InvalidPrefix).
     #[must_use]
     pub fn with_prefix(mut self, prefix: impl AsRef<str>) -> Self {
@@ -356,7 +356,7 @@ impl RouteDescription {
         self
     }
 
-    /// Refuses a query parameter that nothing the route reads declares, each with `extra_forbidden`, like a query model with pydantic's `extra="forbid"`.
+    /// Refuses a query parameter that nothing the route reads declares, each with `extra_forbidden`.
     ///
     /// Declared by the route or any of its dependencies, it holds for the whole route: a query
     /// parameter is known when the route, a dependency or an API key read from the query declares
@@ -447,7 +447,7 @@ impl RouteDescription {
         self
     }
 
-    /// Lists the route's success at `status`, like FastAPI's `status_code`: the responses listed at 200 so far move to it.
+    /// Lists the route's success at `status`: the responses listed at 200 so far move to it.
     ///
     /// When none was listed, the docs get the route's [success](ResponseDescription::success) at `status` in place of the
     /// default 200, without a body when `status` is sent without one, such as 204.
@@ -477,7 +477,7 @@ impl RouteDescription {
         self
     }
 
-    /// Lists a security scheme the route requires; as in FastAPI, a scheme added twice is listed once.
+    /// Lists a security scheme the route requires; a scheme added twice is listed once.
     #[must_use]
     pub fn security(mut self, scheme: SecuritySchemeDescription) -> Self {
         if !self.security.contains(&scheme) {
@@ -486,7 +486,7 @@ impl RouteDescription {
         self
     }
 
-    /// Adds OAuth2 scopes the route requires, listed in the docs beside each OAuth2 and OpenID Connect scheme of the route, like the `scopes` of FastAPI's `Security`.
+    /// Adds OAuth2 scopes the route requires, listed in the docs beside each OAuth2 and OpenID Connect scheme of the route.
     ///
     /// A scope already required is not added again.
     ///
@@ -538,7 +538,7 @@ impl RouteDescription {
         self.add_dependencies([describe], Placed::Last)
     }
 
-    /// Declares what dependencies read, each a group of its own, in order ahead of everything declared so far, like the dependencies of a FastAPI router.
+    /// Declares what dependencies read, each a group of its own, in order ahead of everything declared so far, as a router's dependencies are.
     ///
     /// Their parameters and schemes come first in the docs, in the order given; their responses
     /// come after the route's, in the same order.
@@ -670,7 +670,7 @@ pub enum ParameterLocation {
 }
 
 impl ParameterLocation {
-    // FastAPI reports errors and lists parameters by location in this order, whatever the declaration order
+    // errors are reported and parameters listed by location in this order, whatever the declaration order
     pub(crate) fn rank(self) -> u8 {
         match self {
             Self::Path => 0,

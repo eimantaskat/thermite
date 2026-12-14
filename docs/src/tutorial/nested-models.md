@@ -8,7 +8,7 @@ A field of a model can be a list, or another model, at any depth:
 {{#include ../../../docs_src/src/bin/nested_models.rs:models}}
 ```
 
-- `tags: Vec<String>` is a list of strings, `list[str]` in Python; `#[model(default)]` makes it `[]` when it is left out.
+- `tags: Vec<String>` is a list of strings; `#[model(default)]` makes it `[]` when it is left out.
 - `image: Option<Image>` is another model, which may be left out.
 - `items: Vec<Item>` is a list of models.
 
@@ -106,7 +106,7 @@ The three routes are listed in `app()`, and `main` is the same as in [First step
 
 ## Other types in a model
 
-Sets (`HashSet`), maps (`HashMap`, Pydantic's `dict[str, float]`), dates and UUIDs can be fields too, as [Extra data types](extra-data-types.md) shows, and so can an enum, as [Path parameters](path-params.md#predefined-values) shows.
+Sets (`HashSet`), maps (`HashMap`), dates and UUIDs can be fields too, as [Extra data types](extra-data-types.md) shows, and so can an enum, as [Path parameters](path-params.md#predefined-values) shows.
 A type with no schema, such as a tuple, doesn't compile: the compiler names the type and says it "has no schema, so it cannot be validated or documented".
 
 `thermite::Value`, any JSON value, is accepted anywhere and documented as such.

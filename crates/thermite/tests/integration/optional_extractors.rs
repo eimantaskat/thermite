@@ -209,7 +209,7 @@ async fn a_nullable_field_with_a_default_takes_it_only_when_missing() -> TestRes
 }
 
 #[tokio::test]
-async fn documents_a_nullable_field_with_a_default_like_pydantic() -> TestResult {
+async fn documents_a_nullable_field_with_a_default() -> TestResult {
     let app = App::new().post("/search", search)?.get("/items", list)?;
     let client = TestClient::start(with_docs(app)).await?;
 

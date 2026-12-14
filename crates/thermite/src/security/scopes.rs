@@ -7,7 +7,7 @@ use thermite_core::{Arguments, Request};
 use crate::extract::FromRequest;
 use crate::requirements::Requirements;
 
-/// The OAuth2 scopes the route requires, like FastAPI's `SecurityScopes`, for a dependency to check the token against.
+/// The OAuth2 scopes the route requires, for a dependency to check the token against.
 ///
 /// A route requires scopes with `scopes(...)` in its attribute, or with
 /// [`Handler::scopes`](crate::Handler::scopes) and [`Router::scopes`](crate::Router::scopes);
@@ -56,7 +56,7 @@ impl SecurityScopes {
         &self.0
     }
 
-    /// The scopes separated by spaces, FastAPI's `scope_str`, as a `WWW-Authenticate` challenge names them in `scope="..."`.
+    /// The scopes separated by spaces, as a `WWW-Authenticate` challenge names them in `scope="..."`.
     #[must_use]
     pub fn scope_string(&self) -> String {
         self.0.join(" ")

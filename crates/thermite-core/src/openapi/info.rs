@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::schema::{JsonSchema, entries};
 
-/// Who to contact about the API, the `contact` of FastAPI's `FastAPI(...)`.
+/// Who to contact about the API, listed as the document's `contact`.
 ///
 /// ```
 /// use thermite_core::Contact;
@@ -57,7 +57,7 @@ impl Contact {
     }
 }
 
-/// The API's license, the `license_info` of FastAPI's `FastAPI(...)`.
+/// The API's license, listed as the document's `license`.
 ///
 /// OpenAPI lets a license name an SPDX identifier or a URL, not both, so each has a constructor of its own.
 ///
@@ -122,7 +122,7 @@ impl License {
     }
 }
 
-/// A tag the docs describe, one of the `openapi_tags` of FastAPI's `FastAPI(...)`.
+/// A tag the docs describe, one entry of the document's `tags`.
 ///
 /// The docs list the tags in the order the app adds them, and show the operations of each tag
 /// under its description.
@@ -232,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_only_the_contact_details_given_in_fastapis_order() {
+    fn writes_only_the_contact_details_given_in_a_fixed_order() {
         let full = Contact::new()
             .email("dp@x-force.example.com")
             .url("http://x-force.example.com/contact/")

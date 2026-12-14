@@ -11,12 +11,12 @@ use crate::response::IntoResponse;
 pub use password_form::{OAuth2PasswordRequestForm, OAuth2PasswordRequestFormStrict};
 pub use scopes::SecurityScopes;
 
-/// A way a request proves who sent it, like FastAPI's security classes; usually derived with [`#[derive(SecurityScheme)]`](derive@crate::SecurityScheme).
+/// A way a request proves who sent it; usually derived with [`#[derive(SecurityScheme)]`](derive@crate::SecurityScheme).
 ///
 /// The derive implements it, with [`FromRequest`](crate::FromRequest) and
 /// [`OptionalFromRequest`](crate::OptionalFromRequest), on a newtype
 /// holding the credentials. A handler taking the newtype answers 401 without them; one taking
-/// `Option` of it gets `None`, like FastAPI's `auto_error=False`, while credentials that are
+/// `Option` of it gets `None`, while credentials that are
 /// there but invalid still answer 401.
 pub trait SecurityScheme: Sized + Send {
     /// The scheme as the docs show it.
@@ -34,7 +34,7 @@ pub trait SecurityScheme: Sized + Send {
     ///
     /// # Errors
     ///
-    /// Returns [`NotAuthenticated`], FastAPI's 401, when there are none or they are invalid.
+    /// Returns [`NotAuthenticated`], a 401, when there are none or they are invalid.
     fn require(request: &Request) -> Result<Self, NotAuthenticated> {
         match Self::authenticate(request) {
             Ok(Some(credentials)) => Ok(credentials),
@@ -43,7 +43,7 @@ pub trait SecurityScheme: Sized + Send {
     }
 }
 
-/// FastAPI's 401 for missing credentials, which unlike FastAPI the docs list.
+/// The 401 for missing credentials, which the docs list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotAuthenticated(HttpError);
 

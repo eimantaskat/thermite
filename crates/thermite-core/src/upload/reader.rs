@@ -12,7 +12,7 @@ use super::Content;
 // read from a file on disk in pieces this large, each on a blocking thread
 const READ_SIZE: usize = 64 * 1024;
 
-/// Reads an [`UploadedFile`](crate::UploadedFile) from its start, with a position of its own, like FastAPI's `await file.read(size)` and `await file.seek(offset)`.
+/// Reads an [`UploadedFile`](crate::UploadedFile) from its start, with a position of its own, to read a piece at a time or seek.
 ///
 /// It implements tokio's `AsyncRead` and `AsyncSeek`, so `AsyncReadExt` and `AsyncSeekExt`
 /// read and seek it, and `tokio::io::copy` writes it elsewhere. A position past the end reads

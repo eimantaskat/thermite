@@ -660,7 +660,7 @@ async fn routes_come_before_a_mount_at_the_root() -> TestResult {
     assert_eq!(posted.text()?, "posted");
     assert_eq!(file.text()?, "Hello, world!");
     assert_eq!(home.text()?, "<h1>Home</h1>");
-    // the mount matches every path, so it answers where the route's 405 would, as in Starlette
+    // the mount matches every path, so it answers where the route's 405 would
     assert_eq!(wrong_method.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(header(&wrong_method, ALLOW), "GET, HEAD");
     assert_eq!(docs.status(), StatusCode::OK);
@@ -1040,7 +1040,7 @@ mod unix {
     }
 
     #[tokio::test]
-    async fn answers_500_for_a_symlink_loop_as_starlette_does() -> TestResult {
+    async fn answers_500_for_a_symlink_loop() -> TestResult {
         let site = Site::new()?;
         symlink(site.public().join("loop"), site.public().join("loop"))?;
         let client = client(site.files()).await?;

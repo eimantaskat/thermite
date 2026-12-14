@@ -4,7 +4,7 @@ use super::{escape_html, under};
 /// Where the page Swagger UI's OAuth2 login returns to is served, under Swagger UI's path.
 pub(super) const OAUTH2_REDIRECT_PAGE: &str = "oauth2-redirect";
 
-// FastAPI's Swagger UI page, with the files served beside it and the settings in a script of its own
+// the Swagger UI page, with the files served beside it and the settings in a script of its own
 pub(super) fn page(title: &str, openapi_url: &str, page_url: &str) -> String {
     format!(
         r#"<!DOCTYPE html>

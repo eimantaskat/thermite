@@ -15,7 +15,7 @@ pub(crate) struct AcceptKey(HeaderValue);
 // headers of the handshake itself or of the connection it upgrades, besides every Sec-WebSocket-*
 const OWNED_BY_THE_HANDSHAKE: [&str; 2] = ["keep-alive", "proxy-connection"];
 
-/// How a handler accepts a WebSocket: the subprotocol it picks and the headers its 101 sends, like the arguments of Starlette's `accept`.
+/// How a handler accepts a WebSocket: the subprotocol it picks and the headers its 101 sends.
 ///
 /// ```
 /// use http::HeaderValue;

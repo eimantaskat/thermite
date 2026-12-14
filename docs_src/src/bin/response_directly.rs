@@ -64,13 +64,12 @@ async fn create_cookie() -> Response {
 // ANCHOR_END: cookies
 
 // ANCHOR: redirect
-#[get("/typer")]
-async fn redirect_typer() -> (StatusCode, Response) {
+#[get("/elsewhere")]
+async fn redirect_elsewhere() -> (StatusCode, Response) {
     let mut response = Response::new(Body::empty());
-    response.headers_mut().insert(
-        LOCATION,
-        HeaderValue::from_static("https://typer.tiangolo.com"),
-    );
+    response
+        .headers_mut()
+        .insert(LOCATION, HeaderValue::from_static("https://example.com/"));
     (StatusCode::TEMPORARY_REDIRECT, response)
 }
 // ANCHOR_END: redirect
@@ -81,7 +80,7 @@ fn app() -> Result<App, RouteError> {
         get_headers,
         get_legacy_data,
         create_cookie,
-        redirect_typer
+        redirect_elsewhere
     ])
 }
 // ANCHOR_END: app
@@ -148,10 +147,14 @@ mod shown_tests {
     async fn redirects_with_the_status_of_the_pair() -> Result<(), Box<dyn Error>> {
         let client = TestClient::start(app()?).await?;
 
-        let response = client.get("/typer").follow_redirects(false).send().await?;
+        let response = client
+            .get("/elsewhere")
+            .follow_redirects(false)
+            .send()
+            .await?;
 
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(response.headers()[LOCATION], "https://typer.tiangolo.com");
+        assert_eq!(response.headers()[LOCATION], "https://example.com/");
         assert!(response.body().is_empty());
         client.stop().await;
         Ok(())

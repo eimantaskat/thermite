@@ -6,10 +6,10 @@ use thermite_core::{HttpError, Response, attach_error};
 
 use crate::response::{IntoResponse, internal_server_error};
 
-/// Any error, for a handler that answers every failure with a 500, like an exception FastAPI does not handle.
+/// Any error, for a handler that answers every failure with a 500.
 ///
 /// `?` turns any error into it. An [`HttpError`](crate::HttpError) inside keeps its own status
-/// and detail, as a raised `HTTPException` does, and an exception handler for the error's type
+/// and detail, as when the handler returns it directly, and an exception handler for the error's type
 /// can replace the 500.
 // like anyhow::Error, it does not implement std's Error itself, so that `?` converts any error into it
 pub struct Error(Arc<dyn StdError + Send + Sync>);
@@ -32,7 +32,7 @@ impl fmt::Display for Error {
     }
 }
 
-// an HttpError keeps its own status and detail, as a raised HTTPException does
+// an HttpError keeps its own status and detail, as when it is returned directly
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         if let Some(error) = self.0.downcast_ref::<HttpError>() {

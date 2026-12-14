@@ -87,7 +87,7 @@ impl TestResponse {
     }
 }
 
-/// A response to a test request whose body is read as it is produced, like httpx's `client.stream`, so an endless one can be tested.
+/// A response to a test request whose body is read as it is produced, so an endless one can be tested.
 ///
 /// The response's background tasks run once its body has ended.
 #[derive(Debug)]

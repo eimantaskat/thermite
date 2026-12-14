@@ -11,12 +11,12 @@ use crate::connection::{scheme, url_with};
 use crate::handler::{Request, Response};
 use crate::response::Redirect;
 
-/// Starlette's `HTTPSRedirectMiddleware`, for the hosts it is given: redirects every `http` request to `https`, and every `ws` handshake to `wss`, with a `307`.
+/// For the hosts it is given, redirects every `http` request to `https`, and every `ws` handshake to `wss`, with a `307`.
 ///
 /// The redirect is built from the `Host` header, so the middleware takes the same host patterns
 /// as [`TrustedHostMiddleware`](crate::TrustedHostMiddleware) and answers a plain request for
-/// any other host, or with no `Host` header, with a 400 `Invalid host header`, where Starlette
-/// would redirect it to whatever host it names. `*` allows any host, so the redirect may then
+/// any other host, or with no `Host` header, with a 400 `Invalid host header`, so a request
+/// can't send the client to a host it names. `*` allows any host, so the redirect may then
 /// lead wherever the client's `Host` says. A
 /// request already over `https` passes whatever its host. The port is dropped when it is 80 or
 /// 443. Behind a proxy that ends TLS, the server sees plain HTTP, so it needs the proxy among

@@ -11,11 +11,11 @@ pub(crate) use file::send_file;
 use file::with_pending_status;
 pub use text::{Html, PlainText};
 
-// on returned data only, whose status a route's `status` replaces as FastAPI's `status_code` does
+// on returned data only, whose status a route's `status` replaces
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DefaultStatus;
 
-// on what the `Err` of a returned Result answers, which FastAPI's raise stands for
+// on what the `Err` of a returned Result answers
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReturnedError;
 
@@ -62,7 +62,7 @@ impl IntoResponse for Infallible {
     }
 }
 
-// a redirect brings its own status, as a RedirectResponse returned in FastAPI does
+// a redirect brings its own status
 impl IntoResponse for Redirect {
     fn into_response(self) -> Response {
         Redirect::into_response(self)
@@ -179,7 +179,7 @@ pub(crate) fn with_content_type(mut response: Response, content_type: &'static s
     response
 }
 
-// the body Starlette sends when an app fails
+// the body sent when the app fails
 pub(crate) fn internal_server_error() -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
 }

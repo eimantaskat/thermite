@@ -9,9 +9,8 @@ use crate::response::IntoResponse;
 /// An extractor a handler can take as `Option`, which is `None` when the request leaves out what it reads.
 ///
 /// Only a value that is absent is `None`: one that is sent but malformed or invalid is refused as
-/// it is without `Option`. [`Json`](crate::Json) is `None` for an empty body, like FastAPI's
-/// `item: Item | None = None`; a security scheme for a request without credentials, like
-/// `auto_error=False`; [`Extension`](crate::Extension) when no middleware put the value there.
+/// it is without `Option`. [`Json`](crate::Json) is `None` for an empty body; a security
+/// scheme for a request without credentials; [`Extension`](crate::Extension) when no middleware put the value there.
 /// An `Option` of an extractor without an implementation, such as `Query` or `Depends`, whose
 /// values have nothing absent to stand for, doesn't compile.
 ///

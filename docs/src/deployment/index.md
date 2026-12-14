@@ -1,11 +1,10 @@
 # Deployment
 
-A FastAPI app is deployed as Python source together with its interpreter, its packages and uvicorn.
 A Thermite app compiles to one executable with the server inside it, so deploying it means building that file and running it somewhere.
 
 The pages in this part follow the [complete app](../full-app.md) in `examples/full-app`, which is built and tested with the rest of the workspace:
 
-- [Threads and workers](server-workers.md): how one process uses every core, in place of uvicorn's `--workers`
+- [Threads and workers](server-workers.md): how one process uses every core
 - [Docker](docker.md): a small image built in two stages
 - [HTTPS](https.md): a gateway in front that holds the certificate, reaching the app through a port or, [on the same machine](https.md#a-gateway-on-the-same-machine), a Unix socket
 
@@ -33,7 +32,6 @@ opt-level = 3
 ## Settings from the environment
 
 A deployed app reads its settings, such as the database's address or the address to listen on, from environment variables.
-FastAPI apps usually do this with pydantic-settings.
 Thermite has no settings helper, and a function reading `std::env::var` is enough:
 
 ```rust

@@ -1,7 +1,7 @@
 # Request files
 
 A form with a file input sends a `multipart/form-data` body.
-An `UploadFile` field in a `Form` model reads a file from it, as FastAPI's `UploadFile` does.
+An `UploadFile` field in a `Form` model reads a file from it.
 Multipart forms need Thermite's `multipart` feature, which builds the multer crate, so this page's app turns it on; without it `UploadFile` doesn't exist, as [Cargo features](../advanced/features.md) explains:
 
 ```toml
@@ -43,7 +43,7 @@ and list the body under `multipart/form-data`:
 }
 ```
 
-FastAPI lists a form model with files under `application/x-www-form-urlencoded`, which no client could send a file in.
+A form model with files is listed under `multipart/form-data`, the only form encoding that can carry a file.
 
 ## Text fields, many files, and no file
 
@@ -100,12 +100,12 @@ The route attribute checks it when the app is built: a timeout of zero or longer
 ## Large files
 
 A multipart form is read as it arrives, part by part, and each file is checked against its limit as its bytes come in, so one past it is refused before the rest of it is kept.
-A form's files hold at most 1 MiB in memory, all of them together; a file that would go past it is written to a temporary file instead, as Starlette's `SpooledTemporaryFile` does.
+A form's files hold at most 1 MiB in memory, all of them together; a file that would go past it is written to a temporary file instead, so a form of many files is bounded in memory as a whole.
 Text fields are bounded as in an urlencoded form, by the field count and size limits, so the order a client sends the parts in doesn't change how the form is read.
 The form is read whole before the handler runs, so by then every file is there, in memory or on disk.
 
 `in_memory()` gives a file's bytes while they are in memory, and `None` once they are on disk.
-`bytes().await` reads the whole file wherever it is, like FastAPI's `await file.read()`; for a large file, `reader()` reads it a piece at a time instead, keeping only one piece in memory:
+`bytes().await` reads the whole file wherever it is; for a large file, `reader()` reads it a piece at a time instead, keeping only one piece in memory:
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_files.rs:read}}
@@ -128,7 +128,6 @@ Three settings bound what the files may take:
 
 The form's body never reaches a [middleware](../advanced/middleware.md) whole: a multipart form for a route with a form body is handed to the router as it arrives, so the middleware sees `request.body()` empty, and the 413, 408 or 400 of a form past its limits comes back through it from the router.
 
-FastAPI also takes `bytes` for a file's content; here it is `UploadFile::bytes`.
 
 ## Testing it
 

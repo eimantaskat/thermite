@@ -246,7 +246,7 @@ fn read_whole_body(
             ..ReadBody::default()
         });
     }
-    // like FastAPI, a body that is not JSON fails on its own, before any parameter is checked
+    // a body that is not JSON fails on its own, before any parameter is checked
     let input = parse_json(body)
         .map_err(|error| BodyRejection::Invalid(vec![json_invalid(body, &error, limits)]))?;
     Ok(ReadBody {
@@ -337,7 +337,7 @@ pub(super) fn extract_arguments(
 
 type ParameterValue = (ParameterLocation, Arc<str>, Value);
 
-// the values and errors of a request's inputs, in the order FastAPI reports them
+// the values and errors of a request's inputs, in the order they are reported
 #[derive(Default)]
 struct Collected {
     values: Vec<ParameterValue>,
@@ -578,7 +578,7 @@ fn json_invalid(body: &[u8], error: &serde_json::Error, limits: &InputLimits) ->
     let message = cut_duplicate_key(message, |key| {
         cut_to(key, limits.error_location_size_limit())
     });
-    // at the end of the input serde_json points at the last byte, Python just past it
+    // at the end of the input serde_json points at the last byte, the offset just past it
     let position = if error.classify() == Category::Eof {
         body.len()
     } else {
@@ -589,7 +589,7 @@ fn json_invalid(body: &[u8], error: &serde_json::Error, limits: &InputLimits) ->
         .with_context(json!({ "error": message }))
 }
 
-// serde_json reports a line and a 1-based column, FastAPI an offset from the start
+// serde_json reports a line and a 1-based column, the 422 an offset from the start
 fn byte_offset(body: &[u8], line: usize, column: usize) -> usize {
     let line_start: usize = body
         .split(|&byte| byte == b'\n')
@@ -1158,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_form_value_is_missing_like_fastapi() {
+    fn an_empty_form_value_is_missing() {
         let required = with_form([
             Field::new("name", Schema::string()),
             Field::new("count", Schema::integer()),
@@ -1279,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn a_form_forbidding_unknown_fields_refuses_each_as_fastapi_does() {
+    fn a_form_forbidding_unknown_fields_refuses_each() {
         let description = RouteDescription::new(Method::POST, "/login").form_body(
             Schema::object([Field::new("name", Schema::string())])
                 .unknown_fields(UnknownFields::Forbid),
@@ -1448,7 +1448,7 @@ mod tests {
 
     #[cfg(feature = "multipart")]
     #[test]
-    fn a_file_without_a_filename_is_missing_to_a_field_of_files_like_fastapi() {
+    fn a_file_without_a_filename_is_missing_to_a_field_of_files() {
         let request = multipart(&[
             (r#"name="title""#, b"t"),
             (r#"name="file"; filename="""#, b""),
@@ -1548,7 +1548,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_body_cut_short_at_its_end_like_python() {
+    fn reports_a_body_cut_short_just_past_its_end() {
         let description = with_body(Schema::integer());
 
         let cut = extract(
@@ -2005,7 +2005,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_query_parameters_nothing_declares_as_fastapi_does() {
+    fn refuses_query_parameters_nothing_declares() {
         let description = RouteDescription::new(Method::GET, "/items")
             .parameter(Parameter::query("limit", Schema::integer()).with_default(10))
             .parameter(Parameter::query("tag", Schema::array(Schema::string())).optional())

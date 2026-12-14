@@ -193,7 +193,7 @@ async fn an_exception_after_accepting_closes_with_its_code_over_the_wire() -> Te
 }
 
 #[tokio::test]
-async fn an_exception_before_accepting_answers_an_empty_403_like_uvicorn() -> TestResult {
+async fn an_exception_before_accepting_answers_the_handshake_an_empty_403() -> TestResult {
     let returns =
         |_: Request, _: Arguments, _: WebSocket| async { Err::<(), _>(policy_violation()) };
     let drops_the_socket_first = |_: Request, _: Arguments, socket: WebSocket| async move {

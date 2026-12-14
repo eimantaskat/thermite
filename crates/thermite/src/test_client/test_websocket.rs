@@ -10,7 +10,7 @@ use thermite_core::{
 use super::test_request::{TestRequest, TestRequestError};
 use super::test_response::TestResponse;
 
-// the sample key of RFC 6455, since Starlette's `testserver==` is not 16 bytes of base64
+// the sample key of RFC 6455, a valid 16 bytes of base64
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
 /// Why a test WebSocket did not connect.
@@ -20,7 +20,7 @@ pub enum TestWebSocketError {
     /// The handshake request is invalid.
     #[error(transparent)]
     Request(#[from] TestRequestError),
-    /// The app denied the handshake with this response, like Starlette's `WebSocketDenialResponse`.
+    /// The app denied the handshake with this response.
     #[error("the handshake was answered with {}", .0.status())]
     Denied(Box<TestResponse>),
 }

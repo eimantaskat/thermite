@@ -8,7 +8,7 @@ Query parameters, the `key=value` pairs after the `?` in a URL, are declared the
 {{#include ../../../docs_src/src/bin/query_params.rs:paging}}
 ```
 
-`#[model(default = 0)]` gives the field a default, as `skip: int = 0` does in FastAPI.
+`#[model(default = 0)]` gives the field a default.
 So [http://127.0.0.1:8000/items](http://127.0.0.1:8000/items) answers:
 
 ```json
@@ -18,7 +18,7 @@ So [http://127.0.0.1:8000/items](http://127.0.0.1:8000/items) answers:
 and `/items?skip=20` answers `{"skip":20,"limit":10}`.
 
 `Paging` derives both `Deserialize`, to be read from the request, and `Serialize`, to be sent back as JSON.
-In FastAPI one Pydantic model does both; in Rust each direction is its own trait, and a type implements only the ones it needs.
+Each direction is its own trait, and a type implements only the ones it needs.
 
 `cargo run -p docs_src --bin query_params` runs this page's app.
 
@@ -30,9 +30,9 @@ A field of type `Option<String>` may be left out:
 {{#include ../../../docs_src/src/bin/query_params.rs:optional}}
 ```
 
-`Option<T>` is Rust's `T | None`: a value is either `Some(value)` or `None`.
+`Option<T>` is a value that may be missing: either `Some(value)` or `None`.
 Rust has no `null`, so the type says whether a value can be missing, and the compiler makes the handler deal with `None` before using it.
-A query parameter can't be `null`, so `#[model(default = 5)]` on an `Option<i64>` field, Pydantic's `x: int | None = 5`, acts as a plain default here: a missing parameter is `Some(5)`, and the field is never `None`, as in FastAPI.
+A query parameter can't be `null`, so `#[model(default = 5)]` on an `Option<i64>` field acts as a plain default here: a missing parameter is `Some(5)`, and the field is never `None`.
 
 This handler reads `item_id` from the path and `q` and `short` from the query, each from the struct it belongs to.
 `/items/foo` answers:
@@ -54,7 +54,8 @@ and `/items/foo?q=bar&short=true` answers:
 ## Booleans and numbers
 
 A `bool` is read from `true` or `1`, and from `false` or `0`.
-Anything else is a 422 with `"type": "bool_parsing"`, including `True`, `yes` and `on`, which FastAPI also reads ([differences](../learn/differences.md#strict-input)).
+Anything else is a 422 with `"type": "bool_parsing"`, including `True`, `yes` and `on`: a value is read only in the form its type is written in, so a misspelt word is never taken for a boolean; an HTML checkbox sends `on` unless it is given `value="true"`.
+Numbers are read with JSON's grammar, so `+4`, `04` and ` 4` answer 422 too.
 
 A number is read as JSON writes it: `?limit=10` and `?price=2.5e1` work, while `+10`, `010`, ` 10` and, for an integer, `10.0` answer 422.
 
@@ -75,18 +76,18 @@ A field with neither a default nor `Option` is required:
 ## Lists
 
 A `Vec<String>` field reads every value of a repeated parameter, and `#[model(default)]` makes it `[]` when there is none.
-A field of one value sent twice, `/search?needy=x&needy=y`, answers 422 with `"type": "multiple_values"` and both values as its `input`, where FastAPI takes the last one ([differences](../learn/differences.md#values-given-twice)).
+A field of one value sent twice, `/search?needy=x&needy=y`, answers 422 with `"type": "multiple_values"` and both values as its `input`: picking one would hide a client's mistake, and two parts of a stack picking differently could slip a value past a check.
 `/search?needy=x&tags=a&tags=b` answers:
 
 ```json
 {"needy":"x","tags":["a","b"]}
 ```
 
-A `Vec` is a growable list, like Python's `list`, holding values of one type.
+A `Vec` is a growable list holding values of one type.
 
 ## Unknown parameters
 
-`Paging` has `#[serde(deny_unknown_fields)]`, which refuses a query parameter that nothing on the route declares, as a FastAPI query model with `extra="forbid"` does.
+`Paging` has `#[serde(deny_unknown_fields)]`, which refuses a query parameter that nothing on the route declares, so a misspelt parameter is reported rather than dropped.
 `/items?skip=20&limt=5` answers 422, one error for each such parameter after the errors of the declared ones:
 
 ```json
@@ -94,7 +95,7 @@ A `Vec` is a growable list, like Python's `list`, holding values of one type.
 ```
 
 A parameter is known when any query model the route reads declares it, a dependency's included, or when a security scheme reads an API key under that name.
-With `#[model(unknown_fields = "ignore")]` on every query model of a route, unknown parameters are dropped, FastAPI's default.
+With `#[model(unknown_fields = "ignore")]` on every query model of a route, unknown parameters are dropped.
 
 ## The app
 

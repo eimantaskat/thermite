@@ -9,7 +9,7 @@ use crate::handler::Response;
 use crate::response::{attach_error, json_response};
 use crate::schema::{Field, Schema};
 
-/// An error answered to the client, like FastAPI's `HTTPException`.
+/// An error answered to the client with a status and a detail.
 ///
 /// It answers `{"detail": ...}` with its status and headers.
 ///

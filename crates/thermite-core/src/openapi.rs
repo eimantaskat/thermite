@@ -207,7 +207,7 @@ impl OpenApi {
         self
     }
 
-    /// Describes a tag, listed in the docs after those added before it, like an entry of FastAPI's `openapi_tags`.
+    /// Describes a tag, listed in the docs after those added before it.
     ///
     /// A tag added again under the same name replaces the first, keeping its place.
     #[must_use]
@@ -230,14 +230,14 @@ impl OpenApi {
         self
     }
 
-    /// Lists `server` in the docs after those added before it, like an entry of FastAPI's `servers`.
+    /// Lists `server` in the docs after those added before it.
     #[must_use]
     pub fn server(mut self, server: ApiServer) -> Self {
         self.servers.push(server);
         self
     }
 
-    /// Leaves the [root path](crate::Server::with_root_path) out of the servers the docs list, like FastAPI's `root_path_in_servers=False`.
+    /// Leaves the [root path](crate::Server::with_root_path) out of the servers the docs list.
     ///
     /// By default a request with a root path gets a document listing it first among the servers,
     /// so Swagger UI sends its requests through the proxy.

@@ -18,7 +18,7 @@ The routes are written without the prefix, as if the app were served at the root
 ```
 
 The app still has to know the prefix, since the links it hands out have to go through the gateway.
-`Server::with_root_path` tells it, like uvicorn's `--root-path`, which FastAPI now recommends over `FastAPI(root_path=...)`:
+`Server::with_root_path` tells it; the prefix is the server's setting, since it describes how the server is reached, not what the app does:
 
 ```rust
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:main}}
@@ -30,7 +30,8 @@ With it, a request for `/app` answers:
 {"message":"Hello World","root_path":"/api/v1"}
 ```
 
-`RequestInfo::root_path` is FastAPI's `request.scope["root_path"]`.
+`RequestInfo::root_path` gives the prefix to a handler.
+A route never matches with the prefix in front: the gateway strips it, so the app sees each path once, in one form.
 The prefix also goes in front of the URLs the app writes:
 
 - `base_url` and `url_for` on [`RequestInfo`](using-request-directly.md) give `http://example.com/api/v1/...`.
@@ -46,7 +47,7 @@ In nginx, `proxy_pass http://app:8000/;` with a `/` after the address strips the
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:servers}}
 ```
 
-`App::server` adds an entry to the document's `servers`, FastAPI's `servers=[...]`, and Swagger UI offers each in a menu above the routes; like the document, it needs the `openapi` feature.
+`App::server` adds an entry to the document's `servers`, and Swagger UI offers each in a menu above the routes; like the document, it needs the `openapi` feature.
 Swagger UI's `Content-Security-Policy` lets "Try it out" reach each server's origin, here `https://stag.example.com` and `https://prod.example.com`, and no other.
 A server whose host holds a `{variable}`, such as `https://{region}.example.com`, is valid OpenAPI and is listed, but its origin is only known once filled in, so it is left out of the policy and "Try it out" can't reach it.
 Any other whole URL must be plain `http` or `https`: one with a user name, a percent-encoded host or a non-ASCII host, which has to be written in punycode, stops the app starting with `OpenApiError::UnreachableUrl`, naming the URL and why.
@@ -61,8 +62,8 @@ Anyone can send those headers, so the server believes them only from the gateway
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:client}}
 ```
 
-`with_trusted_proxies(TrustedProxies::new([...])?)` in `main` above takes addresses such as `127.0.0.1` and networks such as `10.0.0.0/8`, like uvicorn's `--forwarded-allow-ips`, and `TrustedProxies::any()` trusts every peer, for a server only the gateway can reach.
-A request from one of them gets its client and scheme from the headers, read as uvicorn reads them:
+`with_trusted_proxies(TrustedProxies::new([...])?)` in `main` above takes addresses such as `127.0.0.1` and networks such as `10.0.0.0/8`, and `TrustedProxies::any()` trusts every peer, for a server only the gateway can reach.
+A request from one of them gets its client and scheme from the headers:
 
 - `X-Forwarded-For` lists every proxy a request went through, each appending the address it heard from, so the server walks it from the right and takes the first address that isn't a trusted proxy.
 - `X-Forwarded-Proto` sets the scheme when it is `http`, `https`, `ws` or `wss`.
@@ -73,7 +74,7 @@ With `X-Forwarded-For: 203.0.113.7` and `X-Forwarded-Proto: https` from the gate
 {"client":"203.0.113.7","scheme":"https","url":"https://example.com/api/v1/client"}
 ```
 
-Uvicorn trusts `127.0.0.1` and `::1` by default; Thermite trusts no one until told, so an app reachable without the gateway can't be fooled by the headers.
+No proxy is trusted until listed, not even `127.0.0.1`, so an app reachable without the gateway can't be fooled by the headers.
 A gateway reaching the app through a [Unix socket](server-settings.md#a-unix-socket) has no address to list, so `TrustedProxies::with_unix_socket()` trusts it, on Unix systems; `TrustedProxies::any()` doesn't, and serving on a socket with only addresses trusted fails when the server starts.
 
 ## HTTPS
@@ -103,5 +104,5 @@ The standard `Forwarded` header, and server variables in a `servers` entry, are 
 {{#include ../../../docs_src/src/bin/behind_a_proxy.rs:test}}
 ```
 
-`TestClient::with_root_path` sends each request as if through a gateway that stripped the prefix, like FastAPI's `TestClient(app, root_path=...)`.
+`TestClient::with_root_path` sends each request as if through a gateway that stripped the prefix.
 The forwarded headers are read by the server, not the app, so the second test starts a server on a free port and sends a real request, as the gateway would.

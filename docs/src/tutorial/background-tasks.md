@@ -2,7 +2,6 @@
 
 A background task runs after the response is sent, so the client doesn't wait for it.
 Sending an email after a sign-up is the usual example.
-This is FastAPI's `BackgroundTasks`.
 
 This page's app keeps the notifications it sends in a list, so you can see them arrive:
 
@@ -35,9 +34,9 @@ The compiler checks this: without `move`, it refuses the block, since the borrow
 Tasks can also be added from a [dependency](dependencies.md), by listing `BackgroundTasks` in its `type Needs`.
 They join the same list as the handler's.
 
-As in FastAPI, a response the handler returns runs its tasks, even one with an error status such as `(StatusCode::NOT_FOUND, ...)`.
+A response the handler returns runs its tasks, even one with an error status such as `(StatusCode::NOT_FOUND, ...)`.
 An `Err` from the handler doesn't run them, nor does a request refused before the handler, such as a 422.
-A dependency that [closes after the response](dependencies-with-yield.md#when-it-runs) closes once every task has run, those added while the tasks ran included.
+A dependency that [closes after the response](dependencies-with-cleanup.md#when-it-runs) closes once every task has run, those added while the tasks ran included.
 
 ## State shared by every request
 
@@ -48,7 +47,7 @@ A dependency that [closes after the response](dependencies-with-yield.md#when-it
 `.state(value)` gives the app a value that every request can reach.
 A handler takes it as `State<Outbox>`, which holds an `Arc<Outbox>`: a pointer shared by everyone holding a copy, counting them, so the value is dropped when the last one goes.
 Copying an `Arc` copies only the pointer, so every request sees the same `Outbox`.
-A database pool or a client for another service is shared the same way, in place of a module-level global in Python.
+A database pool or a client for another service is shared the same way, rather than kept in a global.
 
 A value shared between threads can't be changed by any of them without a type made for it, such as a lock, which Rust checks at compile time.
 `Mutex` is a lock: `lock()` gives access to the list until the end of the statement.
@@ -70,8 +69,8 @@ and `/sent` then answers:
 ["notification for foo@example.com: some notification"]
 ```
 
-A task that needs a lot of computing, or calls a library that blocks, belongs in `tokio::task::spawn_blocking` inside the task, so it doesn't hold up the other requests on the same thread.
-For work that must survive a restart, or run on another machine, a job queue fits better, as FastAPI's docs also say.
+A task that needs a lot of computing, or calls a library that blocks, belongs in `tokio::task::spawn_blocking` inside the task, so it doesn't hold up the other requests on the same thread, as [Concurrency and async](../advanced/concurrency.md#blocking-work) explains.
+For work that must survive a restart, or run on another machine, a job queue fits better.
 
 A response's tasks have 5 minutes in all on the server, and a connection runs the tasks of at most 16 responses at once, holding its next request back until one of them ends; [Server settings](../advanced/server-settings.md#background-tasks) changes both.
 
@@ -81,4 +80,4 @@ A response's tasks have 5 minutes in all on the server, and a connection runs th
 {{#include ../../../docs_src/src/bin/background_tasks.rs:test}}
 ```
 
-`TestClient` runs the tasks before `send` returns, as FastAPI's does, so the test can check what they did right away.
+`TestClient` runs the tasks before `send` returns, so the test can check what they did right away.

@@ -30,14 +30,14 @@ futures-util = { version = "0.3.34", default-features = false }
 http-body-util = "0.1.5"
 # HTTP dates for StaticFiles' Last-Modified and the test client's cookie expiry, already built for hyper
 httpdate = "1.0.3"
-# parses multipart/form-data, as axum does
+# parses multipart/form-data as it streams in
 multer = { version = "3.1.0", default-features = false }
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 proc-macro2 = "1.0.107"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 quote = "1.0.47"
-# the engine pydantic-core uses, so a field's `pattern` matches as it does in pydantic
+# matches in time linear in the input, so no pattern can be made slow by a crafted value
 regex = { version = "1.13.1", default-features = false, features = ["perf", "std", "unicode"] }
 reqwest = { version = "0.13.5", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["std"] }

@@ -220,7 +220,7 @@ async fn a_value_serde_cannot_write_closes_with_1011() -> TestResult {
 }
 
 #[tokio::test]
-async fn refuses_what_fastapi_refuses_with_403_and_plain_requests_with_404() -> TestResult {
+async fn answers_403_to_a_handshake_it_refuses_and_404_to_plain_requests() -> TestResult {
     let client = TestClient::start(with_docs(App::new().websocket("/rooms/{room}", chat)?)).await?;
 
     let invalid = denied(client.websocket("/rooms/lobby?limit=x").connect().await)?;
@@ -317,7 +317,7 @@ async fn exception_handlers_apply_to_a_denial_but_middleware_never_sees_a_handsh
 }
 
 #[tokio::test]
-async fn a_handler_that_returns_without_accepting_answers_500_like_uvicorn() -> TestResult {
+async fn a_handler_that_returns_without_accepting_answers_500() -> TestResult {
     let returns = |_: WebSocket| async {};
     let client = TestClient::start(App::new().websocket("/returns", returns)?).await?;
 
@@ -449,7 +449,7 @@ async fn routers_attributes_dependencies_and_state_work_as_for_http_routes() -> 
 
 #[cfg(feature = "openapi")]
 #[tokio::test]
-async fn the_docs_leave_websocket_routes_out_like_fastapi() -> TestResult {
+async fn the_docs_leave_websocket_routes_out() -> TestResult {
     let app = App::new()
         .websocket("/rooms/{room}", chat)?
         .get("/page", || async { "page" })?;

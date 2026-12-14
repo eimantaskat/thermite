@@ -1,9 +1,9 @@
 # Testing
 
-[`TestClient`](../api/thermite/struct.TestClient.html) sends requests to an app without opening a port, as FastAPI's `TestClient` does.
+[`TestClient`](../api/thermite/struct.TestClient.html) sends requests to an app without opening a port.
 Every page of this tutorial ends with a test written this way.
 
-It needs Thermite's `test-client` feature, as FastAPI's needs httpx installed.
+It needs Thermite's `test-client` feature.
 Turned on under `[dev-dependencies]`, it is built for `cargo test` and left out of the app, so this line goes beside the `thermite` line of `[dependencies]`, from the same source; [Cargo features](../advanced/features.md) lists the rest:
 
 ```toml
@@ -38,14 +38,14 @@ This page's app reads an item and creates one, both behind a token header:
 `#[cfg(test)]` compiles the module only for `cargo test`, so the tests aren't part of the program you ship.
 `use super::*` brings in everything from the file around the module, private items included, so the tests can call `app()`.
 
-Tests that use only the crate's public items go in a `tests/` directory instead, one file per group, like FastAPI's `test_main.py`.
+Tests that use only the crate's public items go in a `tests/` directory instead, one file per group.
 Those can't reach the items of a binary, so the app is then built in `src/lib.rs`, with a `pub fn app()`, and `src/main.rs` only serves it.
 
 ### Starting the client
 
 `#[tokio::test]` runs the test on a tokio runtime, as `#[tokio::main]` runs `main`.
 `TestClient::start` starts the app, running its startup as the server would, and fails if the startup does, such as when a route needs state the app was never given.
-`client.stop()` stops it again, like leaving FastAPI's `with TestClient(app) as client:` block.
+`client.stop()` stops it again, running the app's shutdown.
 It holds the app to the server's request timeout, 60 seconds, and background task timeout, 5 minutes, which `with_request_timeout` and `with_background_task_timeout` change, refusing a zero timeout as the server does.
 
 Each test returns a `Result`, so `?` can be used on anything that may fail, and an `Err` fails the test with its message.
@@ -73,11 +73,11 @@ Comparing the whole `text()` against the expected JSON, as most of these pages d
 ## Testing against other state
 
 What a test needs to change, such as the database, can be given to the app as state, and a test builds the app with its own: `app()` can take the state as an argument.
-A dependency can also be swapped for one the test makes, as FastAPI's `app.dependency_overrides` does: [Testing dependencies with overrides](../advanced/testing-dependencies.md).
+A dependency can also be swapped for one the test makes: [Testing dependencies with overrides](../advanced/testing-dependencies.md).
 
 ## Cookies and redirects
 
-The client keeps the cookies the app sets and follows its redirects, as FastAPI's does, so a test can log in and go on as a browser would.
+The client keeps the cookies the app sets and follows its redirects, so a test can log in and go on as a browser would.
 This app logs a user in with a form, setting a cookie and sending them on to `/me`:
 
 ```rust
@@ -89,12 +89,12 @@ This app logs a user in with a form, setting a cookie and sending them on to `/m
 ```
 
 `post("/login")` gets the `303` and then sends a `GET` to `/me` itself, with the cookie the `303` set, so the answer is `Hello alice`.
-As in httpx, a `303`, a `302`, or a `301` to a `POST`, goes on as a `GET` without the body, and a `307` or `308` repeats the request as it was.
+As in a browser, a `303`, a `302`, or a `301` to a `POST`, goes on as a `GET` without the body, and a `307` or `308` repeats the request as it was.
 After more than 20 redirects in a row, `send` fails with `TestRequestError::TooManyRedirects`, so an app redirecting in a loop fails its test rather than hanging it; `.with_max_redirects(5)?` on the client lowers or raises the count, up to 100.
 
 The jar sends a cookie back as a browser does: to the host that set it, under its `Path`, and over `https` only when it is `Secure`.
 A cookie set with `Max-Age=0` or an `Expires` in the past, as `delete_cookie` sets one, is forgotten.
-`client.cookie("session")` reads one, `client.set_cookie(TestCookie::new("session", "alice"))?` gives every later request one, like httpx's `client.cookies.set`, and `client.clear_cookies()` forgets them all.
+`client.cookie("session")` reads one, `client.set_cookie(TestCookie::new("session", "alice"))?` gives every later request one, and `client.clear_cookies()` forgets them all.
 A request given its own `Cookie` header sends only that one.
 
 ### Where a response came from
@@ -113,11 +113,10 @@ It takes every value `SetCookie` writes, quoted ones included; a test that check
 
 ### Run
 
-`client.run(async |client| { ... })` is the counterpart of `with TestClient(app) as client:`.
-It runs the closure with the client and stops the app afterwards, even when an `assert_eq!` inside fails, and gives back what the closure returns.
+`client.run(async |client| { ... })` starts nothing new: it runs the closure with the client and stops the app afterwards, even when an `assert_eq!` inside fails, and gives back what the closure returns.
 A failed assertion panics, so without `run` the test would end before reaching `client.stop()`, and the app's resources would not be stopped.
 
-An `async |client| { ... }` is an async closure: a closure, like Python's `lambda`, whose body can `.await`.
+An `async |client| { ... }` is an async closure: a function written inline whose body can `.await`.
 `-> Result<(), Box<dyn Error>>` names what it returns, so that `?` inside knows which error to turn the failures into; the test returns the same `Result`.
 The closure borrows `client` and can't keep it past its end, which is how `run` knows that once the closure has finished, nothing still uses the client it stops.
 
@@ -127,7 +126,7 @@ The closure borrows `client` and can't keep it past its end, which is how `run` 
 {{#include ../../../docs_src/src/bin/testing_sessions.rs:settings}}
 ```
 
-`with_base_url` is FastAPI's `TestClient(app, base_url=...)`.
+`with_base_url` sets where the requests seem to go.
 Requests go to `https://testserver` unless it says otherwise, so `RequestInfo::scheme` reads `https` and a cookie, `Secure` unless told otherwise, goes back along.
 `https://example.com` sends `Host: example.com`; an `http://` URL makes the requests plain, as when testing `HttpsRedirectMiddleware`, and then, as in a browser, a `Secure` cookie a response sets is ignored and one already held isn't sent.
 Nor can a plain response replace or delete a `Secure` cookie the jar holds under the same name, for that host or one sharing its domain, at a path the new cookie's path lies under.

@@ -15,7 +15,7 @@ use crate::handler::{Request, Response};
 
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Tasks run after the response is sent, like FastAPI's `BackgroundTasks`.
+/// Tasks run after the response is sent.
 ///
 /// Clones share one list, so a task added through any clone runs with the response it is
 /// [attached](attach_background_tasks) to. A task added while the response's tasks are running,

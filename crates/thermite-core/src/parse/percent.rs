@@ -8,7 +8,7 @@ pub(crate) enum EncodingError {
     InvalidUtf8,
 }
 
-// stricter than Python's urllib.parse.unquote, which keeps a bad escape as it is and turns bad UTF-8 into U+FFFD
+// a bad escape or bad UTF-8 is an error rather than kept or replaced, so two different texts never decode alike
 pub(crate) fn percent_decode(text: &str) -> Result<Cow<'_, str>, EncodingError> {
     if !text.contains('%') {
         return Ok(Cow::Borrowed(text));
@@ -35,9 +35,9 @@ pub(crate) fn percent_decode(text: &str) -> Result<Cow<'_, str>, EncodingError> 
         .map_err(|_| EncodingError::InvalidUtf8)
 }
 
-// Python's urllib.parse.quote: UTF-8 bytes other than letters, digits, `_.-~` and `safe` become %XX
+// UTF-8 bytes other than letters, digits, `_.-~` and `safe` become %XX
 pub(crate) fn percent_encode<'text>(text: &'text str, safe: &str) -> Cow<'text, str> {
-    // as quote does, a non-ASCII `safe` character is ignored, since keeping one of its bytes would split it
+    // a non-ASCII `safe` character is ignored, since keeping one of its bytes would split it
     let kept = |byte: u8| {
         byte.is_ascii_alphanumeric()
             || b"_.-~".contains(&byte)
@@ -84,14 +84,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encodes_like_python_quote_keeping_the_safe_characters() {
+    fn percent_encodes_keeping_the_safe_characters() {
         assert_eq!(percent_encode("a-b_c.d~e", ""), "a-b_c.d~e");
         assert_eq!(percent_encode("/a path?x=1", "/"), "/a%20path%3Fx%3D1");
         assert_eq!(percent_encode("café 100%", "%"), "caf%C3%A9%20100%");
     }
 
     #[test]
-    fn ignores_a_safe_character_beyond_ascii_as_python_quote_does() {
+    fn ignores_a_safe_character_beyond_ascii() {
         assert_eq!(percent_encode("café", "é"), "caf%C3%A9");
     }
 

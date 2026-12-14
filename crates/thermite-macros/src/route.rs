@@ -154,7 +154,7 @@ fn limit_settings(settings: &LimitSettings) -> TokenStream {
     calls
 }
 
-// the doc comment stands in for a description, as FastAPI reads the docstring
+// the doc comment stands in for a description
 fn docs_settings(settings: &DocsSettings, attributes: &[Attribute]) -> TokenStream {
     let mut calls = TokenStream::new();
     for tag in &settings.tags {

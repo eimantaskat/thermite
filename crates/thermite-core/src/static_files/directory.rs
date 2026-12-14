@@ -12,7 +12,7 @@ use crate::handler::{Request, Response};
 use crate::http_error::HttpError;
 use crate::response::internal_server_error;
 
-/// Starlette's `StaticFiles`: the files of a directory, served under the path it is mounted at.
+/// The files of a directory, served under the path it is mounted at.
 ///
 /// Files are served with `ETag`, `Last-Modified` and `X-Content-Type-Options: nosniff`, and answer
 /// conditional and range requests. A path with a name starting with a dot, such as `/.env` or
@@ -106,12 +106,12 @@ impl StaticFiles {
         &self.directory
     }
 
-    // blocking, but asked once when mounted, as Starlette asks when it is built
+    // blocking, but asked once when mounted
     pub(crate) fn has_directory(&self) -> bool {
         !self.check_dir || self.directory.is_dir()
     }
 
-    // a path climbing out finds nothing, so in html mode it gets the 404 page as in Starlette
+    // a path climbing out finds nothing, so in html mode it gets the 404 page
     fn find(&self, relative: Option<&Path>, trailing_slash: bool) -> io::Result<Found> {
         let find = |path: &Path| lookup(&self.directory, path, self.symlinks, self.hidden_files);
         let found = match relative {

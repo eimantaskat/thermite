@@ -37,7 +37,7 @@ const CHUNK_SIZE: usize = 8 * 1024;
 
 /// Answers requests as the [`Server`](crate::Server) does, without a socket, so tests can call a handler directly.
 ///
-/// Like FastAPI's `TestClient`, a panic in the handler reaches the test by default.
+/// A panic in the handler reaches the test by default, so the test fails with its message.
 ///
 /// Each request is answered as if it came on a connection of its own, and the response's
 /// background tasks run before the body ends, so the server's background task limit never
@@ -60,7 +60,7 @@ pub struct InProcessServer<Handler> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Panics {
-    // the test fails with the handler's own message, as FastAPI's raise_server_exceptions does
+    // the test fails with the handler's own message
     Reach,
     Answer500,
 }

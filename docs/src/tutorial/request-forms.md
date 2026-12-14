@@ -1,7 +1,7 @@
 # Form data
 
 An HTML form sends its fields as `application/x-www-form-urlencoded`, not as JSON.
-`Form` reads such a body into a model, as `Annotated[Model, Form()]` does in FastAPI:
+`Form` reads such a body into a model:
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_forms.rs:imports}}
@@ -58,7 +58,7 @@ With Thermite's `multipart` feature, `Form` also reads a `multipart/form-data` b
 
 ## Forbid extra form fields
 
-serde's `#[serde(deny_unknown_fields)]` on the model refuses the fields it doesn't have, as `model_config = {"extra": "forbid"}` does in FastAPI, and as the [request body](body.md) does:
+serde's `#[serde(deny_unknown_fields)]` on the model refuses the fields it doesn't have, as it does for the [request body](body.md):
 
 ```rust
 {{#include ../../../docs_src/src/bin/request_forms.rs:forbid}}
@@ -71,12 +71,11 @@ Sending `username=ada&email=ada@example.com&admin=yes` answers 422, one error fo
 ```
 
 The docs list the model with `"additionalProperties": false`.
-With `#[model(unknown_fields = "ignore")]` in its place, the fields the model doesn't have are dropped, as FastAPI's default does.
+With `#[model(unknown_fields = "ignore")]` in its place, the fields the model doesn't have are dropped.
 
-## Differences from FastAPI
+## One model, one body
 
-FastAPI also lets each field be its own parameter, `username: str = Form()`.
-In Thermite the fields are always gathered in one model.
+A form's fields are always gathered in one model, so the model says in one place what the form holds, what it does with other fields, and how the docs show it.
 
 A request has only one body, so a handler takes a `Form` or a `Json`, not both.
 A route that asks for both is an error when it is added:

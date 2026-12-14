@@ -5,7 +5,7 @@ use crate::state::FromState;
 
 /// Something an app starts before its first request and stops after its last, such as a database pool.
 ///
-/// It takes the place of a FastAPI lifespan. Once started, it is state: handlers take it as
+/// It is started before the app serves and stopped on shutdown. Once started, it is state: handlers take it as
 /// [`State<T>`](crate::State). An app adds it with [`App::resource`](crate::App::resource).
 ///
 /// ```

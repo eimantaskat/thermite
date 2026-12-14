@@ -1,6 +1,6 @@
 # Metadata and docs URLs
 
-What `FastAPI(...)` takes for the docs, the title, a description, a contact and the rest, is set on the `App`.
+What the docs say about the API, its title, a description, a contact and the rest, is set on the `App`.
 These settings and the document need the `openapi` feature, and the Swagger UI page below the `docs-ui` feature, as [Cargo features](../advanced/features.md) explains:
 
 ```rust
@@ -13,18 +13,18 @@ These settings and the document need the `openapi` feature, and the Swagger UI p
 
 ## Metadata for the API
 
-| FastAPI | Thermite |
+| Setting | Method |
 | --- | --- |
-| `title="ChimichangApp"` | `.title("ChimichangApp")`, `Thermite` unless set |
-| `summary="..."` | `.summary("...")` |
-| `description="..."` | `.description("...")`, in Markdown |
-| `version="0.0.1"` | `.version("0.0.1")`, `0.1.0` unless set |
-| `terms_of_service="http://..."` | `.terms_of_service("http://...")` |
-| `contact={"name": ..., "url": ..., "email": ...}` | `.contact(Contact::new().name(...).url(...).email(...))` |
-| `license_info={"name": ..., "identifier": ...}` | `.license(License::spdx(name, identifier))` |
-| `license_info={"name": ..., "url": ...}` | `.license(License::with_url(name, url))` |
+| The API's name | `.title("ChimichangApp")`, `Thermite` unless set |
+| A one-line summary | `.summary("...")` |
+| A longer description | `.description("...")`, in Markdown |
+| The API's version | `.version("0.0.1")`, `0.1.0` unless set |
+| A link to the terms of service | `.terms_of_service("http://...")` |
+| Who to contact | `.contact(Contact::new().name(...).url(...).email(...))` |
+| The license, by its SPDX identifier | `.license(License::spdx(name, identifier))` |
+| The license, by a link to its text | `.license(License::with_url(name, url))` |
 
-The schema at `/api/v1/openapi.json` starts with what was given, in FastAPI's order:
+The schema at `/api/v1/openapi.json` starts with what was given:
 
 ```json
 "info": {
@@ -50,8 +50,8 @@ A `Contact` has only the parts given: `Contact::new().email("dp@x-force.example.
 
 ## Metadata for tags
 
-The tags of the routes come from the routers, as on [Bigger applications](bigger-applications.md), or from the route itself, as on [Route settings in the docs](path-operation-configuration.md).
-`.tag_metadata(Tag::new(...))` describes one, like an entry of FastAPI's `openapi_tags`:
+The tags of the routes come from the routers, as on [Bigger applications](bigger-applications.md), or from the route itself, as on [Route settings in the docs](route-configuration.md).
+`.tag_metadata(Tag::new(...))` describes one:
 
 ```rust
 {{#include ../../../docs_src/src/bin/metadata.rs:tags}}
@@ -74,7 +74,7 @@ The docs list the tags last, in the order they were added:
 ```
 
 Swagger UI shows the routes of each tag under its description, the tags in this order, then any tag that is used but not described.
-A tag added again under the same name replaces the first, in its place, where FastAPI would list both.
+A tag added again under the same name replaces the first, in its place, so the document never lists one tag twice.
 
 ## Docs URLs
 
@@ -83,10 +83,10 @@ A tag added again under the same name replaces the first, in its place, where Fa
 ```
 
 `.docs` takes a [`DocsPaths`](../api/thermite/struct.DocsPaths.html), which says where each part is served; an app given none serves none of them.
-`DocsPaths::new()` puts the schema at `/openapi.json`, and `.openapi` moves it, like FastAPI's `openapi_url`.
-Each docs page is served only when named: `.swagger_ui` is FastAPI's `docs_url` and `.redoc` its `redoc_url`, and both read the schema from wherever it is.
+`DocsPaths::new()` puts the schema at `/openapi.json`, and `.openapi` moves it.
+Each docs page is served only when named, `.swagger_ui` for Swagger UI and `.redoc` for ReDoc, and both read the schema from wherever it is.
 Here Swagger UI is at `/documentation`, reading `/api/v1/openapi.json`, and there is no ReDoc; `/docs` and `/redoc` are 404s.
-Leaving a page out is how FastAPI's `docs_url=None` and `redoc_url=None` are written, and leaving out `.docs` how `openapi_url=None` is.
+A page left out isn't served, and an app without `.docs` serves no document either, so an API's shape is shown only on purpose.
 
 The pages need the `docs-ui` feature, which builds Swagger UI and ReDoc into the app, so they load nothing from another site.
 Their files are served under each page's path, such as `/documentation/swagger-ui-bundle.<hash>.js`, and Swagger UI's OAuth2 login returns to `/documentation/oauth2-redirect`.

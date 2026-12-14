@@ -1,7 +1,7 @@
 use super::assets::REDOC_BUNDLE;
 use super::{escape_html, under};
 
-// FastAPI's ReDoc page with the bundle served beside it, without the Google Fonts its CSP refuses
+// the ReDoc page with the bundle served beside it, in the browser's own fonts since its CSP refuses web fonts
 pub(super) fn page(title: &str, openapi_url: &str, page_url: &str) -> String {
     format!(
         r#"<!DOCTYPE html>

@@ -62,7 +62,7 @@ parameter_extractors!(
     /// }
     /// ```
     Path,
-    /// The extractor of query parameters, a model whose fields are the parameters, like FastAPI's query parameters.
+    /// The extractor of query parameters, a model whose fields are the parameters.
     ///
     /// A field that is an `Option` is optional, and `#[model(default = ...)]` gives a default.
     /// A model with `#[serde(deny_unknown_fields)]` refuses a query parameter nothing the route
@@ -90,7 +90,7 @@ parameter_extractors!(
     Query,
     /// The extractor of header parameters, a model whose fields are the headers.
     ///
-    /// As in FastAPI, an underscore in a field's name reads a hyphen, so `user_agent` reads
+    /// An underscore in a field's name reads a hyphen, so `user_agent` reads
     /// `User-Agent`, and names match without regard to case. Headers the model doesn't have are
     /// dropped, since requests carry many no route declares, so the model needs no
     /// `#[model(unknown_fields = "ignore")]`, and one forbidding them stops the app starting.
@@ -103,7 +103,7 @@ parameter_extractors!(
     Cookie
 );
 
-// like FastAPI's Header, the field `user_agent` reads the header `user-agent`
+// the field `user_agent` reads the header `user-agent`
 fn name_in_request(location: ParameterLocation, field_name: &str) -> Cow<'_, str> {
     match location {
         ParameterLocation::Header => Cow::Owned(field_name.replace('_', "-")),
@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn declares_header_fields_with_hyphens_like_fastapi() {
+    fn declares_header_fields_with_hyphens() {
         let header = RouteDescription::new(Method::GET, "/items/{user_agent}")
             .parameter(Parameter::header("user-agent", Schema::string()))
             .parameter(Parameter::header("x-tag", Schema::array(Schema::string())).optional());

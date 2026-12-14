@@ -13,7 +13,7 @@ pub use optional::OptionalFromRequest;
 pub(crate) use parameters::serde_field_names;
 pub use parameters::{Cookie, Header, Path, Query};
 
-/// Something a handler takes as an argument, read from the request, like a FastAPI parameter.
+/// Something a handler takes as an argument, read from the request.
 ///
 /// What it reads is declared in [`describe`](Self::describe), so the core validates it before any
 /// extractor runs and the docs list it. A tuple of extractors is one too, which a

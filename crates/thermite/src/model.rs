@@ -31,7 +31,7 @@ pub trait ToSchema {
     fn schema() -> Schema;
 }
 
-/// A struct whose fields the extractors declare one by one, like a pydantic model; usually derived with [`#[derive(Model)]`](derive@crate::Model).
+/// A struct whose fields the extractors declare one by one; usually derived with [`#[derive(Model)]`](derive@crate::Model).
 pub trait Model {
     /// The struct's fields, with their schemas and whether they are required.
     fn fields() -> Vec<Field>;
@@ -107,7 +107,7 @@ impl Drop for Describing {
     }
 }
 
-// `app::Page<app::Item>` becomes `Page_Item_`, as pydantic names `Page[Item]`, using only characters OpenAPI allows
+// `app::Page<app::Item>` becomes `Page_Item_`, using only characters OpenAPI allows
 fn schema_name(type_name: &str) -> String {
     let mut name = String::with_capacity(type_name.len());
     let mut segment_start = 0;

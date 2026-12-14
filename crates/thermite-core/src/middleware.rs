@@ -27,17 +27,17 @@ pub use security_headers::{
 pub use trusted_host::TrustedHostMiddleware;
 pub use whole_body::{RequestBodyError, read_whole_body};
 
-/// Code that runs around every request, like a FastAPI `http` middleware.
+/// Code that runs around every request.
 ///
 /// A closure taking the request and [`Next`] is one. It calls [`Next::run`] to pass the request
 /// on, and may change the request before and the response after, or answer by itself.
-/// WebSocket handshakes skip a middleware, as they skip FastAPI's `http` middleware, unless it
+/// WebSocket handshakes skip a middleware unless it
 /// [runs on handshakes](Self::runs_on_handshakes).
 pub trait Middleware: Send + Sync + 'static {
     /// Answers `request`, calling `next` to pass it on.
     fn call(&self, request: Request, next: Next) -> impl Future<Output = Response> + Send;
 
-    /// Whether WebSocket handshakes pass through this middleware too, as through a Starlette ASGI middleware such as `TrustedHostMiddleware`; `false` by default.
+    /// Whether WebSocket handshakes pass through this middleware too, as they do through `TrustedHostMiddleware`; `false` by default, so a middleware that guards the app opts in.
     ///
     /// A response other than the `101` a WebSocket route answers denies the handshake.
     fn runs_on_handshakes(&self) -> bool {
@@ -55,7 +55,7 @@ where
     }
 }
 
-/// The middleware of an app, in the order added; as in FastAPI, the one added last runs first.
+/// The middleware of an app, in the order added; the one added last runs first.
 #[derive(Default)]
 pub struct MiddlewareStack(Vec<Box<dyn BoxedMiddleware>>);
 
@@ -121,7 +121,7 @@ impl Next {
             .0
             .get(..self.remaining)
             .unwrap_or_default();
-        // like FastAPI's http middleware, which never sees a WebSocket
+        // a middleware written for HTTP requests never sees a WebSocket unless it asks to
         let next = stack
             .iter()
             .enumerate()

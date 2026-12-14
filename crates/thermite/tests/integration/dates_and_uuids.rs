@@ -131,7 +131,7 @@ async fn events(Query(query): Query<Since>) -> String {
 }
 
 #[tokio::test]
-async fn answers_pydantic_errors_for_dates_and_uuids() -> TestResult {
+async fn answers_typed_errors_for_dates_and_uuids() -> TestResult {
     let app = App::new().get("/events", events)?.post("/bookings", book)?;
     let client = TestClient::start(app).await?;
 

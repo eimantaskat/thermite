@@ -15,7 +15,7 @@ use crate::response::internal_server_error;
 #[cfg(feature = "websocket")]
 use crate::websocket::{CloseCode, Running, WebSocketException};
 
-// like Starlette's ServerErrorMiddleware; the future is dropped, and state shared with other requests is left as by any panicking task
+// a panic answers a plain 500; the future is dropped, and state shared with other requests is left as by any panicking task
 pub(super) async fn call_catching_panics(
     handler: &Arc<impl RequestHandler>,
     request: Request,
@@ -37,7 +37,7 @@ pub(super) async fn run_catching_panics(tasks: TaskQueue) {
     }
 }
 
-// like uvicorn, a WebSocket whose handler panicked closes with 1011
+// a WebSocket whose handler panicked closes with 1011
 #[cfg(feature = "websocket")]
 pub(super) async fn run_session_catching_panics(
     handler: Running,

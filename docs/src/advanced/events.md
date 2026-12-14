@@ -1,8 +1,7 @@
 # Lifespan events
 
 Some things have to be ready before the first request and released after the last one: a model loaded from disk, a database pool, a client for another service.
-FastAPI does it with a `lifespan` function that runs up to its `yield` on startup and after it on shutdown.
-In Thermite each of those things is a resource.
+Each of those things is a resource, which the app starts before it serves and stops on shutdown.
 
 ```rust
 {{#include ../../../docs_src/src/bin/events.rs:imports}}
@@ -21,7 +20,7 @@ A resource is a type that implements the [`Resource`](../api/thermite/trait.Reso
 - `start` builds it from what it needs;
 - `stop`, left out here, runs on shutdown, and does nothing unless the resource writes one.
 
-`predict: fn(f64) -> f64` is a field holding a function, as a Python attribute can hold one, and `(model.predict)(input.x)` calls it.
+`predict: fn(f64) -> f64` is a field holding a function, and `(model.predict)(input.x)` calls it.
 The parentheses tell Rust to call the field rather than look for a method named `predict`.
 
 ## Adding it to the app
@@ -43,7 +42,7 @@ On a graceful shutdown, once the last request has been answered and the last [ba
 A graceful shutdown needs `serve_with_shutdown`, as on [Server settings](server-settings.md#stopping-gracefully).
 This page's `main` uses `serve`, which runs until the process is killed, and then no `stop` runs; nor does it when a second Ctrl+C forces the shutdown.
 
-In Rust, a value is freed when its owner goes away, here when the app is dropped, so `stop` isn't needed to clear a model the way FastAPI's example clears its dictionary.
+In Rust, a value is freed when its owner goes away, here when the app is dropped, so `stop` isn't needed to clear a model from memory.
 It is for work that has to be awaited, such as closing a pool's connections politely or flushing a buffer.
 `stop` takes `&self` because the resource is shared behind an `Arc`, which a task a handler started may still hold, so the app can't hand it over by value.
 
@@ -71,7 +70,7 @@ A mistake there is a `StartupError` naming what is missing and who needs it, so 
 
 ## What is missing
 
-FastAPI's deprecated `@app.on_event("startup")` and `"shutdown"` hooks have no counterpart, and a resource's `stop` returns nothing, so a failure there can only be logged.
+There are no separate startup and shutdown hooks: what starts and what stops is one resource. A resource's `stop` returns nothing, so a failure there can only be logged.
 
 ## Testing it
 
@@ -79,10 +78,10 @@ FastAPI's deprecated `@app.on_event("startup")` and `"shutdown"` hooks have no c
 {{#include ../../../docs_src/src/bin/events.rs:test}}
 ```
 
-`TestClient::start` runs the startup and `client.stop()` the shutdown, as entering and leaving FastAPI's `with TestClient(app):` do.
+`TestClient::start` runs the startup and `client.stop()` the shutdown.
 A failed startup is `Err(ServerError::Startup(error))`.
 
 `app` takes its settings as an argument, so each test builds the app with the settings it needs, and the model with them.
-This is one way a test gives the app a different database or service; the other, FastAPI's `dependency_overrides`, is [Testing dependencies with overrides](testing-dependencies.md).
+This is one way a test gives the app a different database or service; the other, replacing a dependency, is [Testing dependencies with overrides](testing-dependencies.md).
 
-`error.source()` is the error that caused this one, like Python's `__cause__`.
+`error.source()` is the error that caused this one, if there is one.

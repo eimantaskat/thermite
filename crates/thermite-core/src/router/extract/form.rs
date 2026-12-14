@@ -46,7 +46,7 @@ impl FormValue {
         }
     }
 
-    // like FastAPI, an empty value is missing, and so is a file without a filename to a field of files
+    // an empty value is missing, and so is a file without a filename to a field of files
     fn is_sent(&self, takes_files: bool) -> bool {
         match self {
             Self::Text(text) => !text.is_empty(),
@@ -91,7 +91,7 @@ pub(super) fn form_input(
             {
                 return Err(InputError::FieldTooLarge(limits.field_size_limit()));
             }
-            // like FastAPI, an empty value is missing, though a list keeps its empty items
+            // an empty value is missing, though a list keeps its empty items
             let text_reading = Reading {
                 to_value: |value: &Cow<'_, str>| Value::from(value.as_ref()),
                 is_sent: |value: &Cow<'_, str>, _| !value.is_empty(),
@@ -178,7 +178,7 @@ fn object<V>(
     });
     let mut object: Map<String, Value> = members.collect();
     if unknown_fields.forbids() {
-        // kept for validation to refuse, as FastAPI reports them: one value as sent, even empty, a repeated one as a list
+        // kept for validation to refuse: one value as sent, even empty, a repeated one as a list
         let undeclared = pairs
             .iter()
             .filter(|(name, _)| !fields.iter().any(|field| field.name() == name.as_ref()));

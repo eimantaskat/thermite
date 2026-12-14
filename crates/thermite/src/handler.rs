@@ -55,14 +55,14 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
     fn call(&self, request: Request, arguments: Arguments)
     -> impl Future<Output = Response> + Send;
 
-    /// Answers with `status` where the handler returns data, like FastAPI's `status_code`.
+    /// Answers with `status` where the handler returns data.
     ///
     /// The data the handler returns, such as a [`Json`](crate::Json), text or `()`, is sent
     /// with `status`, and the docs list its success there in place of 200. A status the
     /// handler gives itself, with `(StatusCode, body)` or a [`Response`] it builds, is kept, and
     /// so is an error. A status sent without a body, such as 204, is sent without one.
     ///
-    /// As in FastAPI, a stream is sent with its own 200, though the docs list it at `status`.
+    /// A stream is sent with its own 200, though the docs list it at `status`.
     ///
     /// ```
     /// use thermite::{App, Handler, RouteError, StatusCode};
@@ -84,7 +84,7 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
         WithStatus::new(self, status)
     }
 
-    /// Runs the dependency `T` before the handler's arguments, its value unused, like FastAPI's `dependencies=` on a route.
+    /// Runs the dependency `T` before the handler's arguments, its value unused.
     ///
     /// The route checks and documents it as if the handler took a `Depends<T>` it ignores, so
     /// a rejection answers in place of the handler; [`describe`](Handler::describe) leaves it
@@ -136,10 +136,10 @@ pub trait Handler<Extractors>: Send + Sync + 'static {
         WithDependency::new(self)
     }
 
-    /// Requires OAuth2 scopes on the route, like the `scopes` of FastAPI's `Security`, which [`SecurityScopes`] hands to the dependency that checks them.
+    /// Requires OAuth2 scopes on the route, which [`SecurityScopes`] hands to the dependency that checks them.
     ///
-    /// The docs list them beside each OAuth2 and OpenID Connect scheme of the route. Unlike
-    /// FastAPI, where scopes belong to one dependency, they are the route's, after those of its
+    /// The docs list them beside each OAuth2 and OpenID Connect scheme of the route. They are
+    /// the route's, after those of its
     /// routers; a scope already required is not added again. Something the route runs must
     /// take `SecurityScopes` to check them, or the app refuses to start with
     /// [`StartupError::UncheckedScopes`](crate::StartupError::UncheckedScopes). The route
@@ -258,20 +258,20 @@ fn outcome_of(response: &Response) -> Outcome {
 }
 
 async fn finish(request: &Request, mut response: Response, outcome: Outcome) -> Response {
-    // FastAPI drops what a handler that raised set on its response
+    // a handler that failed drops what it set on its response
     if outcome == Outcome::Succeeded {
         add_parts(request, &mut response);
     }
     let (mut response, outcome, after_response) =
         close_before_response(request, response, outcome).await;
-    // FastAPI drops the tasks of a handler that raised; the list is finished once the request is dropped
+    // a handler that failed drops its tasks; the list is finished once the request is dropped
     if outcome == Outcome::Failed {
         return response;
     }
     if let Some(tasks) = request_background_tasks(request) {
         attach_background_tasks(&mut response, tasks);
     }
-    // after every task, those added while they run included, as FastAPI closes them after its tasks
+    // after every task, those added while they run included
     if let Some(closing) = after_response {
         attach_final_task(&mut response, closing);
     }

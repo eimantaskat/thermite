@@ -2,7 +2,7 @@ use std::fmt;
 use std::time::Duration;
 
 const DEFAULT_MESSAGE_SIZE_LIMIT: usize = 1024 * 1024;
-// uvicorn's ws_ping_interval and ws_ping_timeout
+// the default ping interval and timeout
 const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(20);
 const DEFAULT_PING_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -105,14 +105,14 @@ impl WebSocketLimits {
         self
     }
 
-    /// How often the server pings the client, 20 s by default, as uvicorn; `None` sends no pings.
+    /// How often the server pings the client, 20 s by default; `None` sends no pings.
     #[must_use]
     pub fn with_ping_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
         self.ping_interval = Timeout::Set(interval.into());
         self
     }
 
-    /// How long the client may take to answer a ping or to take a message the server sends, 20 s by default, as uvicorn.
+    /// How long the client may take to answer a ping or to take a message the server sends, 20 s by default.
     ///
     /// Past it the connection is dropped without a close frame, since the client is taken to
     /// be gone, and the handler reads 1006. `None` waits as long as it takes.
@@ -230,7 +230,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_a_mebibyte_uvicorn_pings_and_five_quiet_or_unread_minutes() {
+    fn defaults_to_a_mebibyte_twenty_second_pings_and_five_quiet_or_unread_minutes() {
         let limits = WebSocketLimits::default();
 
         assert_eq!(limits.message_size_limit(), 1024 * 1024);

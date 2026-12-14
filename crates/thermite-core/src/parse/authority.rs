@@ -1,6 +1,6 @@
 use http::uri::Authority;
 
-// a host and an optional port that fits in 16 bits, with no user info, as Starlette's parse_host_header asks
+// a host and an optional port that fits in 16 bits, with no user info
 pub(crate) fn parse_authority(text: &str) -> Option<Authority> {
     if text.contains('@') {
         return None;

@@ -1,7 +1,7 @@
 # Dependencies
 
 A dependency is a value that Thermite builds before the handler runs, from what it reads from the request.
-It is FastAPI's `Depends`: the code that builds the value is written once and shared by every route that needs it.
+The handler takes it as `Depends<T>`: the code that builds the value is written once and shared by every route that needs it.
 
 ```rust
 {{#include ../../../docs_src/src/bin/dependencies.rs:imports}}
@@ -22,7 +22,7 @@ The routes are listed in `app()`, and `main` is the same as in [First steps](fir
 ## Writing one
 
 A dependency is a type that implements the [`Dependency`](../api/thermite/trait.Dependency.html) trait.
-A trait is a set of functions that a type promises to provide, close to an abstract base class or a `typing.Protocol`, and `impl Dependency for Pagination` keeps that promise for `Pagination`.
+A trait is a set of functions that a type promises to provide, and `impl Dependency for Pagination` keeps that promise for `Pagination`.
 Thermite calls `resolve` whenever a handler asks for `Depends<Pagination>`.
 
 The trait also has two associated types, `type Needs` and `type Rejection`.
@@ -62,8 +62,7 @@ The docs list what the dependency reads as the route's own parameters:
 ]
 ```
 
-FastAPI's first dependency example only groups `q`, `skip` and `limit`.
-In Thermite a `Query` struct already does that, so a `Dependency` is worth writing only when it does some work, as `Pagination` does.
+A dependency that only grouped `q`, `skip` and `limit` would add nothing: a `Query` struct already does that, so a `Dependency` is worth writing only when it does some work, as `Pagination` does.
 
 ## Sub-dependencies
 
@@ -77,12 +76,11 @@ A dependency can need other dependencies:
 `/search?q=iron` answers `{"q_or_cookie":"iron"}`.
 Without `q`, the `last_query` cookie is used: a request with `Cookie: last_query=copper` answers `{"q_or_cookie":"copper"}`.
 
-As in FastAPI, a dependency runs only once per request, however many of the handler's arguments and other dependencies ask for it.
+A dependency runs only once per request, however many of the handler's arguments and other dependencies ask for it.
 
 ### A dependency resolved for each use
 
-FastAPI's `Depends(dep, use_cache=False)` runs the dependency again where it is taken.
-In Thermite the dependency says so itself, with `const RESOLVES`:
+A dependency that must make a new value for each use, such as a fresh ID, says so itself, with `const RESOLVES`:
 
 ```rust
 {{#include ../../../docs_src/src/bin/dependencies.rs:each_use}}
@@ -92,7 +90,7 @@ Each `Depends<NewId>` resolves its own value, so `/ids` answers `1 and 2` the fi
 `Resolves::OncePerRequest` is the default.
 A dependency resolved for each use never shares its value with another `Depends`, and one with a `close` closes each value it made, the last resolved first.
 
-Unlike FastAPI's `use_cache`, the setting belongs to the dependency rather than to each place that takes it, so every `Depends` of one dependency resolves the same way.
+The setting belongs to the dependency rather than to each place that takes it, so every `Depends` of one dependency resolves the same way, and what a use gets never depends on the order things resolve in.
 
 ## Dependencies that guard a route
 
@@ -103,7 +101,7 @@ A handler can ask for a dependency only to have it checked, and ignore its value
 ```
 
 `_` is a pattern that accepts the value without naming it.
-Unlike Python's `_`, which is an ordinary variable that keeps the value, it binds nothing, and the value is dropped at once.
+It binds nothing, so the value is dropped at once.
 The dependency still runs: with the right key `/reports` answers `the reports`, and with `X-Key: guess` it answers 400:
 
 ```json
@@ -116,14 +114,13 @@ Without the header, the answer is a 422 at `["header", "x-key"]`, as it would be
 {"detail":[{"type":"missing","loc":["header","x-key"],"msg":"Field required","input":null}]}
 ```
 
-FastAPI's `dependencies=[Depends(verify_key)]` does the same without the argument, and can be given for a whole router or app.
-Thermite has it too: [Dependencies on routes, routers and the app](route-dependencies.md).
+A dependency can also be listed on the route, a router or the app, without the argument: [Dependencies on routes, routers and the app](route-dependencies.md).
 
 ## More on dependencies
 
-Dependencies listed on a route, a router or the app, FastAPI's `dependencies=`, are on [Dependencies on routes, routers and the app](route-dependencies.md).
-Code that runs after the handler, which FastAPI writes after a `yield`, has a page of its own: [Dependencies with yield](dependencies-with-yield.md).
-Swapping a dependency in tests, FastAPI's `app.dependency_overrides`, is [Testing dependencies with overrides](../advanced/testing-dependencies.md).
+Dependencies listed on a route, a router or the app are on [Dependencies on routes, routers and the app](route-dependencies.md).
+Code that runs after the handler, such as closing a database session, has a page of its own: [Dependencies with cleanup](dependencies-with-cleanup.md).
+Swapping a dependency in tests is [Testing dependencies with overrides](../advanced/testing-dependencies.md).
 
 ## Testing it
 

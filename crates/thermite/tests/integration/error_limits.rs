@@ -84,7 +84,7 @@ async fn lists_100_errors_by_default_and_cuts_the_list_past_them() -> TestResult
 }
 
 #[tokio::test]
-async fn keeps_the_first_errors_in_fastapi_order_across_parameters_and_body() -> TestResult {
+async fn keeps_the_first_errors_in_order_across_parameters_and_body() -> TestResult {
     let client = TestClient::start(app(InputLimits::default().with_error_limit(2))?).await?;
 
     let at_limit = client

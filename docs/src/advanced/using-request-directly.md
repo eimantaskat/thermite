@@ -1,8 +1,7 @@
 # Using the request directly
 
-FastAPI's handlers can take the Starlette `Request` and read anything from it.
-A Thermite handler reads what it declares through extractors, such as `Path`, `Header` or a [dependency](../tutorial/dependencies.md), and the docs list those.
-For the rest of the request, it takes `RequestInfo`, the counterpart of `request: Request`.
+A handler reads what it declares through extractors, such as `Path`, `Header` or a [dependency](../tutorial/dependencies.md), and the docs list those.
+For the rest of the request, it takes `RequestInfo`.
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:imports}}
@@ -17,8 +16,8 @@ For the rest of the request, it takes `RequestInfo`, the counterpart of `request
 `RequestInfo` holds what came with the request, except the body:
 
 - `method()`, `uri()` with `path()` and `query()`, and `headers()`;
-- `client()`, the client's address, FastAPI's `request.client`;
-- `base_url()`, the scheme, the `Host` header and the [root path](behind-a-proxy.md#a-path-prefix), FastAPI's `request.base_url`, and `url()`, the whole URL, FastAPI's `request.url`;
+- `client()`, the client's address;
+- `base_url()`, the scheme, the `Host` header and the [root path](behind-a-proxy.md#a-path-prefix), and `url()`, the whole URL;
 - `scheme()` and `root_path()`, which a [proxy](behind-a-proxy.md) in front sets;
 - `extension::<T>()`, a value a middleware put there, as the next section does;
 - `url_for(...)` and `url_path_for(...)`, the URL of another route, as the section after that does.
@@ -31,22 +30,21 @@ The body is read by `Json`, `Form` and the others, which validate it, so a handl
 {"item_id":"foo","method":"GET","path":"/items/foo","client_host":"127.0.0.1"}
 ```
 
-`client()` is a `SocketAddr`, an IP address and a port, with `ip()` the host FastAPI calls `client.host`.
+`client()` is a `SocketAddr`, an IP address and a port, with `ip()` the host.
 It is the address the connection came from, so behind a proxy it is the proxy's, unless the server [trusts the proxy](behind-a-proxy.md#the-clients-address-and-scheme) to name the client.
-It is `Option`, as FastAPI's is, though a request the server or the test client sends always has one.
-The test client reports `127.0.0.1:50000`, where FastAPI's reports the host `testclient`: a `SocketAddr` holds an IP address, which `testclient` isn't.
+It is `Option`, since a request through a [Unix socket](server-settings.md#a-unix-socket) has none; a request over TCP or from the test client always has one.
+The test client reports `127.0.0.1:50000`, since a `SocketAddr` holds an IP address.
 
 ## A value from a middleware
 
-FastAPI's middleware hand values to handlers through `request.state`.
-Here a middleware puts them in the request's extensions, a map holding one value of each type, and `Extension<T>` takes one out:
+A middleware hands values to handlers through the request's extensions, a map holding one value of each type, and `Extension<T>` takes one out:
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:request_id}}
 ```
 
 The handler gets a clone of the value, which `#[derive(Clone, Copy)]` makes cheap for a type as small as one number.
-If no middleware put one there, it is a mistake in the app rather than in the request, so the route answers a 500 and the app logs which type was missing, as FastAPI answers 500 when `request.state` lacks the attribute.
+If no middleware put one there, it is a mistake in the app rather than in the request, so the route answers a 500 and the app logs which type was missing.
 A handler that can do without it takes `Option<Extension<RequestId>>`, which is `None` instead.
 `request.extension::<RequestId>()` reads the same value from a `RequestInfo`, as an `Option`.
 
@@ -68,8 +66,8 @@ A middleware can't take [`State`](../tutorial/background-tasks.md#state-shared-b
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:url_for}}
 ```
 
-`url_for("read_item", [("item_id", ...)])` is FastAPI's `request.url_for("read_item", item_id=...)`.
-A route made by an attribute is named after its handler, as in FastAPI, and a WebSocket route too.
+`url_for("read_item", [("item_id", ...)])` gives the URL of the route named `read_item`, with its parameters filled in.
+A route made by an attribute is named after its handler, and a WebSocket route too.
 The parameters are pairs of a name and any value that `Display`s, such as a string or a number.
 `/latest` answers:
 
@@ -77,12 +75,12 @@ The parameters are pairs of a name and any value that `Display`s, such as a stri
 {"href":"https://testserver/items/new%20arrivals"}
 ```
 
-The value is percent-encoded, so the space becomes `%20`; Starlette puts it in as it is, which makes a URL a client may refuse.
-`url_path_for` gives only the path, `/items/new%20arrivals`, like Starlette's `app.url_path_for`.
+The value is percent-encoded, so the space becomes `%20` and the URL is one any client takes.
+`url_path_for` gives only the path, `/items/new%20arrivals`.
 
 It fails with a `UrlForError` when no route has that name and exactly those parameters, or when a value is empty, `.`, `..` or holds a `/`, which would change the path's segments.
 It also fails, with `UrlForError::Ambiguous`, when routes at different paths share the name and the parameters, as handlers of the same name in two modules do, such as `v1::read_items` and `v2::read_items`: the name can't tell which URL is meant, and naming one of them by hand settles it.
-With `?`, the error answers a 500, as Starlette's `NoMatchFound` does, since a wrong name is a mistake in the app.
+With `?`, the error answers a 500, since a wrong name is a mistake in the app.
 The app builds the table of names when it starts, so it holds every route, whenever it was added.
 Handing the table to a request has a cost, so the app hands it only to what can read it: the requests of a route that takes `RequestInfo`, directly or through a dependency, and the copy of the request an exception handler gets. A middleware doesn't get it.
 
@@ -123,7 +121,7 @@ Without it, `url_for` on that `RequestInfo` fails with `UrlForError::NoRouteTabl
 
 ## In the docs
 
-`RequestInfo`, `Extension` and an extractor of your own add nothing to the docs, since the docs can't know what they read, as FastAPI's `Request` adds nothing.
+`RequestInfo`, `Extension` and an extractor of your own add nothing to the docs, since the docs can't know what they read.
 A value the docs should show, such as a header the client has to send, belongs in a `Header` model, which a [dependency](../tutorial/dependencies.md) can then read.
 An extractor can also add to the route's description and responses through the trait's `describe` method, which the built-in extractors use.
 

@@ -123,7 +123,7 @@ async fn send_two(
     Ok(responses)
 }
 
-// as in uvicorn, where each request and its tasks are an asyncio task of their own
+// each request and its tasks run on their own, so a slow task holds up no later response
 #[tokio::test]
 async fn runs_the_tasks_of_the_next_response_while_the_earlier_ones_still_run() -> TestResult {
     let events = Events::default();

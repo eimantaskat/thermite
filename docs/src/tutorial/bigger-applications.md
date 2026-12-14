@@ -1,11 +1,10 @@
 # Bigger applications
 
 As an app grows, its routes are split into modules, each with a [`Router`](../api/thermite/struct.Router.html) that the app includes.
-This is FastAPI's `APIRouter` and `app.include_router`.
 
 ## Modules
 
-A Rust crate is a tree of modules, much like a Python package is a tree of modules.
+A Rust crate is a tree of modules.
 In a real project each module is a file of its own:
 
 ```text
@@ -17,7 +16,7 @@ src/
 ```
 
 `mod users;` in `main.rs` makes `src/users.rs` the module `users`.
-Unlike Python, a file is only part of the crate once a `mod` line names it.
+A file is only part of the crate once a `mod` line names it.
 
 This page keeps the whole app in one file, so it can be run as one binary, and writes each module inline as `mod users { ... }`.
 The contents are what the file would hold.
@@ -52,7 +51,7 @@ A path parameter in a prefix, such as `.prefix("/users/{user_id}")`, can be read
 `use crate::dependencies::VerifiedToken` names the dependency by its path from the root of the crate, `crate`.
 `TokenHeader` is `pub` as well, since `VerifiedToken` names it in `type Needs`, and a public item can't expose a private type.
 
-`.dependency::<VerifiedToken>()` runs the dependency for every route of the router, like FastAPI's `APIRouter(dependencies=[Depends(get_token_header)])`.
+`.dependency::<VerifiedToken>()` runs the dependency for every route of the router.
 The handlers don't take it as an argument, and the docs list the `x-token` header on each route; [Dependencies on routes, routers and the app](route-dependencies.md) has the details.
 
 With `X-Token: fake-super-secret-token`, `/items` answers `["plumbus","gun"]`, `/items/nope` answers 404 with `{"detail":"Item not found"}`, and with a wrong token, every route under `/items` answers 400:
@@ -80,10 +79,9 @@ Each route is checked as it is included, so a route whose path doesn't match its
 
 The routes appear in the docs under their tags: `GET /items/{item_id}` has `"tags": ["items"]`, and `GET /users/me` has `"tags": ["users"]`.
 `/` has no tag, so Swagger UI lists it under "default".
-The operation ID includes the prefix, `read_item_items__item_id__get`, as FastAPI builds it.
+The operation ID includes the prefix, `read_item_items__item_id__get`.
 
-FastAPI also takes `tags=`, `responses=` and `dependencies=` on `include_router` itself.
-In Thermite the tags, the prefix and the dependencies are set on the router, or on a router around the included one.
+`include_router` takes the router as it is: the tags, the prefix and the dependencies are set on the router, or on a router around the included one, so each is set in one place.
 
 ## Testing it
 

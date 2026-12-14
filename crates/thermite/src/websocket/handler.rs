@@ -17,8 +17,8 @@ use crate::requirements::Requirements;
 
 /// What a WebSocket handler may return: `()`, `Result<(), WebSocketDisconnect>` or `Result<(), WebSocketException>`.
 ///
-/// A disconnect that ends the handler through `?` is how a WebSocket usually ends, as in
-/// Starlette. A [`WebSocketException`] closes the connection with its code and reason, or
+/// A disconnect that ends the handler through `?` is how a WebSocket usually ends.
+/// A [`WebSocketException`] closes the connection with its code and reason, or
 /// answers the handshake with an empty 403 when returned before accepting.
 pub trait WebSocketOutput {
     /// How the handler ended, which the dependencies get when they close.
@@ -43,7 +43,7 @@ impl WebSocketOutput for () {
     }
 }
 
-// FastAPI throws the disconnect into the dependencies too
+// the dependencies close with `Failed` on a disconnect too
 impl WebSocketOutput for Result<(), WebSocketDisconnect> {
     fn outcome(&self) -> Outcome {
         failed_on_err(self)
@@ -158,7 +158,7 @@ macro_rules! impl_websocket_handler {
                                 close_all(&request, outcome).await;
                                 ended
                             }
-                            // like an HTTPException raised by a dependency before accepting
+                            // an extractor's or dependency's error answers the handshake before accepting
                             // as over HTTP, a dependency failing to close answers in place of the rejection
                             Err(rejection) => {
                                 let (denial, _, _) =

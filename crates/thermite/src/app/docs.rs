@@ -31,28 +31,28 @@ impl App {
         self
     }
 
-    /// A URL to the terms of service of the API, like FastAPI's `terms_of_service`.
+    /// A URL to the terms of service of the API.
     #[must_use]
     pub fn terms_of_service(mut self, url: impl Into<String>) -> Self {
         self.openapi = self.openapi.terms_of_service(url);
         self
     }
 
-    /// Who to contact about the API, like FastAPI's `contact`.
+    /// Who to contact about the API.
     #[must_use]
     pub fn contact(mut self, contact: Contact) -> Self {
         self.openapi = self.openapi.contact(contact);
         self
     }
 
-    /// The API's license, like FastAPI's `license_info`.
+    /// The API's license.
     #[must_use]
     pub fn license(mut self, license: License) -> Self {
         self.openapi = self.openapi.license(license);
         self
     }
 
-    /// Describes a tag in the docs, like an entry of FastAPI's `openapi_tags`; the docs list the tags in the order added.
+    /// Describes a tag in the docs; the docs list the tags in the order added.
     ///
     /// A tag added again under the same name replaces the first, keeping its place.
     #[must_use]
@@ -61,14 +61,14 @@ impl App {
         self
     }
 
-    /// Lists `server` in the docs after those added before it, like an entry of FastAPI's `servers`, so Swagger UI can send its requests there.
+    /// Lists `server` in the docs after those added before it, so Swagger UI can send its requests there.
     #[must_use]
     pub fn server(mut self, server: ApiServer) -> Self {
         self.openapi = self.openapi.server(server);
         self
     }
 
-    /// Leaves the [root path](crate::Server::with_root_path) out of the servers in the docs, like FastAPI's `root_path_in_servers=False`.
+    /// Leaves the [root path](crate::Server::with_root_path) out of the servers in the docs.
     #[must_use]
     pub fn without_root_path_in_servers(mut self) -> Self {
         self.openapi = self.openapi.without_root_path_in_servers();

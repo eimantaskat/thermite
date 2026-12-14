@@ -16,7 +16,7 @@ use crate::parse::parse_authority;
 pub(crate) use root_path::RootPath;
 pub use trusted_proxies::{InvalidProxy, TrustedProxies};
 
-// what the in-process server reports, standing in for a socket: Starlette's test client port, on the loopback address
+// what the in-process server reports, standing in for a socket: a fixed port on the loopback address
 #[cfg(feature = "test-client")]
 pub(crate) const IN_PROCESS_CLIENT: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 50000);
@@ -33,7 +33,7 @@ pub(crate) enum Scheme {
 }
 
 impl Scheme {
-    // the port Starlette leaves out of a URL with this scheme
+    // the port a URL with this scheme leaves out
     fn default_port(self) -> u16 {
         match self {
             Self::Http => 80,
@@ -42,7 +42,7 @@ impl Scheme {
     }
 }
 
-// what a URL is for, which Starlette writes with http:// or ws://
+// what a URL is for, written with http:// or ws://
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Protocol {
     Http,
@@ -63,7 +63,7 @@ impl Protocol {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Peer {
     Address(SocketAddr),
-    // a Unix socket's peer has no address, as Starlette's `request.client` is None there
+    // a Unix socket's peer has no address
     #[cfg(unix)]
     UnixSocket,
 }
@@ -121,7 +121,7 @@ impl Connection {
     }
 }
 
-/// The address of the client that sent `request`, like Starlette's `request.client`.
+/// The address of the client that sent `request`.
 ///
 /// It is the peer of the connection, or `127.0.0.1:50000` for a request sent in process, as
 /// by a test client. Behind a [trusted proxy](TrustedProxies), it is the address the proxy
@@ -143,7 +143,7 @@ pub fn client_address<Body>(request: &http::Request<Body>) -> Option<SocketAddr>
         .and_then(|connection| connection.client.address())
 }
 
-/// The scheme the client used, like Starlette's `request.url.scheme`: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
+/// The scheme the client used: `http` or `https`, or `ws` or `wss` for a WebSocket handshake.
 ///
 /// It is `https` only when a [trusted proxy](TrustedProxies) says so in `X-Forwarded-Proto`,
 /// since the server itself speaks plain HTTP, or when an `InProcessServer` (with the
@@ -159,7 +159,7 @@ pub fn scheme<Body>(request: &http::Request<Body>) -> &'static str {
     scheme_for(request, Protocol::of(request))
 }
 
-// Starlette picks the scheme of a URL by its protocol and whether the request was secure
+// the scheme of a URL goes by its protocol and whether the request was secure
 fn scheme_for<Body>(request: &http::Request<Body>, protocol: Protocol) -> &'static str {
     match (protocol, is_secure(request)) {
         (Protocol::Http, false) => "http",
@@ -177,7 +177,7 @@ pub(crate) fn is_secure<Body>(request: &http::Request<Body>) -> bool {
         .is_some_and(|connection| connection.scheme == Scheme::Https)
 }
 
-/// The prefix a proxy strips before passing the request on, like Starlette's `request.scope["root_path"]`, set by [`Server::with_root_path`](crate::Server::with_root_path).
+/// The prefix a proxy strips before passing the request on, set by [`Server::with_root_path`](crate::Server::with_root_path).
 ///
 /// Empty when there is none; otherwise it starts with `/` and doesn't end with one.
 ///
@@ -194,11 +194,11 @@ pub fn root_path<Body>(request: &http::Request<Body>) -> &str {
         .map_or("", RootPath::as_str)
 }
 
-/// The URL the app is served at for `request`, like Starlette's `request.base_url`: the [`scheme`], the `Host` header and the [`root_path`], ending with `/`.
+/// The URL the app is served at for `request`: the [`scheme`], the `Host` header and the [`root_path`], ending with `/`.
 ///
 /// Without a `Host` header, or with one that is not a host and port, the server's own address
-/// stands in for it, without the port when it is the scheme's default, 80 or 443, as Starlette
-/// does; with neither, as on a Unix socket, `localhost`.
+/// stands in for it, without the port when it is the scheme's default, 80 or 443;
+/// with neither, as on a Unix socket, `localhost`.
 ///
 /// ```
 /// use thermite_core::base_url;
@@ -214,7 +214,7 @@ pub fn base_url<Body>(request: &http::Request<Body>) -> String {
     base_url_for(request, Protocol::of(request))
 }
 
-// the base URL with the scheme of an HTTP or a WebSocket URL, as Starlette's url_for writes each
+// the base URL with the scheme of an HTTP or a WebSocket URL
 pub(crate) fn base_url_for<Body>(request: &http::Request<Body>, protocol: Protocol) -> String {
     let host = host(request).unwrap_or(Cow::Borrowed("localhost"));
     format!(
@@ -224,7 +224,7 @@ pub(crate) fn base_url_for<Body>(request: &http::Request<Body>, protocol: Protoc
     )
 }
 
-/// The whole URL of `request`, like Starlette's `request.url`: the [`base_url`] without its last `/`, then the path and query.
+/// The whole URL of `request`: the [`base_url`] without its last `/`, then the path and query.
 ///
 /// ```
 /// use thermite_core::request_url;
@@ -242,7 +242,7 @@ pub fn request_url<Body>(request: &http::Request<Body>) -> String {
     url_with(request, scheme(request), &host)
 }
 
-// the URL of the request with `scheme` and `host` in place of its own, as Starlette's URL.replace writes it
+// the URL of the request with `scheme` and `host` in place of its own
 pub(crate) fn url_with<Body>(request: &http::Request<Body>, scheme: &str, host: &str) -> String {
     let path_and_query = request
         .uri()
@@ -251,7 +251,7 @@ pub(crate) fn url_with<Body>(request: &http::Request<Body>, scheme: &str, host: 
     format!("{scheme}://{host}{}{path_and_query}", root_path(request))
 }
 
-// the Host header and its parsed form, when it is a host and an optional numeric port, as Starlette's parse_host_header asks
+// the Host header and its parsed form, when it is a host and an optional numeric port
 pub(crate) fn host_header<Body>(request: &http::Request<Body>) -> Option<(&str, Authority)> {
     let mut headers = request.headers().get_all(HOST).iter();
     let (Some(header), None) = (headers.next(), headers.next()) else {
@@ -261,7 +261,7 @@ pub(crate) fn host_header<Body>(request: &http::Request<Body>) -> Option<(&str, 
     Some((header, parse_authority(header)?))
 }
 
-// the Host header when it is a host and port, else the server's address, as Starlette's URL reads the scope
+// the Host header when it is a host and port, else the server's address
 pub(crate) fn host<Body>(request: &http::Request<Body>) -> Option<Cow<'_, str>> {
     if let Some((header, _)) = host_header(request) {
         return Some(Cow::Borrowed(header));

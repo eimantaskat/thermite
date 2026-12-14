@@ -33,7 +33,7 @@ use crate::router::Router;
 #[cfg(feature = "websocket")]
 use crate::websocket::WebSocketHandler;
 
-/// An app, like FastAPI's `FastAPI`: its routes, state, resources, middleware and, with the `openapi` feature, docs.
+/// An app: its routes, state, resources, middleware and, with the `openapi` feature, docs.
 ///
 /// Handlers are added with [`routes`](Self::routes) and the [`routes!`](crate::routes) macro,
 /// or by method with [`get`](Self::get) and the others; a [`Server`](crate::Server) serves the
@@ -225,7 +225,7 @@ impl App {
         Ok(self)
     }
 
-    /// Adds a middleware, which wraps everything the app answers, the docs (with `openapi`) and 404s included, as in Starlette.
+    /// Adds a middleware, which wraps everything the app answers, the docs (with `openapi`) and 404s included.
     ///
     /// The middleware added last runs first.
     #[must_use]
@@ -234,15 +234,15 @@ impl App {
         self
     }
 
-    /// Answers every response carrying an error of type `E` with what `handler` makes of it, like FastAPI's `exception_handler`.
+    /// Answers every response carrying an error of type `E` with what `handler` makes of it.
     ///
-    /// `handler` gets the request and the error, as FastAPI's `(request, exc)`, and returns a
+    /// `handler` gets the request and the error, and returns a
     /// response, or is `async` and returns a future of one, so it can wait on a database or
     /// another service. A closure annotates both arguments, as in `|request: &RequestInfo,
     /// error: &HttpError|`. `E` can be [`HttpError`](crate::HttpError),
     /// [`RequestValidationError`](crate::RequestValidationError), or an error type of the
     /// app's own that its handlers return. Exception handlers run inside the middleware, which
-    /// sees the replaced response, as in Starlette.
+    /// sees the replaced response.
     /// [`exception_handlers`](crate::exception_handlers) holds the default ones, to answer as
     /// they do.
     ///
@@ -274,7 +274,7 @@ impl App {
         self
     }
 
-    /// Resolves the dependency `T` with `resolve` in place of its own, like FastAPI's `dependency_overrides`, so a test can swap it for its own.
+    /// Resolves the dependency `T` with `resolve` in place of its own, so a test can swap it for its own.
     ///
     /// It counts wherever `T` is taken, by a handler or by another dependency, and on every
     /// route added before or after it. `resolve` runs once per request, or once per use for a
@@ -334,7 +334,7 @@ impl App {
         self
     }
 
-    /// Runs the dependency `T` for every route added after it, its value unused, like `FastAPI(dependencies=[...])`.
+    /// Runs the dependency `T` for every route added after it, its value unused.
     ///
     /// It runs before the dependencies of the routers and the route, and is documented on each
     /// route, as [`Handler::dependency`](crate::Handler::dependency) describes. The docs,
@@ -464,7 +464,7 @@ impl App {
         Ok(self)
     }
 
-    /// Serves `files` under `path`, like mounting Starlette's `StaticFiles`.
+    /// Serves `files` under `path`, for the paths below it that no route matches.
     ///
     /// Routes come first wherever they were added, so a mount at `/` serves what no route answers.
     ///
@@ -482,7 +482,7 @@ impl App {
         Ok(self)
     }
 
-    /// Adds the routes and mounts of `router`, with its prefix, tags and dependencies, like FastAPI's `include_router`.
+    /// Adds the routes and mounts of `router`, with its prefix, tags and dependencies.
     ///
     /// # Errors
     ///

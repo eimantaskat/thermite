@@ -21,7 +21,7 @@ pub use builder::{CorsMiddlewareBuilder, InvalidCors};
 const ANY_METHOD: [&str; 8] = [
     "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY",
 ];
-// browsers send these without asking, and Starlette lists them in every preflight answer
+// browsers send these without asking, and every preflight answer lists them
 const SAFELISTED_HEADERS: [&str; 4] = [
     "Accept",
     "Accept-Language",
@@ -40,7 +40,7 @@ const ANY: HeaderValue = HeaderValue::from_static("*");
 
 type OriginPredicate = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// Starlette's `CORSMiddleware`: answers preflight requests and tells browsers which origins may read a response.
+/// Answers CORS preflight requests and tells browsers which origins may read a response.
 ///
 /// It is made with [`CorsMiddleware::builder`], whose [`build`](CorsMiddlewareBuilder::build)
 /// refuses a policy that would let any site read responses sent with the user's cookies.
@@ -79,7 +79,7 @@ enum Allowed<T> {
 }
 
 impl CorsMiddleware {
-    /// The builder of a CORS policy, starting from Starlette's defaults.
+    /// The builder of a CORS policy, starting closed: no origin allowed.
     #[must_use]
     pub fn builder() -> CorsMiddlewareBuilder {
         CorsMiddlewareBuilder::default()
@@ -233,7 +233,7 @@ impl CorsMiddleware {
     }
 }
 
-// sorted as Starlette sorts them, the safelisted ones capitalized
+// sorted, the safelisted ones capitalized
 fn allowed_headers_value(listed: &[HeaderName]) -> String {
     let mut names: Vec<&str> = SAFELISTED_HEADERS.to_vec();
     for name in listed {

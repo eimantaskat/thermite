@@ -134,7 +134,7 @@ impl Router {
         Ok(())
     }
 
-    // whatever keeps a routed WebSocket from being accepted answers 403, as uvicorn does
+    // whatever keeps a routed WebSocket from being accepted answers 403
     pub(super) fn dispatch_websocket(
         &self,
         request: &Request,
@@ -177,7 +177,7 @@ impl Router {
                         key,
                         &route.websocket_limits.resolved,
                     ),
-                    // FastAPI closes with 1008 before accepting, which uvicorn answers with 403
+                    // a refusal before accepting answers 403, since there is no connection to close with 1008
                     None => Dispatch::Respond(refusal(StatusCode::FORBIDDEN)),
                 }
             }

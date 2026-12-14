@@ -2,7 +2,7 @@ use std::path::Path;
 
 use http::HeaderValue;
 
-// Python 3.14's defaults, less what Python adds from the system, sorted; text types with Starlette's charset
+// a fixed table rather than the system's, so every machine answers alike, sorted; text types with `charset=utf-8`
 const MEDIA_TYPES: [(&str, &str); 198] = [
     ("3g2", "audio/3gpp2"),
     ("3gp", "audio/3gpp"),
@@ -213,7 +213,7 @@ const MEDIA_TYPES: [(&str, &str); 198] = [
     ("zip", "application/zip"),
 ];
 
-// only the last extension counts, so `.tar.gz` is a gzip file, where Python says tar
+// only the last extension counts, so `.tar.gz` is a gzip file
 pub(super) fn guess(path: &Path) -> HeaderValue {
     let media_type = path
         .extension()

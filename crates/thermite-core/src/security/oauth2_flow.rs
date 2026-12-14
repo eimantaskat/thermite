@@ -38,7 +38,7 @@ impl OAuth2Flow {
         }
     }
 
-    /// The password flow of FastAPI's `OAuth2PasswordBearer`: the client posts a username and password to `token_url`.
+    /// The password flow: the client posts a username and password to `token_url`.
     #[must_use]
     pub fn password(token_url: impl Into<String>) -> Self {
         Self::new(Grant::Password {
@@ -46,7 +46,7 @@ impl OAuth2Flow {
         })
     }
 
-    /// The authorization code flow of FastAPI's `OAuth2AuthorizationCodeBearer`: the user logs in at `authorization_url`, and the client trades the code for a token at `token_url`.
+    /// The authorization code flow: the user logs in at `authorization_url`, and the client trades the code for a token at `token_url`.
     #[must_use]
     pub fn authorization_code(
         authorization_url: impl Into<String>,
@@ -58,14 +58,14 @@ impl OAuth2Flow {
         })
     }
 
-    /// Where the client gets a new token, FastAPI's `refreshUrl`.
+    /// Where the client gets a new token, the flow's `refreshUrl`.
     #[must_use]
     pub fn with_refresh_url(mut self, refresh_url: impl Into<String>) -> Self {
         self.refresh_url = Some(refresh_url.into());
         self
     }
 
-    /// A scope the client can ask for, with what it allows, one entry of FastAPI's `scopes`; a name given again keeps its place and takes the new description.
+    /// A scope the client can ask for, with what it allows, one entry of the flow's `scopes`; a name given again keeps its place and takes the new description.
     #[must_use]
     pub fn with_scope(mut self, name: impl Into<String>, description: impl Into<String>) -> Self {
         self.scopes
@@ -81,7 +81,7 @@ impl OAuth2Flow {
     }
 
     #[cfg(feature = "openapi")]
-    // `flows` in the key order of FastAPI's models: the refresh URL and scopes come first
+    // `flows` in a fixed key order: the refresh URL and scopes come first
     pub(super) fn json_schema(&self) -> Value {
         let mut flow = Map::new();
         if let Some(refresh_url) = &self.refresh_url {
@@ -120,7 +120,7 @@ mod tests {
 
     #[cfg(feature = "openapi")]
     #[test]
-    fn documents_each_flow_as_fastapi_does() {
+    fn documents_each_flow() {
         let password = OAuth2Flow::password("token")
             .with_refresh_url("refresh")
             .with_scope("me", "Read me");
