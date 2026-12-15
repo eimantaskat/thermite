@@ -2,6 +2,8 @@ use std::fmt;
 use std::time::Duration;
 
 use http::Method;
+#[cfg(feature = "rate-limit")]
+use thermite_core::RateLimit;
 use thermite_core::{InputLimits, RouteDescription, RouteError};
 #[cfg(feature = "websocket")]
 use thermite_core::{IntoWebSocketOrigins, InvalidOrigin, WebSocketLimits, WebSocketOrigins};
@@ -44,23 +46,27 @@ pub struct Route {
 }
 
 // the route's own, or else those of the innermost router around it that sets them
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct RouteLimits {
     pub(crate) body: Option<usize>,
     pub(crate) body_read_timeout: Option<BodyReadTimeout>,
     // each input limit merged on its own, as `InputLimits::or` does
     pub(crate) input: InputLimits,
+    #[cfg(feature = "rate-limit")]
+    pub(crate) rate_limit: Option<RateLimit>,
     // set on an HTTP route only by its own call, which the core refuses
     #[cfg(feature = "websocket")]
     pub(crate) websocket: Option<WebSocketLimits>,
 }
 
 impl RouteLimits {
-    fn or(self, outer: Self) -> Self {
+    fn or(self, outer: &Self) -> Self {
         Self {
             body: self.body.or(outer.body),
             body_read_timeout: self.body_read_timeout.or(outer.body_read_timeout),
             input: self.input.or(outer.input),
+            #[cfg(feature = "rate-limit")]
+            rate_limit: self.rate_limit.or_else(|| outer.rate_limit.clone()),
             #[cfg(feature = "websocket")]
             websocket: match (self.websocket, outer.websocket) {
                 (Some(own), Some(outer)) => Some(own.or(outer)),
@@ -79,6 +85,10 @@ impl RouteLimits {
         #[cfg(feature = "websocket")]
         if let Some(limits) = self.websocket {
             description = description.with_websocket_limits(limits);
+        }
+        #[cfg(feature = "rate-limit")]
+        if let Some(limit) = self.rate_limit {
+            description = description.with_rate_limit(limit);
         }
         description.with_input_limits(self.input)
     }
@@ -326,6 +336,37 @@ impl Route {
         self
     }
 
+    /// Counts this route's requests against `limit`, in place of the limit of a [`Router`](crate::Router) around it, answering 429 with `Retry-After` past it.
+    ///
+    /// The route checks it once a request has matched it, before reading its parameters, so
+    /// the server has already read the body within the route's
+    /// [body limit](Self::body_limit) and [read timeout](Self::body_read_timeout). A limit
+    /// added as middleware with [`App::middleware`](crate::App::middleware) counts the request
+    /// first, so the route's limit can only make it stricter. A limit given to several routes
+    /// counts their requests together; each built on its own counts on its own. A WebSocket
+    /// route counts its handshakes. With the `openapi` feature the route's operation lists the
+    /// 429. A later call replaces an earlier one.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, Method, RateLimit, Route};
+    ///
+    /// async fn login() {}
+    ///
+    /// fn app() -> Result<App, Box<dyn std::error::Error>> {
+    ///     let attempts = RateLimit::builder(5, Duration::from_secs(60)).build()?;
+    ///     Ok(App::new().routes([Route::new(Method::POST, "/login", login).rate_limit(attempts)])?)
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[cfg(feature = "rate-limit")]
+    #[must_use]
+    pub fn rate_limit(mut self, limit: RateLimit) -> Self {
+        self.limits.rate_limit = Some(limit);
+        self
+    }
+
     /// The message size, pings and idle timeout of this WebSocket route, in place of its router's or the app's [`WebSocketLimits`](crate::App::websocket_limits).
     ///
     /// Only the limits set in `limits` are the route's own; each one left unset is taken from
@@ -407,18 +448,18 @@ impl Route {
                 RouteLimits {
                     body: None,
                     body_read_timeout: None,
-                    ..router.limits
+                    ..router.limits.clone()
                 }
             }
             #[cfg(feature = "websocket")]
             Kind::Http => RouteLimits {
                 websocket: None,
-                ..router.limits
+                ..router.limits.clone()
             },
             #[cfg(not(feature = "websocket"))]
-            Kind::Http => router.limits,
+            Kind::Http => router.limits.clone(),
         };
-        self.limits = self.limits.or(limits);
+        self.limits = self.limits.or(&limits);
         self
     }
 

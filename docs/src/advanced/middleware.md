@@ -53,7 +53,7 @@ A handshake is told apart the same way without the `websocket` feature, where no
 {{#include ../../../docs_src/src/bin/provided_middleware.rs:provided}}
 ```
 
-These come with Thermite, beside [`CorsMiddleware`](../tutorial/cors.md) and [`GZipMiddleware`](../tutorial/middleware.md#gzip):
+These come with Thermite, beside [`CorsMiddleware`](../tutorial/cors.md), [`GZipMiddleware`](../tutorial/middleware.md#gzip) and, with the `rate-limit` feature, [`RateLimit`](rate-limiting.md):
 
 - `TrustedHostMiddleware` answers a 400 `Invalid host header` in plain text to a request whose `Host` header is none of the allowed hosts, guarding against Host header attacks. `*.example.com` allows every subdomain, `*` any host, and a `*` anywhere else, a pattern that is not a bare host (`example.com:8000`, `https://example.com`), an empty pattern `""` or an empty list is refused when the middleware is built. A request for `example.com` is redirected to `www.example.com` when only that is allowed, unless `.www_redirect(false)`.
 - `HttpsRedirectMiddleware` answers a request over `http` with a `307` to the same URL over `https`, and a handshake over `ws` with one to `wss`, dropping the port when it is 80 or 443. The redirect is built from the `Host` header, so it takes the same host patterns and answers any other host's plain request, or one with no `Host` header, with the same 400, so a request can't send the client to a host it names; `*` redirects any host that a `Host` header names. A request already over `https` passes whatever its host, so `TrustedHostMiddleware` with the same patterns checks those.

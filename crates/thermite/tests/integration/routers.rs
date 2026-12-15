@@ -155,6 +155,11 @@ fn debug_output_shows_prefix_tags_and_routes() {
     } else {
         ""
     };
+    let rate_limit = if cfg!(feature = "rate-limit") {
+        ", rate_limit: None"
+    } else {
+        ""
+    };
     let (websocket_limits, websocket_origins) = if cfg!(feature = "websocket") {
         (", websocket: None", "websocket_origins: None, ")
     } else {
@@ -164,7 +169,7 @@ fn debug_output_shows_prefix_tags_and_routes() {
     assert_eq!(
         format!("{router:?}"),
         format!(
-            r#"Router {{ prefix: "/items", tags: ["items"], dependencies: [], scopes: [], limits: RouteLimits {{ body: None, body_read_timeout: None, input: InputLimits {{ query_parameters: None, form_fields: None, {files}, errors: None, error_input_size: None, error_location_size: None }}{websocket_limits} }}, {websocket_origins}routes: [PUT /{{item_id}}], {mounts}invalid: None }}"#
+            r#"Router {{ prefix: "/items", tags: ["items"], dependencies: [], scopes: [], limits: RouteLimits {{ body: None, body_read_timeout: None, input: InputLimits {{ query_parameters: None, form_fields: None, {files}, errors: None, error_input_size: None, error_location_size: None }}{rate_limit}{websocket_limits} }}, {websocket_origins}routes: [PUT /{{item_id}}], {mounts}invalid: None }}"#
         )
     );
 }

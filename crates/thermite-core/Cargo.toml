@@ -18,6 +18,8 @@ docs-ui = ["openapi"]
 gzip = ["server", "dep:flate2"]
 multipart = ["server", "dep:multer"]
 openapi = ["server"]
+# RateLimit, counting requests per client in memory
+rate-limit = ["server"]
 regex = ["dep:regex"]
 # the server, routing and request handling; without it only schemas build
 server = [

@@ -31,6 +31,8 @@ mod openapi_feature;
 mod optional_extractors;
 mod partial_updates;
 mod password_fields;
+#[cfg(feature = "rate-limit")]
+mod rate_limits;
 mod regex_feature;
 mod repeated_values;
 mod request_ids;

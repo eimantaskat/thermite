@@ -12,6 +12,8 @@ use crate::description::RouteDescription;
 use crate::handler::Request;
 use crate::handshake::refusal;
 use crate::parse::InputLimits;
+#[cfg(feature = "rate-limit")]
+use crate::rate_limit::RateLimit;
 use crate::request_body::ReadTimeout;
 use crate::route_error::RouteError;
 use crate::websocket::{
@@ -31,6 +33,8 @@ pub(super) struct WebSocketRoute {
     websocket_limits: Resolved<WebSocketLimits>,
     // the router's when the route has none of its own
     websocket_origins: Option<WebSocketOrigins>,
+    #[cfg(feature = "rate-limit")]
+    rate_limit: Option<RateLimit>,
     // the handler's future outlives the request once the connection is upgraded
     handler: Arc<dyn BoxedWebSocketHandler>,
 }
@@ -115,6 +119,8 @@ impl Router {
                     path: Some(path.clone()),
                     error,
                 })?;
+        #[cfg(feature = "rate-limit")]
+        let rate_limit = description.rate_limit().cloned();
         let Checked { inputs, .. } = check_description(description, &pattern)?;
         if inputs.body.is_some() {
             return Err(RouteError::WebSocketBody { path });
@@ -127,6 +133,8 @@ impl Router {
                 input_limits,
                 websocket_limits,
                 websocket_origins,
+                #[cfg(feature = "rate-limit")]
+                rate_limit,
                 handler: Arc::new(handler),
             },
         )?;
@@ -134,7 +142,7 @@ impl Router {
         Ok(())
     }
 
-    // whatever keeps a routed WebSocket from being accepted answers 403
+    // whatever keeps a routed WebSocket from being accepted answers 403, but for its rate limit's 429
     pub(super) fn dispatch_websocket(
         &self,
         request: &Request,
@@ -149,6 +157,14 @@ impl Router {
                 value: route,
                 parameters,
             } => {
+                #[cfg(feature = "rate-limit")]
+                if let Some(refusal) = route
+                    .rate_limit
+                    .as_ref()
+                    .and_then(|limit| limit.refusal(request))
+                {
+                    return Dispatch::Respond(refusal);
+                }
                 let origins = route
                     .websocket_origins
                     .as_ref()

@@ -49,6 +49,7 @@
 - [Cargo features](advanced/features.md)
 - [Defaults and limits](advanced/defaults-and-limits.md)
 - [Behind a proxy](advanced/behind-a-proxy.md)
+- [Rate limiting](advanced/rate-limiting.md)
 
 # Deployment
 

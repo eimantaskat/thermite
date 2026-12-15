@@ -8,6 +8,8 @@ use serde_json::Value;
 
 use crate::decoder::{BodyDecoder, Decoder};
 use crate::parse::InputLimits;
+#[cfg(feature = "rate-limit")]
+use crate::rate_limit::RateLimit;
 use crate::request_body::ReadTimeout;
 use crate::response::allows_body;
 use crate::schema::{Field, Schema, UnknownFields};
@@ -39,6 +41,8 @@ pub struct RouteDescription {
     body_limit: Option<usize>,
     body_read_timeout: ReadTimeout,
     input_limits: InputLimits,
+    #[cfg(feature = "rate-limit")]
+    rate_limit: Option<RateLimit>,
     #[cfg(feature = "websocket")]
     websocket_limits: Option<WebSocketLimits>,
     #[cfg(feature = "websocket")]
@@ -179,6 +183,8 @@ impl RouteDescription {
             body_limit: None,
             body_read_timeout: ReadTimeout::Server,
             input_limits: InputLimits::default(),
+            #[cfg(feature = "rate-limit")]
+            rate_limit: None,
             #[cfg(feature = "websocket")]
             websocket_limits: None,
             #[cfg(feature = "websocket")]
@@ -256,6 +262,20 @@ impl RouteDescription {
     #[must_use]
     pub fn with_input_limits(mut self, limits: InputLimits) -> Self {
         self.input_limits = limits;
+        self
+    }
+
+    /// Counts this route's requests against `limit`, answering 429 past it before the route reads its parameters.
+    ///
+    /// The router checks it once it has matched the route, after the server has read the
+    /// body and after the middleware has run; a [`RateLimit`] added as a middleware counts the
+    /// same request too, first. A limit given to several routes counts their requests together. A
+    /// WebSocket route counts its handshakes. With the `openapi` feature the route's operation
+    /// lists the 429. A later call replaces an earlier one.
+    #[cfg(feature = "rate-limit")]
+    #[must_use]
+    pub fn with_rate_limit(mut self, limit: RateLimit) -> Self {
+        self.rate_limit = Some(limit);
         self
     }
 
@@ -621,6 +641,11 @@ impl RouteDescription {
 
     pub(crate) fn input_limits(&self) -> InputLimits {
         self.input_limits
+    }
+
+    #[cfg(feature = "rate-limit")]
+    pub(crate) fn rate_limit(&self) -> Option<&RateLimit> {
+        self.rate_limit.as_ref()
     }
 
     #[cfg(feature = "websocket")]

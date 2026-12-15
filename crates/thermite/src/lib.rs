@@ -46,6 +46,8 @@
 //! - `openapi`: the OpenAPI document, served once `App::docs` is given its path, and the app's
 //!   settings for it, such as `App::title`; routes keep their summaries, tags and descriptions
 //!   without it, which only the document shows
+//! - `rate-limit`: `RateLimit`, counting each client's requests in memory, added as
+//!   middleware or given to a route or router, answering 429 with `Retry-After` past the limit
 //! - `regex`: a field's `pattern`, as `#[model(pattern = "^[a-z]+$")]` or [`Schema::pattern`];
 //!   without it the derive refuses one and adding a route with one fails. [`Schema::exact`]
 //!   needs no feature
@@ -224,6 +226,8 @@ pub use thermite_core::{
     WebSocketSender, WebSocketSetting,
 };
 pub use thermite_core::{Field, Limit, Schema, SchemaProblem, UnknownFields, Value};
+#[cfg(feature = "rate-limit")]
+pub use thermite_core::{InvalidRateLimit, RateLimit, RateLimitBuilder, RateLimitKey};
 pub use thermite_macros::Model;
 #[cfg(feature = "websocket")]
 pub use thermite_macros::websocket;
