@@ -106,7 +106,7 @@ A body that may be `null` is `Json<Option<Item>>`: the body is still required, a
 The docs show it as `anyOf` the `Item` and `null`.
 An `Option` inside the body, such as `Vec<Option<i64>>`, is read the same way, and a value that isn't null is checked as the inner type, with that type's errors only.
 
-Only an extractor that can be absent can be taken as an `Option`: the body, [a security scheme](security.md), and [a value from a middleware](../advanced/using-request-directly.md#a-value-from-a-middleware).
+Only an extractor that can be absent can be taken as an `Option`: the body, [a security scheme](security.md), and [a value from a middleware](../advanced/using-request-directly.md#a-value-from-the-server-or-a-middleware).
 A parameter is made optional by its field, as [Query parameters](query-params.md#optional-parameters) shows, so `Option<Query<T>>` doesn't compile.
 
 ## In the docs
