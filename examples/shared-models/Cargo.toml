@@ -1,0 +1,20 @@
+[package]
+name = "shared-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# no `server`: the models build without the HTTP server, for a client to depend on
+[dependencies]
+chrono = { workspace = true, features = ["serde"] }
+serde = { workspace = true, features = ["derive"] }
+thermite = { workspace = true, features = ["chrono", "regex", "uuid"] }
+uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

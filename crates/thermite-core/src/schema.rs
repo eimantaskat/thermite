@@ -6,6 +6,7 @@ mod guided;
 #[cfg(feature = "openapi")]
 mod json_schema;
 mod pattern;
+mod problem;
 mod uuid;
 
 use std::collections::{HashMap, HashSet};
@@ -13,18 +14,19 @@ use std::sync::Arc;
 
 use serde_json::{Number, Value};
 
-use crate::route_error::SchemaProblem;
 use crate::validation::{ErrorReport, Location};
 
 use coerce::Context;
 pub(crate) use coerce::Source;
 use constraints::Constraints;
+#[cfg(feature = "server")]
 pub(crate) use echo::echo_unknown;
 use pattern::Pattern;
 
 pub use constraints::Limit;
 #[cfg(feature = "openapi")]
 pub(crate) use json_schema::{Components, JsonSchema, NameConflict, entries, title};
+pub use problem::SchemaProblem;
 
 /// The shape of a value, which validation checks and coerces against and the docs show as JSON Schema.
 #[derive(Debug, Clone, PartialEq, Eq)]

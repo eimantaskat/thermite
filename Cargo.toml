@@ -10,8 +10,9 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/eimantaskat/thermite"
 
 [workspace.dependencies]
-thermite = { path = "crates/thermite" }
-thermite-core = { path = "crates/thermite-core" }
+# default features off, so a member names the ones it uses, `server` among them
+thermite = { path = "crates/thermite", default-features = false }
+thermite-core = { path = "crates/thermite-core", default-features = false }
 thermite-macros = { path = "crates/thermite-macros" }
 # password hashing for the full example, pure Rust
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }

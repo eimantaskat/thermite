@@ -481,7 +481,7 @@ mod tests {
     use crate::description::{OperationDocs, RouteDescription};
     use crate::handler::{Request, Response};
     use crate::openapi::{Contact, ExternalDocs, License};
-    use crate::route_error::SchemaProblem;
+    use crate::schema::SchemaProblem;
     use crate::schema::{Field, Schema};
     use crate::security::ApiKeyLocation;
 

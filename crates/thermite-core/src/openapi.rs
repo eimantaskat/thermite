@@ -16,7 +16,7 @@ mod url_problem;
 use http::{Method, StatusCode};
 
 use crate::description::ResponseDescription;
-use crate::route_error::SchemaProblem;
+use crate::schema::SchemaProblem;
 pub use info::{Contact, ExternalDocs, License, Tag};
 pub use pages::DocsPages;
 pub use paths::DocsPaths;

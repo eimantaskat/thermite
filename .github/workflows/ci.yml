@@ -62,6 +62,18 @@ jobs:
       - run: cargo test -p thermite-core --all-features --features serde_json/arbitrary_precision
       - run: cargo test -p thermite --all-features --features serde_json/arbitrary_precision
 
+  # a crate of models alone, which a client shares with its server, builds no server
+  models-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          tree=$(cargo tree -p shared-models -e normal --prefix none)
+          if grep -E '^(http|hyper|hyper-util|mio|tokio) ' <<< "$tree"; then
+            echo "shared-models builds the server"
+            exit 1
+          fi
+
   # the Swagger UI and ReDoc files built into the docs pages, byte for byte those of their pinned npm packages
   docs-assets:
     runs-on: ubuntu-latest

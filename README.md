@@ -65,7 +65,7 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["docs-
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Optional parts are [Cargo features](https://eimantaskat.github.io/thermite/advanced/features.html), all off by default: the example needs `docs-ui`, and `TestClient` needs `test-client`.
+Optional parts are [Cargo features](https://eimantaskat.github.io/thermite/advanced/features.html), all off by default but `server`: the example needs `docs-ui`, and `TestClient` needs `test-client`. A crate of models shared with a client turns the default features off and builds no server.
 
 ## Documentation
 
@@ -80,6 +80,7 @@ Optional parts are [Cargo features](https://eimantaskat.github.io/thermite/advan
 | `crates/thermite` | Rust front-end that turns Rust handlers into route descriptions |
 | `crates/thermite-macros` | The derive and route attribute macros, re-exported by `thermite` |
 | `examples/full-app` | A complete app: settings, a database, login, tests and a Dockerfile |
+| `examples/shared-models` | Models for a server and its clients, built without the server |
 | `docs`, `docs_src` | The user guide (mdBook), and the tested program behind each page and behind the example above |
 | `benchmarks` | Comparisons with other frameworks, run by hand |
 | `fuzz` | cargo-fuzz targets for the request parsers |
