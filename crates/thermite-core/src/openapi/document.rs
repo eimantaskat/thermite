@@ -270,6 +270,14 @@ fn describe_responses<'router>(
             Some((JSON, Some(http_error()?))),
         );
     }
+    if operation.rate_limited {
+        merge(
+            &mut documented,
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too Many Requests",
+            Some((JSON, Some(http_error()?))),
+        );
+    }
     if reads_input(operation) {
         match validation {
             Validation::Core => merge(
@@ -506,6 +514,7 @@ mod tests {
             responses: &[],
             security: &[],
             scopes: &[],
+            rate_limited: false,
         }
     }
 
@@ -879,6 +888,27 @@ mod tests {
             properties["extra"]["items"],
             json!({"type": "string", "contentMediaType": "application/octet-stream"})
         );
+    }
+
+    #[cfg(feature = "rate-limit")]
+    #[test]
+    fn a_route_with_its_own_rate_limit_lists_its_429() {
+        let limit = crate::RateLimit::builder(1, std::time::Duration::from_secs(1))
+            .build()
+            .unwrap();
+
+        let limited = responses(items().with_rate_limit(limit));
+        let unlimited = responses(items());
+
+        assert_eq!(statuses(&limited), ["200", "429"]);
+        assert_eq!(
+            limited["429"],
+            json!({
+                "description": "Too Many Requests",
+                "content": json_content(http_error().unwrap()),
+            })
+        );
+        assert_eq!(statuses(&unlimited), ["200"]);
     }
 
     #[test]

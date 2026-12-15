@@ -44,6 +44,8 @@ mod middleware;
 mod openapi;
 #[cfg(feature = "server")]
 mod parse;
+#[cfg(feature = "rate-limit")]
+mod rate_limit;
 #[cfg(feature = "server")]
 mod request_body;
 #[cfg(feature = "server")]
@@ -111,6 +113,8 @@ pub use openapi::{
 };
 #[cfg(feature = "server")]
 pub use parse::InputLimits;
+#[cfg(feature = "rate-limit")]
+pub use rate_limit::{InvalidRateLimit, RateLimit, RateLimitBuilder, RateLimitKey};
 #[cfg(feature = "server")]
 pub use request_body::BodyReading;
 #[cfg(feature = "server")]

@@ -4,6 +4,8 @@ mod mount;
 use std::time::Duration;
 
 use http::Method;
+#[cfg(feature = "rate-limit")]
+use thermite_core::RateLimit;
 #[cfg(feature = "static-files")]
 use thermite_core::StaticFiles;
 use thermite_core::{InputLimits, RouteError};
@@ -154,6 +156,38 @@ impl Router {
     #[must_use]
     pub fn input_limits(mut self, limits: InputLimits) -> Self {
         self.limits.input = limits;
+        self
+    }
+
+    /// Counts the requests of every route of the router without [its own](Route::rate_limit) limit against `limit`, together.
+    ///
+    /// The routes share one count, so a client may send `limit`'s requests to them all
+    /// together, not to each. It reaches the routers included in this one too, the innermost
+    /// router's limit winning, and WebSocket routes count their handshakes. A limit added as
+    /// middleware with [`App::middleware`](crate::App::middleware) counts each request as well,
+    /// first. A later call replaces an earlier one.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite::{App, RateLimit, Router, post, routes};
+    ///
+    /// #[post("/reports")]
+    /// async fn create_report() {}
+    ///
+    /// fn app() -> Result<App, Box<dyn std::error::Error>> {
+    ///     let reports = Router::new()
+    ///         .prefix("/admin")
+    ///         .rate_limit(RateLimit::builder(10, Duration::from_secs(60)).build()?)
+    ///         .routes(routes![create_report]);
+    ///     Ok(App::new().include_router(reports)?)
+    /// }
+    /// # assert!(app().is_ok());
+    /// ```
+    #[cfg(feature = "rate-limit")]
+    #[must_use]
+    pub fn rate_limit(mut self, limit: RateLimit) -> Self {
+        self.limits.rate_limit = Some(limit);
         self
     }
 
@@ -359,7 +393,7 @@ impl Router {
                 tags: &tags,
                 dependencies: &dependencies,
                 scopes: &scopes,
-                limits,
+                limits: limits.clone(),
                 #[cfg(feature = "websocket")]
                 websocket_origins: websocket_origins.as_ref(),
             })

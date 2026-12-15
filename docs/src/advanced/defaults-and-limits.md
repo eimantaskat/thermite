@@ -93,6 +93,19 @@ A `loc` past its limit has the keys the client sent cut, a map's keys and the na
 A field declared as a password, with `Schema::password()` as the login forms' `password` and `client_secret` are, is echoed as `"**********"` wherever it appears, in the whole object a missing field's error echoes too, before the input is measured. A list, map or model sent in another shape is echoed as `"**********"` whole when it would hold a password.
 These two rules bound what an invalid request can make the server send back, and a field declared as a password never reaches a log or a browser through a 422.
 
+## Rate limits
+
+With the `rate-limit` feature, a [`RateLimit`](rate-limiting.md) has these:
+
+| Limit | Default | Setting | Past it |
+| --- | --- | --- | --- |
+| Requests per period from one client | None; given to `RateLimit::builder(count, period)`, a count of at least 1 and a period from 1 ns to 365 days, at least 1 ns for each request | `RateLimit::builder` | 429 `{"detail":"Too Many Requests"}` with `Retry-After`, in whole seconds rounded up, at least 1 |
+| Requests one client sends at once | The count | `RateLimitBuilder::burst`, at least 1, earned back within 365 days | 429, as above |
+| Clients counted at once | 100,000 | `RateLimitBuilder::max_clients`; `None` turns the cap off | A new client gets 503 `{"detail":"Service Unavailable"}` with `Retry-After`, the earliest time room may free up |
+
+A setting out of range makes `RateLimitBuilder::build` return an `InvalidRateLimit`.
+A request the limit can't find a key for, when the key function returns `None` or a request through a Unix socket has no address, is answered with 500.
+
 ## Static files
 
 | Limit | Default | Setting | Past it |
@@ -168,8 +181,9 @@ The same kind of refusal answers the same status wherever it happens:
 | 415 | A body is sent without a `Content-Type`, or under one the route doesn't read: JSON (`application/json` or `+json`, in UTF-8) for a JSON body, urlencoded (in UTF-8), or multipart with the `multipart` feature, for a form; `{"detail": "Unsupported Media Type. Expected application/json."}` names what the route reads |
 | 416 | A range starts past the end of a static file |
 | 422 | A parameter or body of an HTTP route is invalid, in the `{"detail": [...]}` shape of [Handling errors](../tutorial/handling-errors.md#the-422-body), a body that isn't JSON, a JSON object repeating a key, a single value sent more than once, and a field or query parameter its model doesn't have included |
+| 429 | A client sent more requests than a [rate limit](rate-limiting.md) allows, with `Retry-After` |
 | 431 | The headers are more or larger than the limit |
-| 503 | The app is slower to answer than the request timeout, or an upload would take the uploads on disk past their limit, or the disk is full |
+| 503 | The app is slower to answer than the request timeout, an upload would take the uploads on disk past their limit, or the disk is full, or a rate limit counts as many clients as it may and a new one sends a request, with `Retry-After` |
 
 An empty body is no body whatever its `Content-Type`: a JSON body is missing (422), and a form is empty.
 A body cut short by the client closing its side of the connection normally is malformed, and answered 400. One cut short by the client resetting the connection, including while the request waits for a background task place, is answered with nothing, and the access log shows the request without a status.

@@ -1,0 +1,366 @@
+mod gcra;
+mod key;
+mod table;
+
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use http::header::RETRY_AFTER;
+use http::{HeaderValue, StatusCode};
+use tokio::time::Instant;
+
+use crate::handler::{Request, Response};
+use crate::http_error::HttpError;
+use crate::middleware::{Middleware, Next};
+use crate::response::internal_server_error;
+use crate::timeout_range::LONGEST_TIMEOUT;
+use gcra::Quota;
+use key::Fingerprinter;
+use table::{Outcome, Table};
+
+pub use key::RateLimitKey;
+
+const DEFAULT_MAX_CLIENTS: usize = 100_000;
+const NANOS_PER_SECOND: u64 = 1_000_000_000;
+
+type KeyFunction = Arc<dyn Fn(&Request) -> Option<RateLimitKey> + Send + Sync>;
+
+/// Limits how many requests each client sends, counted in memory, answering 429 with `Retry-After` past the limit.
+///
+/// Built with [`RateLimit::builder`]: `count` requests per `period`, and up to a
+/// [burst](RateLimitBuilder::burst) of them at once. Added as a [`Middleware`] it counts every
+/// request of the app, WebSocket handshakes and 404s included; given to a route with
+/// [`RouteDescription::with_rate_limit`](crate::RouteDescription::with_rate_limit) it counts
+/// that route's requests once their route is known.
+///
+/// A client is the [address](RateLimitKey::client) a request came from, unless the limit is
+/// given its own [key](RateLimitBuilder::key). Clones share one count, so a limit given to
+/// several routes counts their requests together. Each process counts on its own: several
+/// instances of an app behind one load balancer each let the full rate through.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use thermite_core::RateLimit;
+///
+/// // 100 requests a minute, of which 20 may come at once
+/// let limit = RateLimit::builder(100, Duration::from_secs(60)).burst(20).build()?;
+/// # Ok::<(), thermite_core::InvalidRateLimit>(())
+/// ```
+#[derive(Clone)]
+pub struct RateLimit(Arc<Shared>);
+
+struct Shared {
+    settings: Settings,
+    quota: Quota,
+    key: Option<KeyFunction>,
+    fingerprinter: Fingerprinter,
+    started: Instant,
+    table: Mutex<Table>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Settings {
+    count: u32,
+    period: Duration,
+    burst: Option<u32>,
+    max_clients: Option<usize>,
+}
+
+/// The settings of a [`RateLimit`], checked by [`build`](Self::build); made with [`RateLimit::builder`].
+#[derive(Clone)]
+#[must_use]
+pub struct RateLimitBuilder {
+    settings: Settings,
+    key: Option<KeyFunction>,
+}
+
+/// A [`RateLimit`] that [`RateLimitBuilder::build`] refuses.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidRateLimit {
+    /// The count of requests is zero, which would refuse every request.
+    #[error("a rate limit allows at least one request per period")]
+    ZeroCount,
+    /// The period is zero or longer than 365 days.
+    #[error("a rate limit's period must be longer than zero and at most 365 days, not {period:?}")]
+    PeriodOutOfRange {
+        /// The period as given.
+        period: Duration,
+    },
+    /// The period is shorter than a nanosecond for each request.
+    #[error(
+        "a rate limit of {count} requests per {period:?} gives each request less than a nanosecond"
+    )]
+    IntervalTooShort {
+        /// The count as given.
+        count: u32,
+        /// The period as given.
+        period: Duration,
+    },
+    /// The burst is zero, which would refuse every request.
+    #[error("a rate limit's burst is at least one request")]
+    ZeroBurst,
+    /// The burst takes longer than 365 days to earn back, which a client's count would have to remember.
+    #[error(
+        "a burst of {burst} requests takes {window:?} to earn back at this rate, longer than 365 days"
+    )]
+    BurstTooLong {
+        /// The burst as given.
+        burst: u32,
+        /// How long the burst takes to earn back.
+        window: Duration,
+    },
+    /// The most clients counted at once is zero, which would refuse every request.
+    #[error("a rate limit counts at least one client; None turns the cap off")]
+    ZeroMaxClients,
+}
+
+impl RateLimit {
+    /// The builder of a limit of `count` requests per `period` for each client.
+    ///
+    /// The burst is `count` unless [set](RateLimitBuilder::burst), and at most 100 000
+    /// clients are [counted at once](RateLimitBuilder::max_clients).
+    pub fn builder(count: u32, period: Duration) -> RateLimitBuilder {
+        RateLimitBuilder {
+            settings: Settings {
+                count,
+                period,
+                burst: None,
+                max_clients: Some(DEFAULT_MAX_CLIENTS),
+            },
+            key: None,
+        }
+    }
+
+    // counts the request; None lets it through, else a 429 past the limit, a 503 for a new client of a full table, a 500 for no key
+    pub(crate) fn refusal(&self, request: &Request) -> Option<Response> {
+        let shared = &*self.0;
+        let key = match &shared.key {
+            Some(key) => key(request),
+            None => RateLimitKey::client(request),
+        };
+        let Some(key) = key else {
+            if shared.key.is_some() {
+                tracing::error!(
+                    "the rate limit's key function gave no key for a request, so it is refused"
+                );
+            } else {
+                tracing::error!(
+                    "the rate limit found no client address for a request, so it is refused: it came through a Unix socket with no proxy trusted there"
+                );
+            }
+            return Some(internal_server_error());
+        };
+        let fingerprint = shared.fingerprinter.fingerprint(&key);
+        let now = nanos(Instant::now().saturating_duration_since(shared.started));
+        let mut table = shared.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let was_full = table.is_full();
+        let outcome = table.check(shared.quota, fingerprint, now);
+        drop(table);
+        match outcome {
+            Outcome::Allowed => None,
+            Outcome::Limited(wait) => Some(refused(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too Many Requests",
+                wait,
+            )),
+            Outcome::Full(wait) => {
+                if !was_full {
+                    tracing::warn!(
+                        max_clients = shared.settings.max_clients,
+                        "the rate limit counts as many clients as it may, so new clients are refused with 503 until one goes idle"
+                    );
+                }
+                Some(refused(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Service Unavailable",
+                    wait,
+                ))
+            }
+        }
+    }
+}
+
+impl Middleware for RateLimit {
+    async fn call(&self, request: Request, next: Next) -> Response {
+        match self.refusal(&request) {
+            Some(response) => response,
+            None => next.run(request).await,
+        }
+    }
+
+    fn runs_on_handshakes(&self) -> bool {
+        true
+    }
+}
+
+// clones count together, so they are the same limit
+impl PartialEq for RateLimit {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for RateLimit {}
+
+impl fmt::Debug for RateLimit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0
+            .settings
+            .write(formatter.debug_struct("RateLimit"), self.0.key.is_some())
+    }
+}
+
+impl fmt::Debug for RateLimitBuilder {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.settings.write(
+            formatter.debug_struct("RateLimitBuilder"),
+            self.key.is_some(),
+        )
+    }
+}
+
+impl Settings {
+    fn write(&self, mut debug: fmt::DebugStruct<'_, '_>, own_key: bool) -> fmt::Result {
+        debug
+            .field("count", &self.count)
+            .field("period", &self.period)
+            .field("burst", &self.burst.unwrap_or(self.count))
+            .field("max_clients", &self.max_clients)
+            .field("key", &if own_key { "custom" } else { "client" })
+            .finish()
+    }
+
+    fn quota(&self) -> Result<Quota, InvalidRateLimit> {
+        let Self {
+            count,
+            period,
+            burst,
+            max_clients,
+        } = *self;
+        if count == 0 {
+            return Err(InvalidRateLimit::ZeroCount);
+        }
+        if period.is_zero() || period > LONGEST_TIMEOUT {
+            return Err(InvalidRateLimit::PeriodOutOfRange { period });
+        }
+        // rounded up, so the rate is never more than asked for
+        let interval = nanos(period).div_ceil(u64::from(count));
+        if nanos(period) < u64::from(count) {
+            return Err(InvalidRateLimit::IntervalTooShort { count, period });
+        }
+        let burst = burst.unwrap_or(count);
+        if burst == 0 {
+            return Err(InvalidRateLimit::ZeroBurst);
+        }
+        // checked unrounded, so a burst of the count fits any period the builder takes
+        let exact_window = period * burst / count;
+        if exact_window > LONGEST_TIMEOUT {
+            return Err(InvalidRateLimit::BurstTooLong {
+                burst,
+                window: exact_window,
+            });
+        }
+        let window = interval.saturating_mul(u64::from(burst));
+        if max_clients == Some(0) {
+            return Err(InvalidRateLimit::ZeroMaxClients);
+        }
+        Ok(Quota::new(interval, window))
+    }
+}
+
+impl RateLimitBuilder {
+    /// How many requests a client may send at once, after sending none for a while; the count by default.
+    ///
+    /// A client that has used its burst gets one more request each `period / count`. A
+    /// smaller burst spreads a client's requests out; a larger one lets it send more at once
+    /// than the period allows on average. Building fails with [`InvalidRateLimit::ZeroBurst`]
+    /// for zero, and with [`InvalidRateLimit::BurstTooLong`] when earning the burst back
+    /// takes longer than 365 days.
+    pub fn burst(mut self, requests: u32) -> Self {
+        self.settings.burst = Some(requests);
+        self
+    }
+
+    /// The most clients the limit counts at once, 100 000 by default.
+    ///
+    /// A client is counted until it has earned its whole burst back, then forgotten. While the
+    /// limit counts this many, a request from a new client is answered with 503 and a
+    /// `Retry-After` saying when room may free up at the earliest; the clients already counted
+    /// are answered as before. Looking for clients to forget goes through them all, so when it
+    /// frees less than a sixteenth of them, new clients are refused for the interval between
+    /// requests, at least 100 ms and at most a second, before it looks again. A new client is never let through uncounted. `None`
+    /// turns the cap off, so the count grows with the clients sending at once. Building fails
+    /// with [`InvalidRateLimit::ZeroMaxClients`] for `Some(0)`.
+    pub fn max_clients(mut self, clients: impl Into<Option<usize>>) -> Self {
+        self.settings.max_clients = clients.into();
+        self
+    }
+
+    /// Counts requests by what `key` makes of each, such as an API key or a user, in place of the client's address.
+    ///
+    /// A request for which it returns `None` is refused with a 500, and the error is logged,
+    /// since a request the limit can't count is not let through. A key function that may find
+    /// no key falls back to [`RateLimitKey::client`] itself.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite_core::{RateLimit, RateLimitKey};
+    ///
+    /// let limit = RateLimit::builder(1000, Duration::from_secs(3600))
+    ///     .key(|request| {
+    ///         request
+    ///             .headers()
+    ///             .get("x-api-key")
+    ///             .map(RateLimitKey::from)
+    ///             .or_else(|| RateLimitKey::client(request))
+    ///     })
+    ///     .build()?;
+    /// # Ok::<(), thermite_core::InvalidRateLimit>(())
+    /// ```
+    pub fn key(
+        mut self,
+        key: impl Fn(&Request) -> Option<RateLimitKey> + Send + Sync + 'static,
+    ) -> Self {
+        self.key = Some(Arc::new(key));
+        self
+    }
+
+    /// The limit, its count starting empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`InvalidRateLimit`] for a count, burst or most clients of zero, a period of
+    /// zero or longer than 365 days, a period shorter than a nanosecond for each request, or a
+    /// burst that takes longer than 365 days to earn back.
+    pub fn build(self) -> Result<RateLimit, InvalidRateLimit> {
+        let quota = self.settings.quota()?;
+        Ok(RateLimit(Arc::new(Shared {
+            settings: self.settings,
+            quota,
+            key: self.key,
+            fingerprinter: Fingerprinter::default(),
+            started: Instant::now(),
+            table: Mutex::new(Table::new(self.settings.max_clients)),
+        })))
+    }
+}
+
+// a clock past 584 years stops at its end, which the algorithm takes
+fn nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+fn refused(status: StatusCode, detail: &'static str, wait: u64) -> Response {
+    let seconds = wait.div_ceil(NANOS_PER_SECOND).max(1);
+    HttpError::new(status, detail)
+        .with_header(RETRY_AFTER, HeaderValue::from(seconds))
+        .into_response()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

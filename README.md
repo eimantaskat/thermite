@@ -50,7 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Extractors for path, query, headers, cookies, JSON, forms and files, validated against their models, with one 422 body for every validation failure
 - An OpenAPI document generated from the same types, and Swagger UI and ReDoc built in, served only where the app names them
 - Dependencies injected into handlers, with cleanup, overridable in tests; security with API keys, HTTP Basic, bearer tokens and OAuth2 scopes
-- Middleware (CORS, GZip), background tasks, static files, streaming, server-sent events and WebSockets
+- Middleware (CORS, GZip, rate limiting), background tasks, static files, streaming, server-sent events and WebSockets
 - `TestClient`, which sends requests to an app without opening a port
 - Closed by default: every resource a request can use is bounded, by a named setting or a fixed value, and security settings start safe ([Defaults and limits](https://eimantaskat.github.io/thermite/advanced/defaults-and-limits.html))
 

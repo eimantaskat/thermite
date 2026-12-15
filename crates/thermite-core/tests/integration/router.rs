@@ -910,3 +910,40 @@ mod streamed_and_rewritten {
         Ok(())
     }
 }
+
+#[cfg(feature = "rate-limit")]
+#[tokio::test]
+async fn a_route_with_a_rate_limit_answers_429_past_it_before_reading_its_parameters() -> TestResult
+{
+    let limit = thermite_core::RateLimit::builder(1, std::time::Duration::from_secs(60)).build()?;
+    let router = one_route(
+        described(Method::GET, "/items").parameter(Parameter::query("q", Schema::integer())),
+        answering("found"),
+    )?;
+    let mut limited = Router::new();
+    limited.route(
+        described(Method::GET, "/items")
+            .parameter(Parameter::query("q", Schema::integer()))
+            .with_rate_limit(limit),
+        answering("found"),
+    )?;
+    let open = InProcessServer::start(router).await?;
+    let limited = InProcessServer::start(limited).await?;
+    let get = |uri: &'static str| http::Request::builder().uri(uri).body(Bytes::new());
+
+    let first = limited.send(get("/items?q=1")?).await?;
+    let invalid = limited.send(get("/items?q=x")?).await?;
+    let unlimited = [
+        open.send(get("/items?q=1")?).await?,
+        open.send(get("/items?q=1")?).await?,
+    ];
+
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(invalid.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(invalid.headers()[http::header::RETRY_AFTER], "60");
+    assert_eq!(
+        unlimited.map(|response| response.status()),
+        [StatusCode::OK; 2]
+    );
+    Ok(())
+}

@@ -33,6 +33,8 @@ use crate::handshake::{is_handshake, is_handshake_head};
 use crate::handshake::{refusal, valid_key};
 use crate::http_error::HttpError;
 use crate::parse::{InputError, InputLimits, TextPart, check_single_headers};
+#[cfg(feature = "rate-limit")]
+use crate::rate_limit::RateLimit;
 #[cfg(feature = "multipart")]
 use crate::request_body::UnreadBody;
 use crate::request_body::{BodyReading, BodyRefusal, ReadTimeout, ServerBodyLimit};
@@ -136,6 +138,8 @@ struct Route {
     body_limit: Option<usize>,
     body_read_timeout: ReadTimeout,
     input_limits: Resolved<InputLimits>,
+    #[cfg(feature = "rate-limit")]
+    rate_limit: Option<RateLimit>,
     #[cfg(feature = "multipart")]
     form: FormUse,
     #[cfg(feature = "openapi")]
@@ -196,6 +200,7 @@ pub(crate) struct Operation<'router> {
     pub(crate) responses: &'router [ResponseDescription],
     pub(crate) security: &'router [SecuritySchemeDescription],
     pub(crate) scopes: &'router [String],
+    pub(crate) rate_limited: bool,
 }
 
 enum Dispatch<'router> {
@@ -281,6 +286,8 @@ impl Router {
         #[cfg(feature = "websocket")]
         websocket::refuse_websocket_settings(&description)?;
         let input_limits = Resolved::new(description.input_limits(), self.limits);
+        #[cfg(feature = "rate-limit")]
+        let rate_limit = description.rate_limit().cloned();
         let Checked {
             inputs,
             #[cfg(feature = "openapi")]
@@ -302,6 +309,8 @@ impl Router {
                 body_limit,
                 body_read_timeout,
                 input_limits,
+                #[cfg(feature = "rate-limit")]
+                rate_limit,
                 #[cfg(feature = "multipart")]
                 form,
                 #[cfg(feature = "openapi")]
@@ -414,6 +423,10 @@ impl Router {
                 responses: &route.documented.responses,
                 security: &route.documented.security,
                 scopes: &route.documented.scopes,
+                #[cfg(feature = "rate-limit")]
+                rate_limited: route.rate_limit.is_some(),
+                #[cfg(not(feature = "rate-limit"))]
+                rate_limited: false,
             })
             .collect()
     }
@@ -451,6 +464,14 @@ impl Router {
                 value: route,
                 parameters,
             } => {
+                #[cfg(feature = "rate-limit")]
+                if let Some(refusal) = route
+                    .rate_limit
+                    .as_ref()
+                    .and_then(|limit| limit.refusal(request))
+                {
+                    return Dispatch::Respond(refusal);
+                }
                 let limits = &route.input_limits.resolved;
                 let body_limit = body_limit(route, request);
                 if body_limit.is_some_and(|limit| request.body().len() > limit) {
