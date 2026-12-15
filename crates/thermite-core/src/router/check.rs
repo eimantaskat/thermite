@@ -131,6 +131,13 @@ pub(super) fn check_description(
                 });
             }
             check_schema(schema, SchemaLocation::Response(response.status()), &path)?;
+            if let Some(name) = schema.kept_missing_field() {
+                return Err(RouteError::KeptMissingInResponse {
+                    path,
+                    status: response.status(),
+                    name: name.to_owned(),
+                });
+            }
         }
     }
     if let Some(name) = security
@@ -297,14 +304,17 @@ fn flatten(declarations: Declarations, path: &str, inputs: &mut Inputs) -> Resul
     }
 }
 
-// a form value is text or a file, so a field can only be one of those or a list of them
+// a form value is text or a file, so a field can only be one of those or a list of them, and is never null
 fn check_form_fields(body: &Schema, path: &str) -> Result<(), RouteError> {
     let Some(fields) = body.fields() else {
         return Err(RouteError::FormBodyNotObject {
             path: path.to_owned(),
         });
     };
-    if let Some(field) = fields.iter().find(|field| !field.schema().is_form_field()) {
+    if let Some(field) = fields
+        .iter()
+        .find(|field| !field.schema().is_form_field() || field.keeps_missing())
+    {
         return Err(RouteError::UnsupportedFormFieldType {
             path: path.to_owned(),
             name: field.name().to_owned(),
@@ -338,6 +348,8 @@ fn check_parameter(
         ParameterLocation::Header if parameter.header_name().is_none() => {
             return Err(RouteError::InvalidHeaderName { path, name });
         }
+        // text never holds null, so a missing value could not be told from one
+        _ if field.keeps_missing() => false,
         // a cookie name holds one value, so a list could never validate
         ParameterLocation::Path | ParameterLocation::Cookie => field.schema().is_scalar(),
         ParameterLocation::Query | ParameterLocation::Header => {
@@ -1254,6 +1266,93 @@ mod tests {
                 Err(RouteError::InvalidDefault { name, .. }) if name == "limit"
             ));
         }
+    }
+
+    #[test]
+    fn refuses_a_default_on_a_kept_missing_field_given_before_or_after() {
+        let body = |field: Field| items("/items").body(Schema::object([field]));
+        let count = || Field::new("count", Schema::integer());
+        let given = [
+            count().with_default(1).keep_missing(),
+            count().keep_missing().with_default(1),
+            count().optional().with_default(1).keep_missing(),
+        ];
+
+        for field in given {
+            assert!(matches!(
+                check(&body(field)),
+                Err(RouteError::InvalidDefault { name, .. }) if name == "count"
+            ));
+        }
+        for field in [count().keep_missing(), count().optional().keep_missing()] {
+            assert_eq!(check(&body(field.clone().optional())), Ok(()));
+            assert_eq!(check(&body(field)), Ok(()));
+        }
+    }
+
+    // text never holds null, so a missing value could not be told from one
+    #[test]
+    fn refuses_a_kept_missing_parameter_or_form_field() {
+        let kept = || Field::new("count", Schema::integer()).keep_missing();
+        for location in [
+            ParameterLocation::Query,
+            ParameterLocation::Header,
+            ParameterLocation::Cookie,
+        ] {
+            assert_eq!(
+                check(&items("/items").parameter(Parameter::new(location, kept()))),
+                Err(RouteError::UnsupportedParameterType {
+                    path: "/items".to_owned(),
+                    location,
+                    name: "count".to_owned()
+                })
+            );
+        }
+        assert_eq!(
+            check(
+                &items("/items/{count}").parameter(Parameter::new(ParameterLocation::Path, kept()))
+            ),
+            Err(RouteError::OptionalPathParameter {
+                path: "/items/{count}".to_owned(),
+                name: "count".to_owned()
+            })
+        );
+        assert_eq!(
+            check(&items("/items").form_body(Schema::object([kept()]))),
+            Err(RouteError::UnsupportedFormFieldType {
+                path: "/items".to_owned(),
+                name: "count".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn refuses_a_kept_missing_field_at_any_depth_of_a_response() {
+        let kept = Schema::object([Field::new("count", Schema::integer()).keep_missing()]);
+        let schemas = [
+            kept.clone(),
+            Schema::array(Schema::object([Field::new("inner", kept.clone())])),
+            Schema::map(Schema::nullable(kept.clone())),
+        ];
+
+        for schema in schemas {
+            let description = items("/items")
+                .response(ResponseDescription::success(StatusCode::OK).with_schema(schema));
+            assert_eq!(
+                check(&description),
+                Err(RouteError::KeptMissingInResponse {
+                    path: "/items".to_owned(),
+                    status: StatusCode::OK,
+                    name: "count".to_owned()
+                })
+            );
+        }
+        let plain =
+            items("/items").response(ResponseDescription::success(StatusCode::OK).with_schema(
+                Schema::object([Field::new("count", Schema::integer()).optional()]),
+            ));
+        assert_eq!(check(&plain), Ok(()));
+        assert_eq!(check(&items("/items").body(kept)), Ok(()));
     }
 
     #[test]

@@ -269,8 +269,12 @@ impl Field {
                 location,
                 container.cloned().unwrap_or_default(),
             )),
-            (Some(Value::Null), Presence::Nullable(_)) => Ok(Value::Null),
+            (Some(Value::Null), Presence::Nullable(_) | Presence::KeptMissing(_)) => {
+                Ok(Value::Null)
+            }
             (None, Presence::Default(default) | Presence::Nullable(default)) => Ok(default.clone()),
+            // an object leaves such a field out before it gets here, and routes reading one elsewhere are refused
+            (None, Presence::KeptMissing(_)) => Ok(Value::Null),
             (Some(value), _) => self.schema.validate_within(value, location, context),
         }
     }
@@ -705,6 +709,9 @@ fn object(
             break;
         }
         let member = members.get_mut(field.name()).map(mem::take);
+        if member.is_none() && field.keeps_missing() {
+            continue;
+        }
         let location = location.key(&field.name);
         match field.validate_within(member, &location, original.as_ref(), context) {
             Ok(validated) => {
@@ -1466,6 +1473,50 @@ mod tests {
         assert_eq!(
             check(&item, json!({"limit": "7"})),
             failed(ErrorKind::IntType, json!(["body", "limit"]), json!("7"))
+        );
+    }
+
+    #[test]
+    fn leaves_a_kept_missing_field_out_and_checks_its_value_against_the_schema() {
+        let item = Schema::object([
+            Field::new("description", Schema::string().max_length(3)).keep_missing(),
+            Field::new("count", Schema::integer()),
+        ]);
+
+        assert_eq!(check(&item, json!({"count": 1})), Ok(json!({"count": 1})));
+        assert_eq!(
+            check(&item, json!({"description": null, "count": 1})),
+            Ok(json!({"description": null, "count": 1}))
+        );
+        assert_eq!(
+            check(&item, json!({"count": 1, "description": "abc"})),
+            Ok(json!({"description": "abc", "count": 1}))
+        );
+        assert_eq!(
+            check(&item, json!({"description": 5, "count": 1})),
+            failed(
+                ErrorKind::StringType,
+                json!(["body", "description"]),
+                json!(5)
+            )
+        );
+        assert!(check(&item, json!({"description": "abcd", "count": 1})).is_err());
+    }
+
+    // a route reading one anywhere else is refused, so this only keeps the answer defined
+    #[test]
+    fn reads_a_kept_missing_value_outside_an_object_as_null_when_missing() {
+        let description = Field::new("description", Schema::string()).keep_missing();
+
+        assert_eq!(
+            description.validate(
+                None,
+                Source::Json,
+                &Location::root("body"),
+                None,
+                &ErrorReport::unlimited()
+            ),
+            Ok(Value::Null)
         );
     }
 

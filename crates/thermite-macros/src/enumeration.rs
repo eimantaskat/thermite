@@ -34,7 +34,7 @@ pub(crate) fn expand(
                     "`#[model(...)]` goes on the fields of a struct, not on a variant",
                 ));
             }
-            let serde = serde_attributes::field(&variant.attrs)?;
+            let serde = serde_attributes::field(&variant.attrs, false)?;
             Ok(serde.rename.unwrap_or_else(|| {
                 let name = variant.ident.unraw().to_string();
                 match container.rename_all {

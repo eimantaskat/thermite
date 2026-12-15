@@ -17,6 +17,7 @@
 - [Request files](tutorial/request-files.md)
 - [Handling errors](tutorial/handling-errors.md)
 - [Route settings in the docs](tutorial/route-configuration.md)
+- [Partial updates](tutorial/partial-updates.md)
 - [Dependencies](tutorial/dependencies.md)
 - [Dependencies on routes, routers and the app](tutorial/route-dependencies.md)
 - [Dependencies with cleanup](tutorial/dependencies-with-cleanup.md)

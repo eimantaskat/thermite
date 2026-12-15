@@ -1,0 +1,5 @@
+error: a `Patch` field needs `#[serde(default)]`, so that a field left out reads as `Patch::Missing` rather than `Patch::Null`
+ --> tests/derive_errors/patch_without_serde_default.rs:6:5
+  |
+6 |     description: Patch<String>,
+  |     ^^^^^^^^^^^

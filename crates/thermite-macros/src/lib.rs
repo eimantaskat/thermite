@@ -5,6 +5,7 @@
 
 mod doc_comment;
 mod enumeration;
+mod field_type;
 mod into_response;
 mod model;
 mod model_attributes;
@@ -27,9 +28,16 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// default while null stays `None`; a plain `default` or `default = None` doesn't compile, as an
 /// `Option` already defaults to `None`. An `Option` is recognised by its name alone, as a macro
 /// sees no types: a field whose type is an alias of one is a required field whose value may be
-/// null. Serde's
+/// null. An `Option<Option<T>>` doesn't compile, as serde reads a missing field and null
+/// alike as `None`. Serde's
 /// `rename` and `rename_all` rename fields as they do for serde, and a generic struct works
 /// with type parameters that implement `ToSchema`.
+///
+/// A `Patch<T>` field, for a partial update, may be missing, null or a `T`, and a missing field
+/// reads as `Patch::Missing`. It needs `#[serde(default)]`, the only place the derive takes that
+/// attribute, and takes no `#[model(default)]`. Like an `Option`, it is recognised by its name,
+/// so a type of your own named `Patch` is read as `thermite::Patch`, and an `Option` or a
+/// `Patch` inside it doesn't compile.
 ///
 /// A struct read from a body, a form or a query says what happens to a key none of its fields
 /// has. With serde's `#[serde(deny_unknown_fields)]` each such key fails with
@@ -43,8 +51,8 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 ///
 /// `#[model(...)]` also takes constraints: `gt`, `ge`, `lt`, `le` and
 /// `multiple_of` for numbers, `min_length` and `max_length` for strings, lists, sets and maps,
-/// and `pattern` for strings, which needs thermite's `regex` feature. On an `Option` field they
-/// apply to the value inside it. A constraint on a type it does not apply to fails when the
+/// and `pattern` for strings, which needs thermite's `regex` feature. On an `Option` or a
+/// `Patch` field they apply to the value inside it. A constraint on a type it does not apply to fails when the
 /// route is added.
 ///
 /// `#[model(password)]` marks a string field as a password: the docs show it with

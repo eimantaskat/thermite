@@ -1,0 +1,15 @@
+error[E0277]: `Vec<Patch<std::string::String>>` has no schema, so it cannot be validated or documented
+ --> tests/derive_errors/patch_inside_a_list.rs:6:11
+  |
+6 |     tags: Vec<Patch<String>>,
+  |           ^^^^^^^^^^^^^^^^^^ no schema for this type
+  |
+  = help: the trait `ToSchema` is not implemented for `Vec<Patch<std::string::String>>`
+  = note: derive `Model` on a struct, or implement `ToSchema` for the type
+help: the trait `ToSchema` is conditionally implemented for `Vec<T>`
+ --> src/model/standard.rs
+  |
+  | impl<T: ToSchema> ToSchema for Vec<T> {
+  | ^^^^^^^^--------^^^^^^^^^^^^^^^^^^^^^
+  |         |
+  |         unsatisfied requirement introduced here: `Patch<std::string::String>: ToSchema`

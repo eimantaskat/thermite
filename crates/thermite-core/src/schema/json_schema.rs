@@ -123,8 +123,13 @@ impl Field {
     ) -> Result<JsonSchema, NameConflict> {
         let schema = self.schema.json_schema(components)?;
         let mut schema = match self.presence {
-            Presence::Nullable(_) if !self.schema.is_nullable() => nullable(schema),
-            Presence::Required | Presence::Default(_) | Presence::Nullable(_) => schema,
+            Presence::Nullable(_) | Presence::KeptMissing(_) if !self.schema.is_nullable() => {
+                nullable(schema)
+            }
+            Presence::Required
+            | Presence::Default(_)
+            | Presence::Nullable(_)
+            | Presence::KeptMissing(_) => schema,
         };
         // a reference stands for the model, which carries its own title
         if !schema.contains_key("$ref") {
@@ -132,7 +137,7 @@ impl Field {
         }
         // an optional field without a default shows no `default: null`; one with a default shows it
         match &self.presence {
-            Presence::Required | Presence::Nullable(Value::Null) => {}
+            Presence::Required | Presence::Nullable(Value::Null) | Presence::KeptMissing(_) => {}
             Presence::Default(value) | Presence::Nullable(value) => {
                 schema.insert("default".to_owned(), value.clone());
             }
@@ -399,6 +404,31 @@ mod tests {
             })
         );
         assert_eq!(schema.get("required"), None);
+    }
+
+    #[test]
+    fn describes_a_kept_missing_field_as_not_required_and_nullable_once() {
+        let (schema, _) = document(&Schema::object([
+            Field::new("size", Schema::integer().less_than(10)).keep_missing(),
+            Field::new("rating", Schema::nullable(Schema::integer())).keep_missing(),
+        ]));
+
+        assert_eq!(
+            schema,
+            json!({
+                "properties": {
+                    "size": {
+                        "anyOf": [{"exclusiveMaximum": 10, "type": "integer"}, {"type": "null"}],
+                        "title": "Size"
+                    },
+                    "rating": {
+                        "anyOf": [{"type": "integer"}, {"type": "null"}],
+                        "title": "Rating"
+                    }
+                },
+                "type": "object"
+            })
+        );
     }
 
     #[test]

@@ -171,6 +171,19 @@ pub enum RouteError {
         /// The response's status.
         status: StatusCode,
     },
+    /// A response schema holding a field that stays out when missing, which only a request body reads.
+    #[error(
+        "the {status} response of `{path}` holds `{name}`, a field kept out when missing, \
+         which only a request body reads"
+    )]
+    KeptMissingInResponse {
+        /// The route's path, prefix included.
+        path: String,
+        /// The response's status.
+        status: StatusCode,
+        /// The field's name.
+        name: String,
+    },
     /// An object schema with the same field twice.
     #[error("{location} of `{path}` has the field `{name}` more than once in one object")]
     DuplicateField {
