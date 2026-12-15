@@ -42,6 +42,7 @@ and logs `Message text was: hello`.
 
 After the `WebSocket`, a handler takes the same extractors as an HTTP route, read from the handshake request: `Path`, `Query`, `Header`, `Cookie`, `State` and [dependencies](../tutorial/dependencies.md).
 A browser can't set headers on a WebSocket, which is why this example reads a cookie or a `token` in the query instead.
+`BackgroundTasks` is the exception: a session ends with no response for [background tasks](../tutorial/background-tasks.md) to run after, so a WebSocket route that takes it, itself or through a dependency, the router's and the app's included, is refused when it is added, with `RouteError::WebSocketBackgroundTasks`.
 
 When a dependency or an extractor of your own fails, the handshake is answered with its rejection and no connection is made: `/items/foo/ws` without a cookie or a token answers a 403 with `{"detail":"Not authenticated"}`.
 `WebSocketException` is what a handler returns, not what a dependency fails with, so a dependency refuses with its rejection, as over HTTP.

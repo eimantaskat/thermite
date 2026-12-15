@@ -431,8 +431,10 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns a [`RouteError`] when the route's path or what its handler reads is invalid, or it
-    /// matches the same handshakes as a WebSocket route already added.
+    /// Returns a [`RouteError`] when the route's path or what its handler reads is invalid, it
+    /// matches the same handshakes as a WebSocket route already added, or it takes
+    /// [`BackgroundTasks`](crate::BackgroundTasks), itself or through a dependency, which nothing
+    /// would run ([`RouteError::WebSocketBackgroundTasks`]).
     #[cfg(feature = "websocket")]
     pub fn websocket<Function, Extractors>(
         mut self,

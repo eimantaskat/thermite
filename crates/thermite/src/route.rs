@@ -137,6 +137,11 @@ impl Route {
     }
 
     /// A WebSocket route at `path`; the handshake is a GET, which only WebSocket routes answer.
+    ///
+    /// A session ends with no response for background tasks to run after, so adding a route
+    /// whose handler or one of its dependencies, the routers' and the app's included, takes
+    /// [`BackgroundTasks`](crate::BackgroundTasks) fails with
+    /// [`RouteError::WebSocketBackgroundTasks`].
     #[cfg(feature = "websocket")]
     pub fn websocket<Function, Extractors>(path: impl Into<String>, handler: Function) -> Self
     where
@@ -439,6 +444,13 @@ impl Route {
         };
         let needed_by = shown(self.kind, &description);
         let scope = self.requirements.request_scope();
+        // a session ends with no response to run tasks after, so `add` would answer Ok for nothing
+        #[cfg(feature = "websocket")]
+        if self.kind == Kind::WebSocket && scope.background_tasks {
+            return Err(RouteError::WebSocketBackgroundTasks {
+                path: description.path().to_owned(),
+            });
+        }
         if !scope.security_scopes && !description.scopes().is_empty() {
             lifespan.note_unchecked_scopes(&needed_by, description.scopes());
         }

@@ -268,6 +268,15 @@ pub enum RouteError {
         /// The route's path, prefix included.
         path: String,
     },
+    /// A WebSocket route whose handler takes [`BackgroundTasks`](crate::BackgroundTasks), which nothing would run, since a session ends with no response to run them after.
+    #[cfg(feature = "websocket")]
+    #[error(
+        "the WebSocket route `{path}` takes background tasks, which run only after an HTTP response"
+    )]
+    WebSocketBackgroundTasks {
+        /// The route's path, prefix included.
+        path: String,
+    },
     /// A route's [body read timeout](crate::RouteDescription::with_body_read_timeout) of zero or longer than 365 days.
     #[error(
         "the body read timeout of {timeout:?} for {method} `{path}` is outside the range it takes, {shortest:?} to {longest:?}"
