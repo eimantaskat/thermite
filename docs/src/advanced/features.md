@@ -1,7 +1,7 @@
 # Cargo features
 
 A feature is an optional part of a crate, turned on in `Cargo.toml`.
-Every feature of Thermite is off unless the app turns it on, so an app builds only the parts it uses and none of the crates behind the rest:
+Every feature of Thermite but `server` is off unless the app turns it on, so an app builds only the parts it uses and none of the crates behind the rest:
 
 ```toml
 [dependencies]
@@ -16,6 +16,7 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["gzip"
 | `multipart` | Forms sent as `multipart/form-data` and the files in them, `UploadFile`, [Request files](../tutorial/request-files.md) | multer |
 | `openapi` | The OpenAPI document, served once `App::docs` is given its path, and the app's settings for it, [Metadata and docs URLs](../tutorial/metadata.md) | None, only Thermite's own code |
 | `regex` | A field's `pattern`, [Validations](../tutorial/validations.md#strings-in-the-query) | regex |
+| `server` | On by default: the server and everything an app runs on it, routing, extractors, responses and middleware. Every other feature but `chrono`, `regex` and `uuid` turns it on. Without it only models build, as [Models without the server](#models-without-the-server) shows | hyper, tokio, http and the crates they use |
 | `static-files` | `StaticFiles` and `mount`, [Static files](../tutorial/static-files.md) | None, only Thermite's own code |
 | `test-client` | `TestClient`, which sends requests to an app without a socket, [Testing](../tutorial/testing.md) | None, only Thermite's own code |
 | `uuid` | UUIDs in models, [Extra data types](../tutorial/extra-data-types.md) | uuid |
@@ -43,3 +44,26 @@ The one exception is what describes a route for the docs, which compiles without
 
 `Schema::exact("password")` needs no feature: it accepts that one string, and the docs and a 422 show it as the pattern `^password$`.
 The OAuth2 login forms check `grant_type` this way, so [Security](../tutorial/security.md) needs no feature.
+
+## Models without the server
+
+A server and its clients, such as a CLI or a desktop app, can share one crate of models, so both sides read and write the same types.
+That crate turns the default features off, so it builds `#[derive(Model)]`, the schemas and `Patch`, and none of the server:
+
+```toml
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+thermite = { git = "https://github.com/eimantaskat/thermite", default-features = false, features = ["chrono", "regex", "uuid"] }
+uuid = { version = "1", features = ["serde"] }
+```
+
+```rust
+{{#include ../../../examples/shared-models/src/lib.rs:models}}
+```
+
+The client writes and reads these with serde. The server depends on `thermite` with its default features as well, and uses them in its routes as any other model.
+Without `server`, none of hyper, tokio or http is built for the models crate.
+The routes, extractors and responses don't exist, nor do the route attributes such as `#[get]` or `#[derive(IntoResponse)]`.
+Validation runs only on requests, so a client sends what it builds as it is, and the server refuses anything that doesn't match with a 422.
+The example is in [`examples/shared-models`](https://github.com/eimantaskat/thermite/tree/main/examples/shared-models).

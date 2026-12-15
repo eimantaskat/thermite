@@ -12,35 +12,49 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
+default = ["server"]
 # Swagger UI and ReDoc, built in, which read the document
 docs-ui = ["openapi"]
-gzip = ["dep:flate2"]
-multipart = ["dep:multer"]
-openapi = []
+gzip = ["server", "dep:flate2"]
+multipart = ["server", "dep:multer"]
+openapi = ["server"]
 regex = ["dep:regex"]
-static-files = []
-test-client = []
-websocket = ["dep:tokio-tungstenite", "futures-util/sink"]
+# the server, routing and request handling; without it only schemas build
+server = [
+    "dep:base64",
+    "dep:bytes",
+    "dep:futures-util",
+    "dep:http",
+    "dep:http-body-util",
+    "dep:httpdate",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tokio",
+    "dep:tracing",
+]
+static-files = ["server"]
+test-client = ["server"]
+websocket = ["server", "dep:tokio-tungstenite", "futures-util/sink"]
 
 [dependencies]
-base64.workspace = true
-bytes.workspace = true
+base64 = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
-futures-util.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-httpdate.workspace = true
-hyper = { workspace = true, features = ["http1", "server"] }
-hyper-util = { workspace = true, features = ["tokio"] }
+futures-util = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+httpdate = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
 multer = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 # the Deserialize traits for reading JSON that refuses repeated keys, already built for serde_json
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, optional = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-tungstenite = { workspace = true, optional = true }
-tracing.workspace = true
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 # the crate itself with the test client, so its tests and doctests can use InProcessServer
