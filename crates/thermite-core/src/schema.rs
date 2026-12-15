@@ -646,6 +646,23 @@ impl Schema {
         }
     }
 
+    // the name of the first field at any depth that stays out when missing
+    pub(crate) fn kept_missing_field(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Array(items) | Kind::Set(items) | Kind::Map(items) | Kind::Nullable(items) => {
+                items.kept_missing_field()
+            }
+            Kind::Object { fields, .. } => fields.iter().find_map(|field| {
+                if field.keeps_missing() {
+                    Some(field.name())
+                } else {
+                    field.schema.kept_missing_field()
+                }
+            }),
+            _ => None,
+        }
+    }
+
     // a reference names its model only by name, so one body may hold one model per name
     pub(crate) fn conflicting_model_name(&self) -> Option<&str> {
         self.conflicting_model_name_among(&mut HashMap::new())
@@ -743,6 +760,8 @@ enum Presence {
     Default(Value),
     // may also be null, and the default may be: `x: int | None = None` defaults to null, `x: int | None = 5` to 5
     Nullable(Value),
+    // may also be null, and stays out when left out; a default given to it is kept only to be refused
+    KeptMissing(Option<Value>),
 }
 
 impl Field {
@@ -765,6 +784,33 @@ impl Field {
         self.presence = match self.presence {
             Presence::Required => Presence::Nullable(Value::Null),
             Presence::Default(value) | Presence::Nullable(value) => Presence::Nullable(value),
+            kept @ Presence::KeptMissing(_) => kept,
+        };
+        self
+    }
+
+    /// Makes the field one a partial update reads: it may be missing or null, and a missing
+    /// field stays out of the validated object instead of becoming null.
+    ///
+    /// The document shows it as not required and nullable. Only a JSON body can tell a missing
+    /// field from null, so adding a route that reads such a field from the query, a header, a
+    /// cookie or a form fails with
+    /// [`RouteError::UnsupportedParameterType`](crate::RouteError::UnsupportedParameterType) or
+    /// [`RouteError::UnsupportedFormFieldType`](crate::RouteError::UnsupportedFormFieldType),
+    /// one reading it from the path with
+    /// [`RouteError::OptionalPathParameter`](crate::RouteError::OptionalPathParameter),
+    /// and one that sends it in a response with
+    /// [`RouteError::KeptMissingInResponse`](crate::RouteError::KeptMissingInResponse). A missing
+    /// field has nothing to take the place of, so a default given to it, before or after, fails
+    /// with [`RouteError::InvalidDefault`](crate::RouteError::InvalidDefault).
+    #[must_use]
+    pub fn keep_missing(mut self) -> Self {
+        self.presence = match self.presence {
+            Presence::Required | Presence::Nullable(Value::Null) => Presence::KeptMissing(None),
+            Presence::Default(value) | Presence::Nullable(value) => {
+                Presence::KeptMissing(Some(value))
+            }
+            kept @ Presence::KeptMissing(_) => kept,
         };
         self
     }
@@ -780,6 +826,7 @@ impl Field {
         self.presence = match self.presence {
             Presence::Required | Presence::Default(_) => Presence::Default(value),
             Presence::Nullable(_) => Presence::Nullable(value),
+            Presence::KeptMissing(_) => Presence::KeptMissing(Some(value)),
         };
         self
     }
@@ -809,6 +856,10 @@ impl Field {
         self.presence == Presence::Required
     }
 
+    pub(crate) fn keeps_missing(&self) -> bool {
+        matches!(self.presence, Presence::KeptMissing(_))
+    }
+
     pub(crate) fn invalid_default(&self) -> Option<&str> {
         self.invalid_default_within(&Models::default())
     }
@@ -820,7 +871,10 @@ impl Field {
     // a default skips validation on its way to serde, so it must already be what validation returns
     fn invalid_default_within(&self, models: &Models<'_>) -> Option<&str> {
         let default = match &self.presence {
-            Presence::Required | Presence::Nullable(Value::Null) => None,
+            Presence::KeptMissing(Some(_)) => return Some(&self.name),
+            Presence::Required | Presence::Nullable(Value::Null) | Presence::KeptMissing(None) => {
+                None
+            }
             Presence::Default(default) | Presence::Nullable(default) => Some(default),
         };
         if let Some(default) = default

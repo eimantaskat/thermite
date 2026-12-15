@@ -177,6 +177,7 @@ impl<'schema, A> Members<'schema, A> {
                     Presence::Required => true,
                     Presence::Nullable(default) => !default.is_null(),
                     Presence::Default(default) => field.schema.is_nullable() && !default.is_null(),
+                    Presence::KeptMissing(_) => false,
                 }
         });
         if missing { refused() } else { Ok(()) }
@@ -207,7 +208,10 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for Members<'_, A> {
         let Some(field) = self.next.take() else {
             return refused();
         };
-        let nullable = matches!(field.presence, Presence::Nullable(_));
+        let nullable = matches!(
+            field.presence,
+            Presence::Nullable(_) | Presence::KeptMissing(_)
+        );
         let guide = Guide::new(&field.schema, nullable, self.models);
         self.map.next_value_seed(GuidedSeed { guide, seed })
     }

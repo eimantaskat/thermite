@@ -20,9 +20,14 @@ pub(crate) struct SerdeContainer {
     pub(crate) deny_unknown_fields: bool,
 }
 
+pub(crate) const PATCH_DEFAULT_ALONE: &str = "a `Patch` field takes `#[serde(default)]` without \
+     a value, so that a field left out reads as `Patch::Missing`";
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SerdeField {
     pub(crate) rename: Option<String>,
+    // a plain `#[serde(default)]`, which only a `Patch` field may have
+    pub(crate) default: bool,
 }
 
 pub(crate) fn container(attributes: &[Attribute]) -> syn::Result<SerdeContainer> {
@@ -45,7 +50,8 @@ pub(crate) fn container(attributes: &[Attribute]) -> syn::Result<SerdeContainer>
     Ok(container)
 }
 
-pub(crate) fn field(attributes: &[Attribute]) -> syn::Result<SerdeField> {
+// `is_patch` for a field typed `Patch<T>`, the only one serde's default may fill in
+pub(crate) fn field(attributes: &[Attribute], is_patch: bool) -> syn::Result<SerdeField> {
     let mut field = SerdeField::default();
     for attribute in attributes_named(attributes, "serde") {
         attribute.parse_nested_meta(|meta| {
@@ -53,6 +59,12 @@ pub(crate) fn field(attributes: &[Attribute]) -> syn::Result<SerdeField> {
                 if let Some(name) = deserialize_value(&meta)? {
                     field.rename = Some(name.value());
                 }
+                Ok(())
+            } else if is_patch && meta.path.is_ident("default") {
+                if !meta.input.is_empty() && !meta.input.peek(Token![,]) {
+                    return Err(meta.error(PATCH_DEFAULT_ALONE));
+                }
+                field.default = true;
                 Ok(())
             } else {
                 skip_ignored(&meta, IGNORED_ON_FIELD)
@@ -125,7 +137,10 @@ mod tests {
             container(&renamed).unwrap().rename_all,
             Some(RenameRule::Kebab)
         );
-        assert_eq!(super::field(&field).unwrap().rename.as_deref(), Some("key"));
+        assert_eq!(
+            super::field(&field, false).unwrap().rename.as_deref(),
+            Some("key")
+        );
     }
 
     #[test]
@@ -150,7 +165,7 @@ mod tests {
         let renamed_all: [Attribute; 1] =
             [parse_quote!(#[serde(rename_all(serialize = "camelCase"))])];
 
-        assert_eq!(field(&renamed).unwrap(), SerdeField::default());
+        assert_eq!(field(&renamed, false).unwrap(), SerdeField::default());
         assert_eq!(container(&renamed_all).unwrap(), SerdeContainer::default());
     }
 
@@ -167,7 +182,7 @@ mod tests {
         )];
 
         assert_eq!(container(&on_container).unwrap(), SerdeContainer::default());
-        assert_eq!(field(&on_field).unwrap(), SerdeField::default());
+        assert_eq!(field(&on_field, false).unwrap(), SerdeField::default());
     }
 
     #[test]
@@ -181,11 +196,11 @@ mod tests {
             "`#[serde(tag)]` is not supported by `#[derive(Model)]`"
         );
         assert_eq!(
-            field(&on_field).unwrap_err().to_string(),
+            field(&on_field, false).unwrap_err().to_string(),
             "`#[serde(flatten)]` is not supported by `#[derive(Model)]`"
         );
         assert_eq!(
-            field(&nested).unwrap_err().to_string(),
+            field(&nested, false).unwrap_err().to_string(),
             "`#[serde(other)]` is not supported by `#[derive(Model)]`"
         );
     }
@@ -204,11 +219,11 @@ mod tests {
             use_model_default
         );
         assert_eq!(
-            field(&field_default).unwrap_err().to_string(),
+            field(&field_default, false).unwrap_err().to_string(),
             use_model_default
         );
         assert_eq!(
-            field(&alias).unwrap_err().to_string(),
+            field(&alias, true).unwrap_err().to_string(),
             "`#[serde(alias)]` is not supported by `#[derive(Model)]`"
         );
     }
@@ -218,8 +233,26 @@ mod tests {
         let renamed: [Attribute; 1] = [parse_quote!(#[serde(rename(both = "id"))])];
 
         assert_eq!(
-            field(&renamed).unwrap_err().to_string(),
+            field(&renamed, false).unwrap_err().to_string(),
             "expected `serialize` or `deserialize`"
+        );
+    }
+
+    #[test]
+    fn reads_a_plain_default_only_on_a_patch_field() {
+        let plain: [Attribute; 1] =
+            [parse_quote!(#[serde(default, skip_serializing_if = "Patch::is_missing")])];
+        let valued: [Attribute; 1] = [parse_quote!(#[serde(default = "nothing")])];
+
+        assert!(field(&plain, true).unwrap().default);
+        assert!(!field(&[], true).unwrap().default);
+        assert_eq!(
+            field(&plain, false).unwrap_err().to_string(),
+            "`#[serde(default)]` is not read by `#[derive(Model)]`, use `#[model(default = ...)]`"
+        );
+        assert_eq!(
+            field(&valued, true).unwrap_err().to_string(),
+            PATCH_DEFAULT_ALONE
         );
     }
 }

@@ -2,12 +2,10 @@ use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
-use syn::{
-    Data, DeriveInput, Error, Expr, Field, Fields, GenericArgument, PathArguments, Type,
-    parse_quote,
-};
+use syn::{Data, DeriveInput, Error, Expr, Field, Fields, parse_quote};
 
 use crate::enumeration;
+use crate::field_type::FieldType;
 use crate::model_attributes::{DefaultSetting, ModelContainer};
 use crate::serde_attributes::{self, SerdeContainer};
 use crate::{attributes_named, model_attributes};
@@ -18,6 +16,12 @@ const NAMED_FIELDS_ONLY: &str =
 const OPTION_DEFAULTS_TO_NONE: &str = "an `Option` field already defaults to `None`; \
      `default = value` gives it another default, which a missing field takes while `null` \
      stays `None`";
+
+const PATCH_NEEDS_SERDE_DEFAULT: &str = "a `Patch` field needs `#[serde(default)]`, so that a \
+     field left out reads as `Patch::Missing` rather than `Patch::Null`";
+
+const PATCH_HAS_NO_DEFAULT: &str = "a `Patch` field left out is `Patch::Missing`, which keeps \
+     the value it stands for, so it takes no `#[model(default)]`";
 
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let container = serde_attributes::container(&input.attrs)?;
@@ -87,7 +91,9 @@ fn unknown_fields(
 }
 
 fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream> {
-    let serde = serde_attributes::field(&field.attrs)?;
+    let field_type = FieldType::of(&field.ty)?;
+    let is_patch = matches!(field_type, FieldType::Patch(_));
+    let serde = serde_attributes::field(&field.attrs, is_patch)?;
     let model = model_attributes::field(&field.attrs)?;
     // syn keeps the name optional even in named fields, so this cannot be proved by the types
     let ident = field
@@ -101,29 +107,36 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
             None => name,
         }
     });
-    let optional_type = option_inner(&field.ty);
-    let schema_type = optional_type.unwrap_or(&field.ty);
-    let presence = match (optional_type, &model.default) {
-        (None, None) => TokenStream::new(),
-        (Some(_), None) => quote!(.optional()),
-        (None, Some(DefaultSetting::Value(default))) => quote!(.with_default(#default)),
-        (None, Some(DefaultSetting::OfType)) => {
-            let field_type = &field.ty;
+    let schema_type = field_type.schema_type();
+    let presence = match (field_type, &model.default) {
+        (FieldType::Plain(_), None) => TokenStream::new(),
+        (FieldType::Optional(_), None) => quote!(.optional()),
+        (FieldType::Patch(_), None) if !serde.default => {
+            return Err(Error::new(ident.span(), PATCH_NEEDS_SERDE_DEFAULT));
+        }
+        (FieldType::Patch(_), None) => quote!(.keep_missing()),
+        (FieldType::Plain(_), Some(DefaultSetting::Value(default))) => {
+            quote!(.with_default(#default))
+        }
+        (FieldType::Plain(field_type), Some(DefaultSetting::OfType)) => {
             quote_spanned!(field_type.span()=>
                 .with_default(<#field_type as ::thermite::DefaultValue>::default_value()))
         }
-        (Some(_), Some(DefaultSetting::Value(default))) if is_none(default) => {
+        (FieldType::Optional(_), Some(DefaultSetting::Value(default))) if is_none(default) => {
             return Err(Error::new(default.span(), OPTION_DEFAULTS_TO_NONE));
         }
         // the default is the value inside the `Option`
-        (Some(_), Some(DefaultSetting::Value(default))) => {
+        (FieldType::Optional(_), Some(DefaultSetting::Value(default))) => {
             quote!(.optional().with_default(#default))
         }
-        (Some(_), Some(DefaultSetting::OfType)) => {
+        (FieldType::Optional(_), Some(DefaultSetting::OfType)) => {
             return Err(Error::new(field.span(), OPTION_DEFAULTS_TO_NONE));
         }
+        (FieldType::Patch(_), Some(_)) => {
+            return Err(Error::new(field.span(), PATCH_HAS_NO_DEFAULT));
+        }
     };
-    // the constraints of an `Option` field apply to the value inside it
+    // the constraints of an `Option` or a `Patch` field apply to the value inside it
     let constraints = model.constraints.iter().map(|constraint| {
         let (method, value) = (&constraint.method, &constraint.value);
         quote!(.#method(#value))
@@ -145,25 +158,6 @@ fn is_none(expression: &Expr) -> bool {
         .segments
         .last()
         .is_some_and(|segment| segment.ident == "None")
-}
-
-// a macro sees names, not types, so only a type written `Option<T>` counts; an alias of one is a required field of a nullable schema
-fn option_inner(field_type: &Type) -> Option<&Type> {
-    let Type::Path(path) = field_type else {
-        return None;
-    };
-    let segment = path.path.segments.last()?;
-    let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-        return None;
-    };
-    match arguments.args.first() {
-        Some(GenericArgument::Type(inner))
-            if segment.ident == "Option" && path.qself.is_none() && arguments.args.len() == 1 =>
-        {
-            Some(inner)
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -490,6 +484,56 @@ mod tests {
         for input in [none, plain, qualified, turbofish] {
             assert_eq!(error(&input), OPTION_DEFAULTS_TO_NONE);
         }
+    }
+
+    #[test]
+    fn declares_a_patch_field_as_kept_missing_with_constraints_inside() {
+        let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct ItemChange {
+                #[serde(default, skip_serializing_if = "Patch::is_missing")]
+                #[model(max_length = 50)]
+                description: thermite::Patch<String>,
+            }
+        };
+
+        let expanded = expanded(&input);
+
+        assert!(
+            expanded.contains(
+                "Field :: new (\"description\" , < String as :: thermite :: ToSchema > :: schema () \
+                 . max_length (50)) . keep_missing ()"
+            ),
+            "{expanded}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_patch_field_without_serde_default_or_with_a_model_default() {
+        let without_serde_default = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct ItemChange {
+                description: Patch<String>,
+            }
+        };
+        let with_model_default = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct ItemChange {
+                #[serde(default)]
+                #[model(default = "none")]
+                description: Patch<String>,
+            }
+        };
+        let double_option = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct ItemChange {
+                description: Option<Option<String>>,
+            }
+        };
+
+        assert_eq!(error(&without_serde_default), PATCH_NEEDS_SERDE_DEFAULT);
+        assert_eq!(error(&with_model_default), PATCH_HAS_NO_DEFAULT);
+        assert!(error(&double_option).contains("thermite::Patch<T>"));
     }
 
     #[test]

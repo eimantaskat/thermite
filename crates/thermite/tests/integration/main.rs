@@ -29,6 +29,7 @@ mod multipart_feature;
 mod openapi;
 mod openapi_feature;
 mod optional_extractors;
+mod partial_updates;
 mod password_fields;
 mod regex_feature;
 mod repeated_values;

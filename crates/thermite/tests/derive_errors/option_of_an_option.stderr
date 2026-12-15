@@ -1,0 +1,5 @@
+error: `Option<Option<T>>` reads a field left out and null alike as `None`; use `thermite::Patch<T>` to tell them apart
+ --> tests/derive_errors/option_of_an_option.rs:6:18
+  |
+6 |     description: Option<Option<String>>,
+  |                  ^^^^^^^^^^^^^^^^^^^^^^
