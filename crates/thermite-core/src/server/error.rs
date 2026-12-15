@@ -72,6 +72,19 @@ pub enum ServerError {
         /// The largest the setting takes.
         largest: usize,
     },
+    /// The header given for request IDs already means something to a client, a proxy or the server, such as `content-type` or `x-forwarded-for`.
+    #[error(
+        "the header {header} already means something to a client, a proxy or the server, so it cannot carry request IDs"
+    )]
+    RequestIdHeader {
+        /// The header as given.
+        header: http::HeaderName,
+    },
+    /// Request IDs trust incoming IDs, but the server trusts no proxy to send them, so nothing was served.
+    #[error(
+        "request IDs trust incoming IDs, but no proxy is trusted to send them; Server::with_trusted_proxies names one"
+    )]
+    IncomingRequestIdsUntrusted,
 }
 
 /// A setting of the [`Server`](super::Server), named by a [`ServerError`] that refuses its value.
@@ -102,6 +115,8 @@ pub enum ServerSetting {
     LingerTimeout,
     /// [`Server::with_linger_limit`](super::Server::with_linger_limit).
     LingerLimit,
+    /// [`RequestIds::with_max_incoming_length`](super::RequestIds::with_max_incoming_length).
+    MaxIncomingRequestIdLength,
 }
 
 impl ServerSetting {
@@ -121,6 +136,7 @@ impl ServerSetting {
             Self::ShutdownTimeout => "shutdown_timeout",
             Self::LingerTimeout => "linger_timeout",
             Self::LingerLimit => "linger_limit",
+            Self::MaxIncomingRequestIdLength => "max_incoming_request_id_length",
         }
     }
 }
@@ -150,6 +166,7 @@ mod tests {
             ServerSetting::ShutdownTimeout,
             ServerSetting::LingerTimeout,
             ServerSetting::LingerLimit,
+            ServerSetting::MaxIncomingRequestIdLength,
         ]
         .map(|setting| setting.to_string());
 
@@ -168,6 +185,7 @@ mod tests {
                 "shutdown_timeout",
                 "linger_timeout",
                 "linger_limit",
+                "max_incoming_request_id_length",
             ]
         );
     }

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use http::header::CONTENT_LENGTH;
 use http::{HeaderMap, Method, StatusCode, Uri, Version};
-use tracing::Level;
+use tracing::{Level, Span};
 
 use crate::connection::Peer;
 
@@ -18,6 +18,8 @@ pub(super) struct AccessLog {
     started: Instant,
     response: Option<Responded>,
     complete: bool,
+    // the request's span when it has one, so the line carries its ID
+    span: Span,
 }
 
 struct Responded {
@@ -27,7 +29,11 @@ struct Responded {
 
 impl AccessLog {
     // None when no subscriber wants the event, so the copies and the clock are skipped too
-    pub(super) fn start<Body>(client: Peer, request: &http::Request<Body>) -> Option<Self> {
+    pub(super) fn start<Body>(
+        client: Peer,
+        request: &http::Request<Body>,
+        span: &Span,
+    ) -> Option<Self> {
         let wanted = tracing::enabled!(
             target: TARGET,
             Level::INFO,
@@ -41,6 +47,7 @@ impl AccessLog {
             started: Instant::now(),
             response: None,
             complete: false,
+            span: span.clone(),
         })
     }
 
@@ -77,6 +84,7 @@ impl Drop for AccessLog {
     fn drop(&mut self) {
         tracing::info!(
             target: TARGET,
+            parent: &self.span,
             client = %self.client,
             method = %self.method,
             path = %self.uri,

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::Stream;
+use tracing::{Instrument, Span};
 
 use super::Panics;
 use crate::background::{Task, TaskQueue, run_in_order};
@@ -18,6 +19,8 @@ pub(super) struct Streamed {
     tasks: Option<Task>,
     error: Option<BoxError>,
     panics: Panics,
+    // the request's, entered while the body is read and given to its tasks
+    span: Span,
 }
 
 impl Streamed {
@@ -26,11 +29,17 @@ impl Streamed {
         tasks: Option<TaskQueue>,
         timeout: Option<Duration>,
         panics: Panics,
+        span: Span,
     ) -> Self {
         let tasks = tasks.map(|tasks| -> Task {
+            let span = span.clone();
             match panics {
-                Panics::Reach => Box::pin(within_timeout(run_in_order(tasks), timeout)),
-                Panics::Answer500 => Box::pin(within_timeout(run_catching_panics(tasks), timeout)),
+                Panics::Reach => {
+                    Box::pin(within_timeout(run_in_order(tasks), timeout).instrument(span))
+                }
+                Panics::Answer500 => {
+                    Box::pin(within_timeout(run_catching_panics(tasks), timeout).instrument(span))
+                }
             }
         });
         Self {
@@ -38,6 +47,7 @@ impl Streamed {
             tasks,
             error: None,
             panics,
+            span,
         }
     }
 }
@@ -47,6 +57,7 @@ impl Stream for Streamed {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
+        let _entered = this.span.enter();
         if let Some(body) = &mut this.body {
             let polled = match this.panics {
                 Panics::Reach => Pin::new(body).poll_next(cx),

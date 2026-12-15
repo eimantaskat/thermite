@@ -4,6 +4,7 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use tokio::sync::mpsc::UnboundedSender;
+use tracing::{Instrument, Span};
 
 use super::access::AccessLog;
 use super::idle::ConnectionPhase;
@@ -21,6 +22,8 @@ pub(super) struct ResponseBody {
     access: Option<AccessLog>,
     ended: bool,
     written: u64,
+    // the request's, entered while the body is read and given to its tasks
+    span: Span,
 }
 
 impl ResponseBody {
@@ -30,6 +33,7 @@ impl ResponseBody {
         sent: UnboundedSender<Task>,
         phase: ConnectionPhase,
         access: Option<AccessLog>,
+        span: Span,
     ) -> Self {
         Self {
             body,
@@ -39,6 +43,7 @@ impl ResponseBody {
             access,
             ended: false,
             written: 0,
+            span,
         }
     }
 }
@@ -53,6 +58,7 @@ impl HttpBody for ResponseBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let this = self.get_mut();
+        let _entered = this.span.enter();
         let polled = poll_catching_panics(&mut this.body, cx);
         match &polled {
             Poll::Ready(Some(Err(error))) => {
@@ -94,7 +100,9 @@ impl Drop for ResponseBody {
         self.phase.response_finished();
         if let Some(tasks) = self.tasks.take() {
             // the receiver is gone only when the connection was closed at the shutdown timeout
-            let _ = self.sent.send(Box::pin(tasks.run()));
+            let _ = self
+                .sent
+                .send(Box::pin(tasks.run().instrument(self.span.clone())));
         }
     }
 }

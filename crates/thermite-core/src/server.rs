@@ -7,6 +7,7 @@ mod in_process;
 mod linger;
 mod listener;
 mod panic;
+mod request_id;
 mod response_body;
 mod settings;
 mod slots;
@@ -36,6 +37,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, ToSocketAddrs};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinSet};
+use tracing::{Instrument, Span};
 
 use crate::background::{Task, take_background_tasks};
 use crate::connection::{Connection, RootPath, TrustedProxies};
@@ -56,6 +58,7 @@ use listener::{Accepted, Listener};
 use panic::call_catching_panics;
 #[cfg(feature = "websocket")]
 use panic::run_session_catching_panics;
+use request_id::GivenId;
 use response_body::ResponseBody;
 use settings::{RequestLimits, Settings};
 use slots::{Slot, Slots};
@@ -66,6 +69,7 @@ pub use error::{ServerError, ServerSetting};
 pub use in_process::InProcessServer;
 #[cfg(all(feature = "test-client", feature = "websocket"))]
 pub use in_process::{InProcessWebSocket, WebSocketHandshake};
+pub use request_id::{RequestId, RequestIds};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 // only the server's own user may connect until a mode is given
@@ -104,6 +108,30 @@ pub struct Server {
 struct RequestSettings {
     root_path: Option<RootPath>,
     trusted_proxies: TrustedProxies,
+    request_ids: Option<RequestIds>,
+}
+
+impl RequestSettings {
+    // what the request is told before anything reads it: where it came from, and its ID
+    fn add_to<Body>(
+        &self,
+        accepted: Connection,
+        request: &mut http::Request<Body>,
+    ) -> (Connection, Option<GivenId>) {
+        let from_trusted_proxy = self.trusted_proxies.trusts_peer(accepted.client);
+        let mut connection = accepted;
+        self.trusted_proxies
+            .apply(&mut connection, request.headers());
+        connection.add_to(request);
+        if let Some(root_path) = &self.root_path {
+            root_path.add_to(request);
+        }
+        let given_id = self
+            .request_ids
+            .as_ref()
+            .and_then(|ids| ids.give(request, from_trusted_proxy));
+        (connection, given_id)
+    }
 }
 
 impl Server {
@@ -407,6 +435,22 @@ impl Server {
         self
     }
 
+    /// Gives every request an ID, as `ids` tells; none by default.
+    ///
+    /// The request holds it as a [`RequestId`] in its extensions, and every response carries it
+    /// in the header, those the server answers by itself included, such as a 413 or the 500 for
+    /// a handler that panicked; a header of that name the app put on the response is replaced.
+    /// The app's work on the request, its response body, its background tasks and its
+    /// WebSocket, and the access log line, run inside a span `request` under the target
+    /// `thermite::request`, which records the ID as `request_id`. Serving fails with
+    /// [`ServerError::IncomingRequestIdsUntrusted`] when `ids` trust incoming IDs and the
+    /// [trusted proxies](Self::with_trusted_proxies) name no peer.
+    #[must_use]
+    pub fn with_request_ids(mut self, ids: RequestIds) -> Self {
+        self.requests.request_ids = Some(ids);
+        self
+    }
+
     /// The address the server listens on, which names the port picked for port 0.
     ///
     /// # Errors
@@ -434,9 +478,9 @@ impl Server {
     /// # Errors
     ///
     /// Returns [`ServerError::TimeoutOutOfRange`] or [`ServerError::LimitOutOfRange`] for a
-    /// setting out of range, or a `ServerError` naming trusted proxies that no peer of the
-    /// listener can be, before the handler starts, and [`ServerError::Startup`] when the
-    /// handler fails to start.
+    /// setting out of range, a `ServerError` naming trusted proxies that no peer of the
+    /// listener can be, or [`ServerError::IncomingRequestIdsUntrusted`], before the handler
+    /// starts, and [`ServerError::Startup`] when the handler fails to start.
     pub async fn serve(self, handler: impl RequestHandler) -> Result<(), ServerError> {
         self.serve_with_shutdown(handler, pending::<()>).await
     }
@@ -456,9 +500,9 @@ impl Server {
     /// # Errors
     ///
     /// Returns [`ServerError::TimeoutOutOfRange`] or [`ServerError::LimitOutOfRange`] for a
-    /// setting out of range, or a `ServerError` naming trusted proxies that no peer of the
-    /// listener can be, before the handler starts, and [`ServerError::Startup`] when the
-    /// handler fails to start.
+    /// setting out of range, a `ServerError` naming trusted proxies that no peer of the
+    /// listener can be, or [`ServerError::IncomingRequestIdsUntrusted`], before the handler
+    /// starts, and [`ServerError::Startup`] when the handler fails to start.
     pub async fn serve_with_shutdown<Requested: Future<Output = ()>>(
         self,
         handler: impl RequestHandler,
@@ -569,6 +613,9 @@ impl Server {
 impl Server {
     fn check(&self) -> Result<(), ServerError> {
         self.settings.check()?;
+        if let Some(ids) = &self.requests.request_ids {
+            ids.check(&self.requests.trusted_proxies)?;
+        }
         #[cfg(unix)]
         self.listener.check_trust(&self.requests.trusted_proxies)?;
         Ok(())
@@ -651,24 +698,23 @@ impl<Handler: RequestHandler> Serving<Handler> {
             #[cfg(feature = "websocket")]
             let shutdown = session_shutdown.clone();
             let phase = phase.clone();
-            let mut connection = accepted;
-            settings
-                .trusted_proxies
-                .apply(&mut connection, request.headers());
-            connection.add_to(&mut request);
-            if let Some(root_path) = &settings.root_path {
-                root_path.add_to(&mut request);
-            }
+            let (connection, given_id) = settings.add_to(accepted, &mut request);
+            let span = given_id.as_ref().map_or_else(Span::none, GivenId::span);
             async move {
                 // started first, so a request dropped while it waits for a task place is logged too
-                let mut access = AccessLog::start(connection.client, &request);
+                let mut access = AccessLog::start(connection.client, &request, &span);
                 // taken before the body is read and the app called, so with every place taken the request waits
                 let task_slot = task_slots.acquire().await;
                 // taken out in either build, so the app sees the same request with or without WebSockets
                 let upgrade = request.extensions_mut().remove::<OnUpgrade>();
                 #[cfg(not(feature = "websocket"))]
                 drop(upgrade);
-                let mut response = handle_request(&handler, request, limits, &phase).await;
+                let mut response = handle_request(&handler, request, limits, &phase)
+                    .instrument(span.clone())
+                    .await;
+                if let Some(given) = &given_id {
+                    given.echo(&mut response);
+                }
                 // a client that left is sent nothing, so its request is logged as cut off
                 if let Some(access) = &mut access
                     && !phase.has_client_left()
@@ -678,7 +724,8 @@ impl<Handler: RequestHandler> Serving<Handler> {
                 #[cfg(feature = "websocket")]
                 if let (Some(session), Some(upgrade)) = (take_session(&mut response), upgrade) {
                     phase.upgraded();
-                    let _ = sent.send(Box::pin(run_session(session, upgrade, shutdown)));
+                    let running = run_session(session, upgrade, shutdown).instrument(span.clone());
+                    let _ = sent.send(Box::pin(running));
                 }
                 let tasks = ResponseTasks::new(
                     take_background_tasks(&mut response),
@@ -686,7 +733,7 @@ impl<Handler: RequestHandler> Serving<Handler> {
                     task_timeout,
                 );
                 Ok::<_, Infallible>(
-                    response.map(|body| ResponseBody::new(body, tasks, sent, phase, access)),
+                    response.map(|body| ResponseBody::new(body, tasks, sent, phase, access, span)),
                 )
             }
         });

@@ -10,8 +10,8 @@ use futures_util::stream;
 use http::header::{DATE, TRANSFER_ENCODING};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use thermite_core::{
-    BackgroundTasks, Body, BodyReading, InProcessServer, Request, RequestHandler, Response,
-    ServerError, ServerSetting, attach_background_tasks,
+    BackgroundTasks, Body, BodyReading, InProcessServer, Request, RequestHandler, RequestIds,
+    Response, ServerError, ServerSetting, TrustedProxies, attach_background_tasks,
 };
 
 use crate::support::{Events, RunningServer, TEST_TIMEOUT, TestResult, text_response};
@@ -103,23 +103,41 @@ impl RequestHandler for AnsweringByPath {
     }
 }
 
+// the peer both servers see, a test client's in process
+fn loopback() -> TrustedProxies {
+    TrustedProxies::new(["127.0.0.1"]).expect("an address")
+}
+
+// each request brings an ID of its own, so a server trusting them echoes the same ones in either
+fn request_id(index: usize) -> String {
+    format!("request-{index}")
+}
+
 async fn over_the_wire(
     requests: &[(Method, &str, &'static str)],
+    ids: Option<RequestIds>,
 ) -> Result<Vec<Seen>, Box<dyn Error>> {
     let server = RunningServer::start_configured(
         |server| {
-            server
+            let server = server
                 .with_body_limit(4)
-                .with_request_timeout(REQUEST_TIMEOUT)
+                .with_request_timeout(REQUEST_TIMEOUT);
+            match ids {
+                Some(ids) => server
+                    .with_trusted_proxies(loopback())
+                    .with_request_ids(ids),
+                None => server,
+            }
         },
         AnsweringByPath,
     )
     .await?;
     let client = reqwest::Client::new();
     let mut seen = Vec::new();
-    for (method, path, body) in requests {
+    for (index, (method, path, body)) in requests.iter().enumerate() {
         let response = client
             .request(method.clone(), server.url(path))
+            .header("x-request-id", request_id(index))
             .body(*body)
             .send()
             .await?;
@@ -133,17 +151,24 @@ async fn over_the_wire(
 
 async fn in_process(
     requests: &[(Method, &str, &'static str)],
+    ids: Option<RequestIds>,
 ) -> Result<Vec<Seen>, Box<dyn Error>> {
-    let server = InProcessServer::start(AnsweringByPath)
+    let mut server = InProcessServer::start(AnsweringByPath)
         .await?
         .with_body_limit(4)
         .with_request_timeout(REQUEST_TIMEOUT)?
         .catch_panics();
+    if let Some(ids) = ids {
+        server = server
+            .with_trusted_proxies(loopback())?
+            .with_request_ids(ids)?;
+    }
     let mut seen = Vec::new();
-    for (method, path, body) in requests {
+    for (index, (method, path, body)) in requests.iter().enumerate() {
         let request = http::Request::builder()
             .method(method.clone())
             .uri(*path)
+            .header("x-request-id", request_id(index))
             .body(Bytes::from_static(body.as_bytes()))?;
         let (parts, body) = server.send(request).await?.into_parts();
         seen.push(Seen::new(parts.status, &parts.headers, body));
@@ -179,9 +204,36 @@ async fn answers_in_process_as_the_server_does_over_the_wire() -> TestResult {
     ];
 
     assert_eq!(
-        in_process(&requests).await?,
-        over_the_wire(&requests).await?
+        in_process(&requests, None).await?,
+        over_the_wire(&requests, None).await?
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gives_request_ids_in_process_as_the_server_does_over_the_wire() -> TestResult {
+    let requests = [
+        (Method::GET, "/created", ""),
+        (Method::HEAD, "/created", ""),
+        (Method::GET, "/no-content", ""),
+        (Method::POST, "/created", "abcde"),
+        (Method::GET, "/panic", ""),
+        (Method::GET, "/streamed", ""),
+        (Method::GET, "/never", ""),
+    ];
+    let ids = || Some(RequestIds::new().trust_incoming());
+
+    let seen = in_process(&requests, ids()).await?;
+
+    assert_eq!(seen, over_the_wire(&requests, ids()).await?);
+    for (index, seen) in seen.iter().enumerate() {
+        let echoed = seen
+            .headers
+            .iter()
+            .find(|(name, _)| name == "x-request-id")
+            .map(|(_, value)| value.clone());
+        assert_eq!(echoed, Some(HeaderValue::try_from(request_id(index))?));
+    }
     Ok(())
 }
 

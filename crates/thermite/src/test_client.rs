@@ -15,7 +15,7 @@ use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
 use http::{HeaderMap, Method};
-use thermite_core::{InProcessServer, ServerError};
+use thermite_core::{InProcessServer, RequestIds, ServerError, TrustedProxies};
 
 use crate::app::App;
 use cookie_jar::CookieJar;
@@ -321,6 +321,28 @@ impl TestClient {
     pub fn with_root_path(mut self, path: impl AsRef<str>) -> Self {
         self.server = self.server.with_root_path(path);
         self
+    }
+
+    /// Believes the forwarded headers of requests from `proxies`, as [`Server::with_trusted_proxies`](crate::Server::with_trusted_proxies) does; every test request comes from `127.0.0.1:50000`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::IncomingRequestIdsUntrusted`] when request IDs trust incoming IDs
+    /// and `proxies` name no peer.
+    pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Result<Self, ServerError> {
+        self.server = self.server.with_trusted_proxies(proxies)?;
+        Ok(self)
+    }
+
+    /// Gives every request an ID, as [`Server::with_request_ids`](crate::Server::with_request_ids) does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::IncomingRequestIdsUntrusted`] when `ids` trust incoming IDs and
+    /// the [trusted proxies](Self::with_trusted_proxies), set first, name no peer.
+    pub fn with_request_ids(mut self, ids: RequestIds) -> Result<Self, ServerError> {
+        self.server = self.server.with_request_ids(ids)?;
+        Ok(self)
     }
 
     /// Answers a panic in a handler with the server's 500, instead of failing the test with it.

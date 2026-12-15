@@ -19,7 +19,7 @@ For the rest of the request, it takes `RequestInfo`.
 - `client()`, the client's address;
 - `base_url()`, the scheme, the `Host` header and the [root path](behind-a-proxy.md#a-path-prefix), and `url()`, the whole URL;
 - `scheme()` and `root_path()`, which a [proxy](behind-a-proxy.md) in front sets;
-- `extension::<T>()`, a value a middleware put there, as the next section does;
+- `extension::<T>()`, a value the server or a middleware put there, as the next section shows;
 - `url_for(...)` and `url_path_for(...)`, the URL of another route, as the section after that does.
 
 The body is read by `Json`, `Form` and the others, which validate it, so a handler that needs it takes one of those.
@@ -35,30 +35,34 @@ It is the address the connection came from, so behind a proxy it is the proxy's,
 It is `Option`, since a request through a [Unix socket](server-settings.md#a-unix-socket) has none; a request over TCP or from the test client always has one.
 The test client reports `127.0.0.1:50000`, since a `SocketAddr` holds an IP address.
 
-## A value from a middleware
+## A value from the server or a middleware
 
-A middleware hands values to handlers through the request's extensions, a map holding one value of each type, and `Extension<T>` takes one out:
+The request's extensions are a map holding one value of each type, which the server and middleware fill in for handlers, and `Extension<T>` takes one out.
+The server puts the request's ID there once it is told to give requests IDs:
+
+```rust
+{{#include ../../../docs_src/src/bin/using_request_directly.rs:main}}
+```
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:request_id}}
 ```
 
-The handler gets a clone of the value, which `#[derive(Clone, Copy)]` makes cheap for a type as small as one number.
-If no middleware put one there, it is a mistake in the app rather than in the request, so the route answers a 500 and the app logs which type was missing.
+`with_request_ids(RequestIds::new())` gives every request an ID, such as `5b2e9f3c-0d41-4e8a-9c07-1f6a3b8d2e45`, and the response carries it in the `x-request-id` header, so a client reporting a problem can quote it.
+The request's logs, the access log included, are written inside a `request` span recording it as `request_id`, so a log line can be found from the ID, as [Server settings](server-settings.md#request-ids) shows.
+
+The handler gets a clone of the value, which for a `RequestId` is as cheap as a counter going up, since it holds its text behind an `Arc`.
+If nothing put one there, here a server without `with_request_ids`, it is a mistake in the app rather than in the request, so the route answers a 500 and the app logs which type was missing.
 A handler that can do without it takes `Option<Extension<RequestId>>`, which is `None` instead.
 `request.extension::<RequestId>()` reads the same value from a `RequestInfo`, as an `Option`.
+
+A middleware hands a value of its own to handlers the same way, with `request.extensions_mut().insert(value)` before `next.run(request)`, as [`Extension`'s reference](../api/thermite/struct.Extension.html) shows, and a handler takes it as `Extension<T>`.
+
+The app holds this page's routes, and the `main` above serves it:
 
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:app}}
 ```
-
-The middleware here is a closure, `move |mut request, next| ...`, which owns the counter, so each request gets the next number.
-It returns `next.run(request)` itself, a future, instead of an `async` block, since it has nothing to do after the route answers.
-
-`AtomicI64` is a number that many threads can change at once without a lock: `fetch_add(1, ...)` adds one and gives the value from before.
-`Ordering::Relaxed` asks only that the addition itself is never lost, which is all a counter needs.
-The closure is the counter's only owner and changes it only through `&`, so it needs no `Arc` or lock.
-A middleware can't take [`State`](../tutorial/background-tasks.md#state-shared-by-every-request), so it holds what it needs itself.
 
 ## The URL of a route
 
@@ -117,7 +121,7 @@ The second argument, `&Arguments`, holds the path, query, header and cookie valu
 An extractor built on another one, such as one that makes a `RequestInfo` inside its `from_request`, also implements `require` and calls the other's, as `<RequestInfo as FromRequest>::require(requirements)`: that is how the app learns what its routes read.
 Without it, `url_for` on that `RequestInfo` fails with `UrlForError::NoRouteTable`, whose message names the `require` to call, whatever the other routes read.
 
-`cargo run -p docs_src --bin using_request_directly` runs this page's app, and `main` is the same as in [First steps](../tutorial/first-steps.md).
+`cargo run -p docs_src --bin using_request_directly` runs this page's app, with the `main` shown above.
 
 ## In the docs
 
@@ -130,3 +134,5 @@ An extractor can also add to the route's description and responses through the t
 ```rust
 {{#include ../../../docs_src/src/bin/using_request_directly.rs:test}}
 ```
+
+The test client gives IDs only when told, as the server does, so `with_request_ids` is set on it too.

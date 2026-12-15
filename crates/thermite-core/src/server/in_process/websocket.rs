@@ -5,6 +5,7 @@ use bytes::Bytes;
 use futures_util::FutureExt;
 use http::HeaderMap;
 use tokio::task::{JoinError, JoinHandle};
+use tracing::{Instrument, Span};
 
 use super::super::panic::{run_catching_panics, run_session_catching_panics};
 use super::frame_like_hyper;
@@ -31,22 +32,26 @@ pub enum WebSocketHandshake {
 impl<Handler: RequestHandler> InProcessServer<Handler> {
     /// Sends a WebSocket handshake, over an in-memory pipe on which both ends speak the protocol as on the wire.
     pub async fn connect(&self, request: Request) -> WebSocketHandshake {
-        let mut response = self.call(request).await;
+        let (mut response, span) = self.call(request).await;
         let Some(session) = take_session(&mut response) else {
-            return WebSocketHandshake::Denied(self.finish(response, false).await);
+            return WebSocketHandshake::Denied(self.finish(response, false, span).await);
         };
         let (server_end, client_end) = tokio::io::duplex(PIPE_CAPACITY);
         let panics = self.panics;
-        let running = tokio::spawn(session.run(
-            Box::new(server_end),
-            Shutdown::default(),
-            move |handler| async move {
-                match panics {
-                    Panics::Reach => handler.await,
-                    Panics::Answer500 => run_session_catching_panics(handler).await,
-                }
-            },
-        ));
+        let running = tokio::spawn(
+            session
+                .run(
+                    Box::new(server_end),
+                    Shutdown::default(),
+                    move |handler| async move {
+                        match panics {
+                            Panics::Reach => handler.await,
+                            Panics::Answer500 => run_session_catching_panics(handler).await,
+                        }
+                    },
+                )
+                .instrument(span),
+        );
         let socket = Socket::client(Box::new(client_end)).await;
         WebSocketHandshake::Accepted(InProcessWebSocket {
             headers: response.headers().clone(),
@@ -55,13 +60,13 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         })
     }
 
-    async fn finish(&self, mut response: Response, head: bool) -> Response {
+    async fn finish(&self, mut response: Response, head: bool, span: Span) -> Response {
         frame_like_hyper(&mut response, head);
         // the server runs them after the response is sent, which here is before the response is returned
         if let Some(tasks) = take_background_tasks(&mut response) {
             match self.panics {
-                Panics::Reach => run_in_order(tasks).await,
-                Panics::Answer500 => run_catching_panics(tasks).await,
+                Panics::Reach => run_in_order(tasks).instrument(span).await,
+                Panics::Answer500 => run_catching_panics(tasks).instrument(span).await,
             }
         }
         response

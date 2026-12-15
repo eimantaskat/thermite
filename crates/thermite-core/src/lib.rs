@@ -134,7 +134,7 @@ pub use server::InProcessServer;
 #[cfg(all(feature = "test-client", feature = "websocket"))]
 pub use server::{InProcessWebSocket, WebSocketHandshake};
 #[cfg(feature = "server")]
-pub use server::{Server, ServerError, ServerSetting};
+pub use server::{RequestId, RequestIds, Server, ServerError, ServerSetting};
 #[cfg(feature = "static-files")]
 pub use static_files::StaticFiles;
 #[cfg(feature = "server")]

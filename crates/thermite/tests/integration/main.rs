@@ -33,6 +33,7 @@ mod partial_updates;
 mod password_fields;
 mod regex_feature;
 mod repeated_values;
+mod request_ids;
 mod request_info;
 mod response_classes;
 mod response_parts;
