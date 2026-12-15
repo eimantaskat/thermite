@@ -6,7 +6,7 @@ Every setting that matters for security starts at its safe value, such as cookie
 Input that is malformed, ambiguous or unexpected is refused rather than guessed at, and one kind of refusal answers one status wherever it happens.
 This page lists the limits in one place, with the default, the setting that changes it and what a client gets when it goes past it.
 A setting is changed explicitly, and one that can't be honoured is an error when the server starts, never adjusted quietly: a timeout of more than 365 days, or of zero for any but the shutdown's, makes `serve` return `ServerError::TimeoutOutOfRange`, and a connection or background task limit of 0 `ServerError::LimitOutOfRange`.
-`TestClient::with_request_timeout`, `TestClient::with_body_read_timeout` and `TestClient::with_background_task_timeout` refuse the same timeouts as they are set, returning the same error.
+`TestClient::with_request_timeout`, `TestClient::with_body_read_timeout` and `TestClient::with_background_task_timeout` refuse the same timeouts as they are set, returning the same error, and `RequestIds::with_max_incoming_length` refuses a length outside 1 to 256 as it is set.
 The connection and background task limits and the timeouts but the shutdown's take `None` to turn them off; the size and count limits always hold.
 The WebSocket timeouts follow the same rule when a route, router or app is set up, refused with `RouteError::WebSocketTimeoutOutOfRange`, and so does a route's or router's body read timeout, refused with `RouteError::BodyReadTimeoutOutOfRange`.
 
@@ -36,6 +36,7 @@ Each exact limit that counts something, bytes or items, is tested at the limit a
 | Headers in a request | 100 | Fixed, hyper's | 431 `Request Header Fields Too Large` |
 | Body size | 2 MiB | [`Server::with_body_limit`](server-settings.md#requests), `TestClient::with_body_limit` (with `test-client`); for a route, `body_limit` | 413 `{"detail":"Content Too Large"}` |
 | Time from the headers being in to the whole body | 30 s | [`Server::with_body_read_timeout`](server-settings.md#requests), `TestClient::with_body_read_timeout` (with `test-client`); for a route, `body_read_timeout` | 408 `{"detail":"Request Timeout"}`, and the connection is closed |
+| Length of an incoming [request ID](server-settings.md#request-ids) that is kept, once trusted | 64 bytes | `RequestIds::with_max_incoming_length`, 1 to 256 bytes | The ID is replaced by a new one, and the request answered |
 | Time from the body being in, or a multipart form read as it arrives having ended, to the response's status and headers | 60 s | [`Server::with_request_timeout`](server-settings.md#requests), `TestClient::with_request_timeout` (with `test-client`) | 503 `{"detail":"Service Unavailable"}`, and the app's work on it is dropped |
 
 The body limit counts bytes as they arrive, so it holds for a body without a `Content-Length` too.
@@ -137,6 +138,9 @@ They hold under the in-process [`TestClient`](../tutorial/testing.md) too, which
 | Whether the [OpenAPI document and docs pages](../tutorial/metadata.md#docs-urls) are served | No; `DocsPaths::new()` serves the document at `/openapi.json` and no page | `App::docs`, `DocsPaths::openapi`, `swagger_ui` and `redoc` (with `openapi`, the pages with `docs-ui`) |
 | `Content-Security-Policy` of the docs pages | `default-src 'self'; object-src 'none'; base-uri 'none'`, with `img-src 'self' data:` on Swagger UI and ReDoc; on Swagger UI `connect-src 'self'` and the origins its document names; on ReDoc `style-src 'self'` and the hashes of its two `<style>` contents, and `worker-src 'self' blob:` for its search | Fixed (with `docs-ui`) |
 | `Cache-Control` of the docs pages' files | `public, max-age=31536000, immutable` for a file whose name carries its hash, `no-cache` for the licenses; each has an `ETag` and answers 304 to an `If-None-Match` naming it | Fixed (with `docs-ui`) |
+| Whether requests get an [ID](server-settings.md#request-ids) | No | `Server::with_request_ids`, `TestClient::with_request_ids` (with `test-client`) |
+| Whether the ID a request brings is kept | No, a new one is made | `RequestIds::trust_incoming`; only one from a trusted proxy, of safe characters within the length limit, sent once; trusting incoming IDs with no trusted proxy makes `serve` fail with `ServerError::IncomingRequestIdsUntrusted` |
+| Header a request ID is read from and echoed in | `x-request-id` | `RequestIds::with_header`; a header that already means something to a client, a proxy or the server is refused |
 | Where the [test client](../tutorial/testing.md) sends requests | `https://testserver` | `TestClient::with_base_url` (with `test-client`) |
 | Redirects the [test client](../tutorial/testing.md#cookies-and-redirects) follows in a row | 20 | `TestClient::with_max_redirects` (with `test-client`), 0 to 100, a larger count `MaxRedirectsOutOfRange`; past it, `TestRequestError::TooManyRedirects` |
 | Size of a WebSocket message the test client reads from the app | 64 MiB, in frames of up to 16 MiB | Fixed (with `test-client` and `websocket`), tungstenite's; past it the connection closes with 1009 |
@@ -185,6 +189,7 @@ A single value given more than once is refused wherever it is, rather than one o
 | A key of a JSON object in the body | 422 `json_invalid`, at the repeated key, with `duplicate key` as its `error` |
 | A second `Cookie`, `Authorization`, `Content-Type` or `Host` header | 400, on any request the router answers, before the route is looked up |
 | An API key in the query, a header or a cookie | 401, even for an optional scheme |
+| A trusted [request ID](server-settings.md#request-ids) header | Neither is kept; the request gets a new ID and is answered, since the ID only labels its logs |
 
 Picking one of the values would hide a client's mistake, and two parts of a stack picking differently could slip a value past a check, so a value given twice is refused wherever it appears.
 

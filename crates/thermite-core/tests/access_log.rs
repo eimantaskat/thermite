@@ -18,8 +18,8 @@ use http::{HeaderValue, StatusCode};
 #[cfg(feature = "multipart")]
 use thermite_core::{Arguments, RouteDescription, Router, Schema};
 use thermite_core::{
-    BackgroundTasks, Body, BodyReading, BoxError, Request, RequestHandler, Response, Server,
-    attach_background_tasks,
+    BackgroundTasks, Body, BodyReading, BoxError, Request, RequestHandler, RequestIds, Response,
+    Server, attach_background_tasks,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -35,11 +35,14 @@ type TestResult = Result<(), Box<dyn Error>>;
 // only bounds a test that would otherwise hang, so it fails instead
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-// records the fields of every access event; tracing-subscriber would do this, but is a dependency
+// records the fields of every access event, with those of the span it is in; tracing-subscriber would do this, but is a dependency
 #[derive(Clone, Default)]
 struct AccessEvents {
     recorded: Arc<Mutex<Vec<Fields>>>,
     added: Arc<Notify>,
+    // each span's fields, its ID one past its index
+    spans: Arc<Mutex<Vec<Fields>>>,
+    entered: Arc<Mutex<Vec<Id>>>,
 }
 
 impl AccessEvents {
@@ -84,13 +87,25 @@ impl Visit for FieldText<'_> {
     }
 }
 
+// the access log, the request's span, the replacing of a request ID and what a handler logs
+const TARGETS: [&str; 4] = [
+    "thermite::access",
+    "thermite::request",
+    "thermite_core::server::request_id",
+    "app",
+];
+
 impl Subscriber for AccessEvents {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target() == "thermite::access"
+        TARGETS.contains(&metadata.target())
     }
 
-    fn new_span(&self, _: &Attributes<'_>) -> Id {
-        Id::from_u64(1)
+    fn new_span(&self, attributes: &Attributes<'_>) -> Id {
+        let mut fields = Fields::new();
+        attributes.record(&mut FieldText(&mut fields));
+        let mut spans = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+        spans.push(fields);
+        Id::from_u64(spans.len() as u64)
     }
 
     fn record(&self, _: &Id, _: &Record<'_>) {}
@@ -100,6 +115,22 @@ impl Subscriber for AccessEvents {
     fn event(&self, event: &Event<'_>) {
         let mut fields = Fields::new();
         fields.insert("level", event.metadata().level().to_string());
+        fields.insert("target", event.metadata().target().to_owned());
+        let parent = match event.parent() {
+            Some(parent) => Some(parent.clone()),
+            None if event.is_contextual() => self
+                .entered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last()
+                .cloned(),
+            None => None,
+        };
+        if let Some(parent) = parent {
+            let spans = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+            let index = usize::try_from(parent.into_u64()).expect("a span index") - 1;
+            fields.extend(spans[index].clone());
+        }
         event.record(&mut FieldText(&mut fields));
         self.recorded
             .lock()
@@ -108,9 +139,19 @@ impl Subscriber for AccessEvents {
         self.added.notify_one();
     }
 
-    fn enter(&self, _: &Id) {}
+    fn enter(&self, span: &Id) {
+        self.entered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(span.clone());
+    }
 
-    fn exit(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {
+        self.entered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+    }
 }
 
 async fn send_raw(address: SocketAddr, request: &[u8]) -> std::io::Result<()> {
@@ -208,7 +249,127 @@ async fn logs_one_event_per_request_with_its_fields() -> TestResult {
     for fields in &recorded {
         assert!(fields["client"].starts_with("127.0.0.1:"), "{fields:?}");
         assert!(fields["duration_ms"].parse::<f64>()? >= 0.0, "{fields:?}");
+        assert!(!fields.contains_key("request_id"), "{fields:?}");
     }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn logs_each_request_inside_a_span_holding_its_id() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0")
+        .await?
+        .with_body_limit(4)
+        .with_trusted_proxies(thermite_core::TrustedProxies::any())
+        .with_request_ids(RequestIds::new().trust_incoming());
+    let address = server.local_address()?;
+    let handler = |request: Request| async move {
+        assert_ne!(request.uri().path(), "/panic", "handler failed");
+        tracing::info!(target: "app", "handling");
+        Response::default()
+    };
+    let task = tokio::spawn(server.serve(handler));
+    let client = reqwest::Client::new();
+    let url = |path: &str| format!("http://{address}{path}");
+
+    let answered = client
+        .get(url("/items"))
+        .header("x-request-id", "first")
+        .send()
+        .await?;
+    let too_large = client
+        .post(url("/upload"))
+        .header("x-request-id", "large")
+        .body("abcde")
+        .send()
+        .await?;
+    let panicked = client
+        .get(url("/panic"))
+        .header("x-request-id", "panic")
+        .send()
+        .await?;
+    let made = client
+        .get(url("/made"))
+        .header("x-request-id", "not plain")
+        .send()
+        .await?;
+    let recorded = events.wait_for(7).await?;
+    task.abort();
+
+    assert_eq!(answered.headers()["x-request-id"], "first");
+    assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_large.headers()["x-request-id"], "large");
+    assert_eq!(panicked.headers()["x-request-id"], "panic");
+    let made_id = made.headers()["x-request-id"].to_str()?;
+    assert_eq!(
+        shown(
+            &recorded,
+            ["target", "message", "path", "status", "request_id"]
+        ),
+        [
+            ["app", "handling", "", "", "first"],
+            ["thermite::access", "request", "/items", "200", "first"],
+            ["thermite::access", "request", "/upload", "413", "large"],
+            ["thermite::access", "request", "/panic", "500", "panic"],
+            [
+                "thermite_core::server::request_id",
+                "replacing an incoming request ID that did not come from a trusted proxy, is not short and plain, or was sent twice",
+                "",
+                "",
+                made_id
+            ],
+            ["app", "handling", "", "", made_id],
+            ["thermite::access", "request", "/made", "200", made_id],
+        ]
+        .map(|fields| fields.map(String::from))
+    );
+    Ok(())
+}
+
+fn sorted_by_message(mut recorded: Vec<Fields>) -> Vec<Fields> {
+    recorded.sort_by(|left, right| left.get("message").cmp(&right.get("message")));
+    recorded
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn streams_the_body_and_runs_the_tasks_inside_the_requests_span() -> TestResult {
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let server = Server::bind("127.0.0.1:0")
+        .await?
+        .with_request_ids(RequestIds::new());
+    let address = server.local_address()?;
+    let handler = |_request: Request| {
+        let chunks = stream::once(async {
+            tracing::info!(target: "app", "streaming");
+            Ok::<_, Infallible>(Bytes::from_static(b"chunk"))
+        });
+        let mut response = Response::new(Body::from_stream(chunks));
+        let tasks = BackgroundTasks::new();
+        tasks
+            .add(async { tracing::info!(target: "app", "task") })
+            .expect("a list not yet finished takes every task");
+        attach_background_tasks(&mut response, tasks);
+        ready(response)
+    };
+    let task = tokio::spawn(server.serve(handler));
+
+    let response = reqwest::get(format!("http://{address}/feed")).await?;
+    let id = response.headers()["x-request-id"].to_str()?.to_owned();
+    response.bytes().await?;
+    let recorded = sorted_by_message(events.wait_for(3).await?);
+    task.abort();
+
+    assert_eq!(
+        shown(&recorded, ["target", "message", "request_id"]),
+        [
+            ["thermite::access", "request", id.as_str()],
+            ["app", "streaming", id.as_str()],
+            ["app", "task", id.as_str()],
+        ]
+        .map(|fields| fields.map(String::from))
+    );
     Ok(())
 }
 
@@ -575,6 +736,47 @@ async fn logs_a_websocket_upgrade_once_as_complete() -> TestResult {
     assert_eq!(
         shown(&recorded, ["path", "status", "complete"]),
         [["/ws", "101", "true"].map(String::from)]
+    );
+    Ok(())
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test(flavor = "current_thread")]
+async fn runs_a_websocket_inside_the_span_of_its_handshake() -> TestResult {
+    use http::Method;
+    use thermite_core::{Arguments, CloseCode, RouteDescription, Router, WebSocket};
+
+    let events = AccessEvents::default();
+    let _guard = tracing::subscriber::set_default(events.clone());
+    let mut router = Router::new();
+    router.websocket(
+        RouteDescription::new(Method::GET, "/ws"),
+        |_: Request, _: Arguments, socket: WebSocket| async move {
+            if let Ok(mut connection) = socket.accept().await {
+                tracing::info!(target: "app", "accepted");
+                let _ = connection.close(CloseCode::NORMAL, "done").await;
+            }
+        },
+    )?;
+    let server = Server::bind("127.0.0.1:0")
+        .await?
+        .with_request_ids(RequestIds::new());
+    let address = server.local_address()?;
+    let task = tokio::spawn(server.serve(router));
+
+    let stream = TcpStream::connect(address).await?;
+    let (mut socket, response) =
+        tokio_tungstenite::client_async(format!("ws://{address}/ws"), stream).await?;
+    while let Some(message) = tokio::time::timeout(TEST_TIMEOUT, socket.next()).await? {
+        message?;
+    }
+    let recorded = sorted_by_message(events.wait_for(2).await?);
+    task.abort();
+
+    let id = response.headers()["x-request-id"].to_str()?;
+    assert_eq!(
+        shown(&recorded, ["message", "request_id"]),
+        [["accepted", id], ["request", id]].map(|fields| fields.map(String::from))
     );
     Ok(())
 }

@@ -5,6 +5,7 @@ use bytes::Bytes;
 use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
 use http::uri::{Parts, PathAndQuery, Scheme as UriScheme};
 use http::{HeaderValue, Method, Uri};
+use tracing::{Instrument, Span};
 
 use super::panic::call_catching_panics;
 #[cfg(feature = "multipart")]
@@ -13,10 +14,12 @@ use super::settings::{
     DEFAULT_BACKGROUND_TASK_TIMEOUT, DEFAULT_BODY_LIMIT, DEFAULT_BODY_READ_TIMEOUT,
     DEFAULT_REQUEST_TIMEOUT, SHORTEST_TIMEOUT, check_timeout,
 };
-use super::{ServerError, ServerSetting, timed_out};
+use super::{RequestIds, ServerError, ServerSetting, timed_out};
 use crate::background::take_background_tasks;
 use crate::body::{Body, BodyError};
-use crate::connection::{Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, RootPath, Scheme};
+use crate::connection::{
+    Connection, IN_PROCESS_CLIENT, IN_PROCESS_SERVER, Peer, RootPath, Scheme, TrustedProxies,
+};
 use crate::handler::{Request, RequestHandler, Response};
 #[cfg(feature = "multipart")]
 use crate::request_body::{BodyChunks, UnreadBody};
@@ -56,6 +59,8 @@ pub struct InProcessServer<Handler> {
     background_task_timeout: Option<Duration>,
     panics: Panics,
     root_path: Option<RootPath>,
+    trusted_proxies: TrustedProxies,
+    request_ids: Option<RequestIds>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +86,8 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
             background_task_timeout: Some(DEFAULT_BACKGROUND_TASK_TIMEOUT),
             panics: Panics::Reach,
             root_path: None,
+            trusted_proxies: TrustedProxies::default(),
+            request_ids: None,
         })
     }
 
@@ -146,6 +153,32 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         self
     }
 
+    /// Believes the forwarded headers of requests from `proxies`, as [`Server::with_trusted_proxies`](crate::Server::with_trusted_proxies) does; every request comes from `127.0.0.1:50000`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::IncomingRequestIdsUntrusted`] when request IDs trust incoming IDs
+    /// and `proxies` name no peer.
+    pub fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Result<Self, ServerError> {
+        if let Some(ids) = &self.request_ids {
+            ids.check(&proxies)?;
+        }
+        self.trusted_proxies = proxies;
+        Ok(self)
+    }
+
+    /// Gives every request an ID, as [`Server::with_request_ids`](crate::Server::with_request_ids) does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::IncomingRequestIdsUntrusted`] when `ids` trust incoming IDs and
+    /// the [trusted proxies](Self::with_trusted_proxies), set first, name no peer.
+    pub fn with_request_ids(mut self, ids: RequestIds) -> Result<Self, ServerError> {
+        ids.check(&self.trusted_proxies)?;
+        self.request_ids = Some(ids);
+        Ok(self)
+    }
+
     /// Answers a panic in the handler with a 500, as the server does, instead of letting it reach the test.
     #[must_use]
     pub fn catch_panics(mut self) -> Self {
@@ -172,12 +205,12 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
     /// An absolute URI is read as by [`send`](Self::send).
     pub async fn send_streaming(&self, request: Request) -> Response {
         let head = request.method() == Method::HEAD;
-        let mut response = self.call(request).await;
+        let (mut response, span) = self.call(request).await;
         frame_like_hyper(&mut response, head);
         let tasks = take_background_tasks(&mut response);
         let panics = self.panics;
         let timeout = self.background_task_timeout;
-        response.map(|body| Body::from_stream(Streamed::new(body, tasks, timeout, panics)))
+        response.map(|body| Body::from_stream(Streamed::new(body, tasks, timeout, panics, span)))
     }
 
     /// Runs the handler's shutdown.
@@ -185,9 +218,29 @@ impl<Handler: RequestHandler> InProcessServer<Handler> {
         self.handler.shutdown().await;
     }
 
-    async fn call(&self, mut request: Request) -> Response {
+    // the response, and the request's span its body and tasks are run inside
+    async fn call(&self, mut request: Request) -> (Response, Span) {
+        let from_trusted_proxy = self
+            .trusted_proxies
+            .trusts_peer(Peer::Address(IN_PROCESS_CLIENT));
+        let Some(given) = self
+            .request_ids
+            .as_ref()
+            .and_then(|ids| ids.give(&mut request, from_trusted_proxy))
+        else {
+            return (self.answer(request).await, Span::none());
+        };
+        let span = given.span();
+        let mut response = self.answer(request).instrument(span.clone()).await;
+        given.echo(&mut response);
+        (response, span)
+    }
+
+    async fn answer(&self, mut request: Request) -> Response {
         let mut connection = Connection::new(IN_PROCESS_CLIENT, IN_PROCESS_SERVER);
         connection.scheme = into_origin_form(&mut request);
+        self.trusted_proxies
+            .apply(&mut connection, request.headers());
         connection.add_to(&mut request);
         if let Some(root_path) = &self.root_path {
             root_path.add_to(&mut request);

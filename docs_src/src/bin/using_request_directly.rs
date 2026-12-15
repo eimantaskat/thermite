@@ -4,13 +4,12 @@
 // ANCHOR: imports
 use std::convert::Infallible;
 use std::error::Error;
-use std::sync::atomic::{AtomicI64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use thermite::http::header::USER_AGENT;
 use thermite::{
-    App, Arguments, Extension, FromRequest, Json, Method, Model, Next, Path, Request, RequestInfo,
-    Route, RouteError, Server, get, routes,
+    App, Arguments, Extension, FromRequest, Json, Method, Model, Path, Request, RequestId,
+    RequestIds, RequestInfo, Route, RouteError, Server, get, routes,
 };
 // ANCHOR_END: imports
 
@@ -41,11 +40,8 @@ async fn read_item(Path(ItemPath { item_id }): Path<ItemPath>, request: RequestI
 // ANCHOR_END: request_info
 
 // ANCHOR: request_id
-#[derive(Clone, Copy)]
-struct RequestId(i64);
-
 #[get("/request-id")]
-async fn read_request_id(Extension(RequestId(id)): Extension<RequestId>) -> String {
+async fn read_request_id(Extension(id): Extension<RequestId>) -> String {
     format!("request {id}")
 }
 // ANCHOR_END: request_id
@@ -98,13 +94,7 @@ async fn read_agent(UserAgent(agent): UserAgent) -> String {
 
 // ANCHOR: app
 fn app() -> Result<App, RouteError> {
-    let counter = AtomicI64::new(0);
     App::new()
-        .middleware(move |mut request: Request, next: Next| {
-            let id = counter.fetch_add(1, Ordering::Relaxed) + 1;
-            request.extensions_mut().insert(RequestId(id));
-            next.run(request)
-        })
         .routes(routes![
             read_item,
             read_request_id,
@@ -116,12 +106,16 @@ fn app() -> Result<App, RouteError> {
 }
 // ANCHOR_END: app
 
+// ANCHOR: main
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let server = Server::bind("127.0.0.1:8000").await?;
+    let server = Server::bind("127.0.0.1:8000")
+        .await?
+        .with_request_ids(RequestIds::new());
     server.serve(app()?).await?;
     Ok(())
 }
+// ANCHOR_END: main
 
 // ANCHOR: test
 #[cfg(test)]
@@ -131,8 +125,10 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn reads_the_request_and_what_the_middleware_left_in_it() -> Result<(), Box<dyn Error>> {
-        let client = TestClient::start(app()?).await?;
+    async fn reads_the_request_and_the_id_the_server_gave_it() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?)
+            .await?
+            .with_request_ids(RequestIds::new())?;
 
         let first = client.get("/request-id").send().await?;
         let second = client.get("/request-id").send().await?;
@@ -142,8 +138,9 @@ mod tests {
             .send()
             .await?;
 
-        assert_eq!(first.text()?, "request 1");
-        assert_eq!(second.text()?, "request 2");
+        let id = first.headers()["x-request-id"].to_str()?;
+        assert_eq!(first.text()?, format!("request {id}"));
+        assert_ne!(first.text()?, second.text()?);
         assert_eq!(agent.text()?, "curl/8.0");
         client.stop().await;
         Ok(())
@@ -180,7 +177,7 @@ mod shown_tests {
     }
 
     #[tokio::test]
-    async fn answers_500_when_no_middleware_set_the_id() -> Result<(), Box<dyn Error>> {
+    async fn answers_500_when_the_server_gives_no_ids() -> Result<(), Box<dyn Error>> {
         let client = TestClient::start(App::new().routes(routes![read_request_id])?).await?;
 
         let response = client.get("/request-id").send().await?;

@@ -129,7 +129,7 @@ impl Settings {
     }
 }
 
-fn check_limit(
+pub(super) fn check_limit(
     setting: ServerSetting,
     limit: usize,
     smallest: usize,

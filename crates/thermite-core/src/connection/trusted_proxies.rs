@@ -191,7 +191,16 @@ impl TrustedProxies {
         self.unix_socket == UnixSocketPeers::Trusted
     }
 
-    fn trusts_peer(&self, peer: Peer) -> bool {
+    // whether any peer at all is trusted, an address or a Unix socket's
+    pub(crate) fn trusts_any_peer(&self) -> bool {
+        #[cfg(unix)]
+        if self.trusts_unix_socket() {
+            return true;
+        }
+        self.any || !self.networks.is_empty()
+    }
+
+    pub(crate) fn trusts_peer(&self, peer: Peer) -> bool {
         match peer {
             Peer::Address(address) => self.trusts(address.ip()),
             #[cfg(unix)]

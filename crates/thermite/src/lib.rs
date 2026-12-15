@@ -207,11 +207,11 @@ pub use thermite_core::{
     HttpsRedirectMiddleware, InputLimits, InvalidContentSecurityPolicy, InvalidCookie, InvalidCors,
     InvalidCredentials, InvalidHostPattern, InvalidHsts, InvalidProxy, Middleware, Next, NotLocal,
     OAuth2Flow, Parameter, ParameterLocation, Redirect, ReferrerPolicy, Request, RequestBodyError,
-    RequestValidationError, Response, ResponseDescription, RouteDescription, RouteError, SameSite,
-    SchemaLocation, SecurityHeadersMiddleware, SecuritySchemeDescription, Server, ServerError,
-    ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies, UrlForError, read_api_key,
-    read_authorization, read_basic_credentials, read_bearer_credentials, read_bearer_token,
-    read_whole_body,
+    RequestId, RequestIds, RequestValidationError, Response, ResponseDescription, RouteDescription,
+    RouteError, SameSite, SchemaLocation, SecurityHeadersMiddleware, SecuritySchemeDescription,
+    Server, ServerError, ServerSetting, SetCookie, TrustedHostMiddleware, TrustedProxies,
+    UrlForError, read_api_key, read_authorization, read_basic_credentials, read_bearer_credentials,
+    read_bearer_token, read_whole_body,
 };
 #[cfg(feature = "openapi")]
 pub use thermite_core::{

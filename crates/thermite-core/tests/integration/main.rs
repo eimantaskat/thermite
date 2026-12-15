@@ -6,6 +6,7 @@ mod large_body;
 mod lingering_close;
 #[cfg(feature = "openapi")]
 mod openapi;
+mod request_ids;
 mod router;
 mod server;
 mod server_limits;

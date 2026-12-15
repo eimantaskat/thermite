@@ -29,6 +29,7 @@ Thermite's server is part of the program, so its settings are written in `main`,
 | `with_linger_timeout(duration)` | 2 s | How long a connection the server closes goes on reading what the client still sends |
 | `with_linger_limit(bytes)` | 1 MiB | How much a connection the server closes reads and discards before closing at once |
 | `with_shutdown_timeout(duration)` | 30 s | How long a shutdown waits for requests and background tasks to finish |
+| `with_request_ids(ids)` | None | Gives every request an ID, echoed in a header and recorded in its logs, as [Request IDs](#request-ids) explains |
 
 Each method takes the server and gives it back, so they chain, and a later call replaces an earlier one.
 The connection, background task and linger limits and the timeouts but the shutdown's take `None` to turn them off; the other size limits always hold.
@@ -153,6 +154,29 @@ The server logs one event for each request once it is done with: the client's ad
 It is `false` when the response was cut short, by a client that left, a stream that failed or a shutdown that ran out of time, and the status is then the one already sent.
 A request cut off before its response was ready, by a client that left while its body was read or the handler ran, or a shutdown that ran out of time, is logged with `complete=false` and no `status` field; nothing is sent to a client that resets the connection before its body is in. A client that closes its side normally before its body is complete sent a malformed request, which is answered and logged 400.
 It goes through the [`tracing`](https://crates.io/crates/tracing) crate, under the target `thermite::access`, and stays silent until the program installs a subscriber, such as `tracing_subscriber::fmt::init()` from the [`tracing-subscriber`](https://crates.io/crates/tracing-subscriber) crate.
+
+## Request IDs
+
+`Server::with_request_ids(RequestIds::new())` gives every request an ID, a version 4 UUID by default, so the logs of one request can be told from those of the others, and a client reporting a problem can quote the one its response carried:
+
+- Handlers read it as an `Extension<RequestId>`, as [Using the request directly](using-request-directly.md#a-value-from-the-server-or-a-middleware) shows, and the request's `x-request-id` header holds it too.
+- Every response carries it in `x-request-id`, those the server answers by itself included: a 413 or 408 for the body, the 503 of the request timeout and the 500 for a handler that panicked, which never pass through a middleware. A header of the same name the app put on a response is replaced, so the response always names the ID its logs carry. Only a request the HTTP parser refuses before the server reads it, such as one with a head past its limit, gets none.
+- The app's work on the request, the reading of its response body, its background tasks and its WebSocket run inside a tracing span named `request`, under the target `thermite::request`, which records the ID as `request_id`, and the access log line is written inside the same span. With `tracing_subscriber::fmt` the line reads `INFO request{request_id=5b2e9f3c-...}: thermite::access: request client=...`, and so does every line the handler, its body, its tasks or its WebSocket log. A filter that turns `thermite::request` off drops the span, and the lines lose the ID.
+- `.with_header(HeaderName::from_static("x-correlation-id"))?` reads and echoes another header. A header that already means something to a client, a proxy or the server is refused with `ServerError::RequestIdHeader`, since an ID written into it would change what they do: every header the `http` crate has a constant for, such as `content-type`, `authorization` or `host`, `forwarded`, `keep-alive`, `x-real-ip`, and any `x-forwarded-*`, `sec-*` or `proxy-*` header.
+
+A request's own ID is replaced by default.
+`.trust_incoming()` keeps the ID a request brings when it comes from one of the server's [trusted proxies](behind-a-proxy.md#the-clients-address-and-scheme), for an app behind a gateway that sets one, so the logs of both share it.
+An ID from any other peer is replaced, since a client could otherwise choose the ID its requests are logged under, and pass for another request in the logs.
+Trusting incoming IDs while the server trusts no proxy would keep none, so `serve` fails with `ServerError::IncomingRequestIdsUntrusted` before the app starts.
+Even from a trusted proxy only an ID of 1 to 64 bytes, each an ASCII letter, digit, `-`, `_` or `.`, sent in one header, is kept; any other, an empty one or one sent twice included, is replaced by a new ID, and the replacement is logged inside the request's span at the `debug` level, without the value.
+The request is still answered, since the ID only labels its logs: refusing it would turn a mislabelled request into a failed one, while replacing it keeps anything that could break a log line out of the logs.
+`.with_max_incoming_length(bytes)?` changes the 64, from 1 to 256 bytes; any other length is refused with `ServerError::LimitOutOfRange` as it is set.
+
+A new ID is a keyed hash of a counter, laid out as a version 4 UUID.
+The key is drawn at random when the `RequestIds` is made and the counter never repeats, so IDs are unique with overwhelming probability, and the hash keeps the count of requests from showing.
+They are not secret, and are not meant to be: an ID is no token and grants nothing.
+
+`TestClient::with_request_ids` gives the test client's requests IDs the same way. Its requests come from `127.0.0.1:50000`, so `TestClient::with_trusted_proxies` naming `127.0.0.1` makes them come from a trusted proxy, and it has to be set before request IDs that trust incoming ones, or `with_request_ids` returns the same error.
 
 ## What is missing
 

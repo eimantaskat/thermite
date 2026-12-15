@@ -106,3 +106,4 @@ The standard `Forwarded` header, and server variables in a `servers` entry, are 
 
 `TestClient::with_root_path` sends each request as if through a gateway that stripped the prefix.
 The forwarded headers are read by the server, not the app, so the second test starts a server on a free port and sends a real request, as the gateway would.
+`TestClient::with_trusted_proxies` believes them in process too, its requests coming from `127.0.0.1:50000`, which a test of the app alone can use instead.

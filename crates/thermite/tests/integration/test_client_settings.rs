@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use thermite::{
     App, BackgroundTasks, RequestInfo, Resource, ServerError, ServerSetting, State, StatusCode,
-    TestClient, TestRequestError,
+    TestClient, TestRequestError, TrustedProxies,
 };
 
 use crate::support::TestResult;
@@ -222,5 +222,31 @@ async fn refuses_a_zero_request_body_read_or_background_task_timeout() -> TestRe
             ..
         })
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn believes_forwarded_headers_only_from_trusted_proxies() -> TestResult {
+    let app = || App::new().get("/items", url_and_scheme);
+    let trusting = TestClient::start(app()?)
+        .await?
+        .with_trusted_proxies(TrustedProxies::new(["127.0.0.1"])?)?;
+    let untrusting = TestClient::start(app()?).await?;
+
+    let believed = trusting
+        .get("http://example.com/items")
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await?;
+    let ignored = untrusting
+        .get("http://example.com/items")
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await?;
+
+    assert_eq!(believed.text()?, "https://example.com/items https");
+    assert_eq!(ignored.text()?, "http://example.com/items http");
+    trusting.stop().await;
+    untrusting.stop().await;
     Ok(())
 }
