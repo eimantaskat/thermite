@@ -1,0 +1,5 @@
+error: time writes an `OffsetDateTime` in its own format, not RFC 3339; add `#[serde(with = "time::serde::rfc3339")]`, with thermite's `time` feature on
+ --> tests/derive_errors/without_time/offset_date_time.rs:8:13
+  |
+8 |     starts: OffsetDateTime,
+  |             ^^^^^^^^^^^^^^

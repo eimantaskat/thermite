@@ -1,0 +1,5 @@
+error: a `Patch` field cannot be read as RFC 3339, as time has no serde module for it; use `Option<OffsetDateTime>` with `#[serde(default, with = "time::serde::rfc3339::option")]`
+ --> tests/derive_errors/with_time/patch_of_an_offset_date_time.rs:9:15
+  |
+9 |     at: Patch<OffsetDateTime>,
+  |               ^^^^^^^^^^^^^^

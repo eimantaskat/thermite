@@ -5,6 +5,7 @@ use std::error::Error;
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use thermite::{App, Json, Model, Path, RouteError, Server, post, put, routes};
+use time::{Date, OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 // ANCHOR_END: imports
 
@@ -49,6 +50,26 @@ async fn schedule_item(
 }
 // ANCHOR_END: schedule
 
+// ANCHOR: time
+#[derive(Deserialize, Serialize, Model)]
+#[serde(deny_unknown_fields)]
+struct Reminder {
+    due_on: Date,
+    #[serde(with = "time::serde::rfc3339")]
+    remind_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    snoozed_until: Option<OffsetDateTime>,
+}
+
+#[post("/reminders")]
+async fn create_reminder(Json(reminder): Json<Reminder>) -> Json<Reminder> {
+    Json(Reminder {
+        remind_at: reminder.remind_at.to_offset(UtcOffset::UTC),
+        ..reminder
+    })
+}
+// ANCHOR_END: time
+
 // ANCHOR: collections
 #[derive(Deserialize, Serialize, Model)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +87,7 @@ async fn create_image(Json(image): Json<Image>) -> Json<Image> {
 // ANCHOR_END: collections
 
 fn app() -> Result<App, RouteError> {
-    App::new().routes(routes![schedule_item, create_image])
+    App::new().routes(routes![schedule_item, create_reminder, create_image])
 }
 
 #[tokio::main]
@@ -189,6 +210,36 @@ mod shown_tests {
                     "ctx": {"error": "invalid character in hour"}
                 }
             ]})
+        );
+        client.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_reminder_reads_dates_from_the_time_crate() -> Result<(), Box<dyn Error>> {
+        let client = TestClient::start(app()?.docs(DocsPaths::new())).await?;
+
+        let reminder = client
+            .post("/reminders")
+            .json(&json!({"due_on": "2032-04-23", "remind_at": "2032-04-23T09:00:00+02:00"}))
+            .send()
+            .await?;
+        let openapi: Value = client.get("/openapi.json").send().await?.json()?;
+
+        assert_eq!(
+            reminder.text()?,
+            r#"{"due_on":"2032-04-23","remind_at":"2032-04-23T07:00:00Z","snoozed_until":null}"#
+        );
+        assert_eq!(
+            openapi["components"]["schemas"]["Reminder"]["properties"],
+            json!({
+                "due_on": {"format": "date", "title": "Due On", "type": "string"},
+                "remind_at": {"format": "date-time", "title": "Remind At", "type": "string"},
+                "snoozed_until": {
+                    "anyOf": [{"format": "date-time", "type": "string"}, {"type": "null"}],
+                    "title": "Snoozed Until"
+                }
+            })
         );
         client.stop().await;
         Ok(())

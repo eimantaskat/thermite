@@ -8,9 +8,9 @@ publish = false
 
 # no `server`: the models build without the HTTP server, for a client to depend on
 [dependencies]
-chrono = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
-thermite = { workspace = true, features = ["chrono", "regex", "uuid"] }
+thermite = { workspace = true, features = ["regex", "time", "uuid"] }
+time.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]

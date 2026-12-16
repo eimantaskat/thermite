@@ -1,0 +1,5 @@
+error: a field read with `time::serde::rfc3339::option` needs `#[serde(default)]`, so that a field left out reads as `None` wherever serde reads it
+ --> tests/derive_errors/with_time/rfc_3339_option_without_serde_default.rs:8:20
+  |
+8 |     #[serde(with = "time::serde::rfc3339::option")]
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

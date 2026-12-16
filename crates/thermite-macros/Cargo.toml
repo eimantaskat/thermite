@@ -12,6 +12,8 @@ proc-macro = true
 [features]
 # `#[model(pattern = ...)]`, which is a compile error without it
 regex = []
+# `#[serde(with = "time::serde::rfc3339")]`, which is a compile error without it
+time = []
 
 [dependencies]
 proc-macro2.workspace = true

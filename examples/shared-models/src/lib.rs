@@ -1,7 +1,7 @@
 // ANCHOR: models
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thermite::{Model, Patch};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Model)]
@@ -21,7 +21,8 @@ pub struct Item {
     pub name: String,
     pub description: Option<String>,
     pub status: Status,
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, Model)]

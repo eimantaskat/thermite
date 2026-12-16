@@ -7,6 +7,7 @@ use syn::{Data, DeriveInput, Error, Expr, Field, Fields, parse_quote};
 use crate::enumeration;
 use crate::field_type::FieldType;
 use crate::model_attributes::{DefaultSetting, ModelContainer};
+use crate::rfc3339::{self, Rfc3339, With};
 use crate::serde_attributes::{self, SerdeContainer};
 use crate::{attributes_named, model_attributes};
 
@@ -93,7 +94,17 @@ fn unknown_fields(
 fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream> {
     let field_type = FieldType::of(&field.ty)?;
     let is_patch = matches!(field_type, FieldType::Patch(_));
-    let serde = serde_attributes::field(&field.attrs, is_patch)?;
+    let serde = serde_attributes::field(&field.attrs)?;
+    let with = serde.with.as_ref().map(With::parse).transpose()?;
+    // a bare `OffsetDateTime` is told the attribute to add before anything else about its serde attributes
+    if with.is_none() {
+        rfc3339::refuse_bare(field_type)?;
+    }
+    let reads_option = with.is_some_and(|with| with.module == Rfc3339::Optional);
+    let serde_default = serde.takes_default(is_patch, reads_option)?;
+    if let Some(with) = with {
+        with.check(field_type, serde_default)?;
+    }
     let model = model_attributes::field(&field.attrs)?;
     // syn keeps the name optional even in named fields, so this cannot be proved by the types
     let ident = field
@@ -111,7 +122,7 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
     let presence = match (field_type, &model.default) {
         (FieldType::Plain(_), None) => TokenStream::new(),
         (FieldType::Optional(_), None) => quote!(.optional()),
-        (FieldType::Patch(_), None) if !serde.default => {
+        (FieldType::Patch(_), None) if !serde_default => {
             return Err(Error::new(ident.span(), PATCH_NEEDS_SERDE_DEFAULT));
         }
         (FieldType::Patch(_), None) => quote!(.keep_missing()),
@@ -141,8 +152,12 @@ fn declare(field: &Field, container: &SerdeContainer) -> syn::Result<TokenStream
         let (method, value) = (&constraint.method, &constraint.value);
         quote!(.#method(#value))
     });
-    let mut schema =
-        quote_spanned!(schema_type.span()=> <#schema_type as ::thermite::ToSchema>::schema());
+    let mut schema = match with {
+        Some(with) => with.schema(),
+        None => {
+            quote_spanned!(schema_type.span()=> <#schema_type as ::thermite::ToSchema>::schema())
+        }
+    };
     if model.password {
         schema.extend(quote!(.into_password()));
     }
@@ -199,6 +214,55 @@ mod tests {
             }
         };
         assert_eq!(expanded(&input), expected.to_string());
+    }
+
+    #[cfg(feature = "time")]
+    #[test]
+    fn declares_a_field_read_as_rfc_3339_as_a_date_and_time() {
+        let input = parse_quote! {
+            #[model(unknown_fields = "ignore")]
+            struct Booking {
+                #[serde(with = "time::serde::rfc3339")]
+                starts: OffsetDateTime,
+                #[serde(default, with = "::time::serde::rfc3339::option")]
+                #[model(default = "2032-04-23T10:00:00Z")]
+                ends: Option<OffsetDateTime>,
+            }
+        };
+
+        let expected = quote! {
+            #[automatically_derived]
+            impl ::thermite::Model for Booking {
+                fn fields() -> ::std::vec::Vec<::thermite::Field> {
+                    ::std::vec![
+                        ::thermite::Field::new("starts", ::thermite::Schema::date_time()),
+                        ::thermite::Field::new("ends", ::thermite::Schema::date_time())
+                            .optional()
+                            .with_default("2032-04-23T10:00:00Z")
+                    ]
+                }
+            }
+        };
+        assert_eq!(expanded(&input), expected.to_string());
+    }
+
+    #[test]
+    fn refuses_an_offset_date_time_without_the_rfc_3339_module() {
+        let input = parse_quote! {
+            struct Booking {
+                starts: time::OffsetDateTime,
+            }
+        };
+
+        let defaulted = parse_quote! {
+            struct Reminder {
+                #[serde(default)]
+                at: Option<OffsetDateTime>,
+            }
+        };
+
+        assert!(error(&input).starts_with("time writes an `OffsetDateTime` in its own format"));
+        assert!(error(&defaulted).contains("time::serde::rfc3339::option"));
     }
 
     #[test]

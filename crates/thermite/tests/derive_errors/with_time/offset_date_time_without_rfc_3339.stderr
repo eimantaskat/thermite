@@ -1,0 +1,17 @@
+error: time writes an `OffsetDateTime` in its own format, not RFC 3339; add `#[serde(with = "time::serde::rfc3339")]`
+ --> tests/derive_errors/with_time/offset_date_time_without_rfc_3339.rs:8:13
+  |
+8 |     starts: OffsetDateTime,
+  |             ^^^^^^^^^^^^^^
+
+error: time writes an `OffsetDateTime` in its own format, not RFC 3339; add `#[serde(default, with = "time::serde::rfc3339::option")]`
+  --> tests/derive_errors/with_time/offset_date_time_without_rfc_3339.rs:14:16
+   |
+14 |     at: Option<time::OffsetDateTime>,
+   |                ^^^^^^^^^^^^^^^^^^^^
+
+error: time writes an `OffsetDateTime` in its own format, not RFC 3339; add `#[serde(default, with = "time::serde::rfc3339::option")]`
+  --> tests/derive_errors/with_time/offset_date_time_without_rfc_3339.rs:21:19
+   |
+21 |     until: Option<OffsetDateTime>,
+   |                   ^^^^^^^^^^^^^^

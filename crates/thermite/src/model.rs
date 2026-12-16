@@ -1,6 +1,8 @@
 #[cfg(feature = "chrono")]
 mod chrono;
 mod standard;
+#[cfg(feature = "time")]
+mod time;
 #[cfg(feature = "uuid")]
 mod uuid;
 
@@ -20,7 +22,9 @@ use thermite_core::{Field, Schema, UnknownFields, Value};
 /// `Option<T>`, `Vec<T>`, `HashSet<T>` and `BTreeSet<T>`, `HashMap<String, T>` and
 /// `BTreeMap<String, T>`, every [`Model`] and every enum deriving it. With the `chrono` feature
 /// it is also implemented for chrono's `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
-/// `DateTime`, and with the `uuid` feature for `Uuid`.
+/// `DateTime`, with the `time` feature for time's `Date`, and with the `uuid` feature for `Uuid`.
+/// time's `OffsetDateTime` has none: a model field of it is read as RFC 3339 with
+/// `#[serde(with = "time::serde::rfc3339")]`, which `#[derive(Model)]` documents as a date and time.
 ///
 /// An `Option<T>` is [nullable](thermite_core::Schema::nullable): null or a `T`, which only JSON
 /// can hold, so it is for bodies and outputs, such as `Json<Option<Item>>`. A model's `Option`

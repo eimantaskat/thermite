@@ -54,11 +54,16 @@
 //! - `server`: the server and all an app runs on it: routing, extractors, responses,
 //!   middleware. Without it only models build: `#[derive(Model)]`, [`Model`], [`ToSchema`],
 //!   [`Patch`] and the schema types, with no HTTP or async dependencies, for a crate of models
-//!   shared between a server and its clients. Every other feature but `chrono`, `regex` and
-//!   `uuid` turns it on
+//!   shared between a server and its clients. Every other feature but `chrono`, `regex`, `time`
+//!   and `uuid` turns it on
 //! - `static-files`: `StaticFiles`, served with `App::mount` and `Router::mount`
 //! - `test-client`: `TestClient` and its types, which send requests to an app without a
 //!   socket; turned on under `[dev-dependencies]`, so it is built for the tests and not into the app
+//! - `time`: models can hold the time crate's `Date`, and an `OffsetDateTime` read and written
+//!   as RFC 3339 with `#[serde(with = "time::serde::rfc3339")]`; turns on time's
+//!   `serde-human-readable` feature, which changes how every time type in the app, not only
+//!   those in models, is written in JSON and other text formats: a `Date` as `YYYY-MM-DD` rather
+//!   than a pair of numbers, and likewise each other type as text
 //! - `uuid`: models can hold a `Uuid`
 //! - `websocket`: WebSocket routes, `#[websocket]`, their limits and origins, and, with
 //!   `test-client`, `TestClient::websocket`; without it a handshake answers 403, or 400 or 426

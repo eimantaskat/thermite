@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use chrono::{TimeZone, Utc};
 use serde_json::json;
 use shared_models::{Item, ItemChange, Status};
 use thermite::{Field, Model, Patch, Schema, ToSchema, UnknownFields};
+use time::{Date, Month};
 use uuid::Uuid;
 
 #[test]
@@ -57,7 +57,11 @@ fn item_round_trips_through_json() {
         name: "Bolt".to_owned(),
         description: None,
         status: Status::Published,
-        created_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+        created_at: Date::from_calendar_date(2026, Month::January, 2)
+            .unwrap()
+            .with_hms(3, 4, 5)
+            .unwrap()
+            .assume_utc(),
     };
     let written = serde_json::to_value(&item).unwrap();
     assert_eq!(

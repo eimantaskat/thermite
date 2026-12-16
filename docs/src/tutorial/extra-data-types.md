@@ -15,6 +15,7 @@ uuid = { version = "1", features = ["serde"] }
 ```
 
 Each crate's own `serde` feature lets serde read its types, as `Deserialize` needs.
+Dates can come from the [time](https://docs.rs/time) crate instead, behind the `time` feature, as [Dates from the time crate](#dates-from-the-time-crate) shows.
 
 ## Dates, times and UUIDs
 
@@ -117,6 +118,47 @@ The docs give each a `format`:
 ```
 
 The path parameter is `{"format": "uuid", "type": "string"}`, and dates are `"format": "date"`.
+
+## Dates from the time crate
+
+The `time` feature reads dates from the [time](https://docs.rs/time) crate, for an app that uses it rather than chrono:
+
+```toml
+[dependencies]
+thermite = { git = "https://github.com/eimantaskat/thermite", features = ["time"] }
+time = "0.3"
+```
+
+The feature turns on time's own `serde-human-readable` feature, which gives serde the forms below, so the app's `time` line needs none.
+Cargo adds features up across a build, so this changes every time type in the app, not only those in models: in JSON and other text formats, `Date`, `Time`, `OffsetDateTime`, `PrimitiveDateTime`, `UtcOffset`, `Month`, `Weekday` and time's durations are all written as text, such as `2032-04-23` for a `Date` rather than the `[2032, 114]` pair time writes without the feature.
+time still reads the old forms in JSON, so values the app stored before keep reading, but what the app writes from then on is in the new form: a program that reads it, such as another service built without the feature, must read that form too.
+Binary formats such as bincode are not affected.
+
+```rust
+{{#include ../../../docs_src/src/bin/extra_data_types.rs:time}}
+```
+
+| Type | Holds | Read from |
+| --- | --- | --- |
+| `OffsetDateTime` with `#[serde(with = "time::serde::rfc3339")]` | a date and time with its offset | `2032-04-23T10:20:30+02:00` or `2032-04-23T10:20:30.5Z` |
+| `Option<OffsetDateTime>` with `#[serde(default, with = "time::serde::rfc3339::option")]` | the same, or nothing when left out or null | as above, or `null` |
+| `Date` | a date | `2032-04-23` |
+
+Sent `{"due_on": "2032-04-23", "remind_at": "2032-04-23T09:00:00+02:00"}`, the route answers `{"due_on":"2032-04-23","remind_at":"2032-04-23T07:00:00Z","snoozed_until":null}`, the reminder moved to UTC.
+
+The docs show them as `"format": "date-time"` and `"format": "date"`, and they are read with the same rules as chrono's types above, so a time without its offset, `-00:00`, a leap second or a space for the `T` answers 422.
+
+An `OffsetDateTime` needs the attribute because time's own serde form is not RFC 3339: it writes `2032-04-23 10:20:30.0 +02:00:00`, not the `date-time` format the docs show.
+A field of one without the attribute doesn't compile, and the error names the attribute to add.
+`#[serde(with = ...)]` takes only these two modules, written with or without a leading `::`; any other module is a compile error, since the docs could not say what it reads.
+The `Option` form needs `#[serde(default)]` beside it: serde doesn't fill in `None` for a field read through a module, so without it a client reading the model with serde alone would refuse one left out.
+time has no such module for a `Patch`, a `Vec` or a map, so those hold `OffsetDateTime` only through a model of their own, and `PrimitiveDateTime` and `Time` have no schema, as time's serde forms for them are not the ones RFC 3339 writes.
+
+A request is read only in the form above, but time writes some values a request can't hold:
+
+- An `OffsetDateTime` keeps nanoseconds and is written with up to 9 digits after the `.`, while a request is read with up to 6, so a value sent back unchanged can answer 422. Cut it to microseconds before sending it, so every value sent can be read back: `value.replace_microsecond(value.microsecond())` drops the nanoseconds past the last microsecond, and returns a `Result` that is `Ok` whenever the microsecond comes from the value itself.
+- RFC 3339 has no form for a year before 0000 or after 9999, nor for an offset with seconds, so sending such an `OffsetDateTime` in a response fails as it is written, and the request answers 500.
+  A `Date` before year 0 is written with a sign, such as `-0001-01-01`, which a request can't send back either.
 
 ## Integer widths
 

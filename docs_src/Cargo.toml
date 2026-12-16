@@ -11,7 +11,8 @@ publish = false
 chrono = { workspace = true, features = ["serde"] }
 futures-util.workspace = true
 serde = { workspace = true, features = ["derive"] }
-thermite = { workspace = true, features = ["chrono", "docs-ui", "gzip", "multipart", "rate-limit", "regex", "server", "static-files", "uuid", "websocket"] }
+thermite = { workspace = true, features = ["chrono", "docs-ui", "gzip", "multipart", "rate-limit", "regex", "server", "static-files", "time", "uuid", "websocket"] }
+time.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["serde"] }

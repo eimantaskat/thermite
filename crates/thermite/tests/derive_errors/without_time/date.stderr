@@ -1,0 +1,15 @@
+error[E0277]: `time::Date` has no schema, so it cannot be validated or documented
+ --> tests/derive_errors/without_time/date.rs:8:10
+  |
+8 |     day: Date,
+  |          ^^^^ no schema for this type
+  |
+  = help: the trait `Model` is not implemented for `time::Date`
+  = note: derive `Model` on a struct, or implement `ToSchema` for the type
+help: the trait `Model` is implemented for `Holiday`
+ --> tests/derive_errors/without_time/date.rs:5:23
+  |
+5 | #[derive(Deserialize, Model)]
+  |                       ^^^^^
+  = note: required for `time::Date` to implement `ToSchema`
+  = note: this error originates in the derive macro `Model` (in Nightly builds, run with -Z macro-backtrace for more info)
