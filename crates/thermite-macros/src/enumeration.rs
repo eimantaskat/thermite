@@ -34,7 +34,14 @@ pub(crate) fn expand(
                     "`#[model(...)]` goes on the fields of a struct, not on a variant",
                 ));
             }
-            let serde = serde_attributes::field(&variant.attrs, false)?;
+            let serde = serde_attributes::field(&variant.attrs)?;
+            if let Some(with) = &serde.with {
+                return Err(Error::new(
+                    with.span,
+                    "`#[serde(with)]` reads a field's value, which a unit variant doesn't have",
+                ));
+            }
+            serde.takes_default(false, false)?;
             Ok(serde.rename.unwrap_or_else(|| {
                 let name = variant.ident.unraw().to_string();
                 match container.rename_all {
@@ -129,6 +136,9 @@ mod tests {
         let generic = parse_quote! {
             enum Shape<T> { Point }
         };
+        let with = parse_quote! {
+            enum Shape { #[serde(with = "time::serde::rfc3339")] Point }
+        };
         let unit_only = "an enum deriving `Model` holds only unit variants, read as strings";
 
         assert_eq!(expand_enum(&tuple).unwrap_err().to_string(), unit_only);
@@ -144,6 +154,10 @@ mod tests {
         assert_eq!(
             expand_enum(&generic).unwrap_err().to_string(),
             "an enum deriving `Model` cannot be generic"
+        );
+        assert_eq!(
+            expand_enum(&with).unwrap_err().to_string(),
+            "`#[serde(with)]` reads a field's value, which a unit variant doesn't have"
         );
     }
 }

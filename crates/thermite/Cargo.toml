@@ -43,6 +43,8 @@ server = [
 static-files = ["server", "thermite-core/static-files"]
 # TestClient, which answers requests without a socket
 test-client = ["server", "thermite-core/test-client"]
+# a schema for the time crate's `Date`, and for `OffsetDateTime` read as RFC 3339, in models
+time = ["dep:time", "thermite-macros/time"]
 # WebSocket routes, read and written with tokio-tungstenite
 websocket = ["server", "thermite-core/websocket"]
 
@@ -57,6 +59,10 @@ serde_json.workspace = true
 thermite-core.workspace = true
 thermite-macros.workspace = true
 thiserror = { workspace = true, optional = true }
+# serde-human-readable writes a `Date` as `YYYY-MM-DD`, its schema, and gives `time::serde::rfc3339`;
+# features add up across a build, so every time type in the app (`Date`, `Time`, `OffsetDateTime`,
+# `PrimitiveDateTime`, `UtcOffset`, `Month`, `Weekday`, durations) is then written as text in JSON
+time = { workspace = true, optional = true, features = ["serde-human-readable"] }
 tokio = { workspace = true, optional = true, features = ["rt", "sync", "time"] }
 tracing = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
@@ -70,6 +76,7 @@ flate2.workspace = true
 proptest.workspace = true
 reqwest.workspace = true
 serde = { workspace = true, features = ["derive"] }
+time = { workspace = true, features = ["serde-human-readable"] }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 trybuild.workspace = true
 uuid = { workspace = true, features = ["serde"] }

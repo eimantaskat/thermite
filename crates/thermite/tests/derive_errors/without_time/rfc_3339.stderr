@@ -1,0 +1,5 @@
+error: `time::serde::rfc3339` needs thermite's `time` feature
+ --> tests/derive_errors/without_time/rfc_3339.rs:8:20
+  |
+8 |     #[serde(with = "time::serde::rfc3339")]
+  |                    ^^^^^^^^^^^^^^^^^^^^^^

@@ -320,3 +320,76 @@ async fn a_decoded_body_reads_dates_and_times_as_validation_does() -> TestResult
     client.stop().await;
     Ok(())
 }
+
+#[cfg(feature = "time")]
+#[derive(Serialize, Deserialize, Model)]
+#[serde(deny_unknown_fields)]
+struct TimeDated {
+    day: time::Date,
+    #[serde(with = "time::serde::rfc3339")]
+    at: time::OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    until: Option<time::OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[model(default = "2032-01-01T00:00:00Z")]
+    remind: Option<time::OffsetDateTime>,
+}
+
+#[cfg(feature = "time")]
+#[tokio::test]
+async fn a_decoded_body_reads_time_dates_as_validation_does() -> TestResult {
+    let app = both_routes!(App::new(), "/time-dated", TimeDated);
+    let client = TestClient::start(app).await?;
+    let valid = serde_json::json!({
+        "day": "2026-12-04",
+        "at": "2026-12-04T10:20:30+02:00",
+        "until": "2026-12-04T10:20:30.25Z"
+    });
+    let changes = [
+        ("day", serde_json::json!("2026-13-04")),
+        ("day", serde_json::json!("2026-12-4")),
+        ("day", serde_json::json!("-0001-01-01")),
+        ("day", serde_json::json!("+2026-12-04")),
+        ("at", serde_json::json!("2026-12-04T10:20:30")),
+        ("at", serde_json::json!("2026-12-04 10:20:30Z")),
+        ("at", serde_json::json!("2026-12-04t10:20:30z")),
+        ("at", serde_json::json!("2026-12-04T10:20:30.25+00:00")),
+        ("at", serde_json::json!("2026-12-04T10:20:30.1234567Z")),
+        ("at", serde_json::json!("2026-12-04T10:20:30-00:00")),
+        ("at", serde_json::json!("2026-06-30T23:59:60Z")),
+        ("at", serde_json::json!("9999-12-31T23:59:59.999999-23:59")),
+        ("at", serde_json::json!("0000-01-01T00:00:00+23:59")),
+        ("until", serde_json::Value::Null),
+        ("until", serde_json::json!("2026-12-04T10:20:30")),
+        ("remind", serde_json::Value::Null),
+        ("remind", serde_json::json!("2026-12-04t10:20:30.5z")),
+    ];
+    let mut bodies = vec![valid.clone()];
+    let mut without_until = valid.clone();
+    if let Some(members) = without_until.as_object_mut() {
+        members.remove("until");
+    }
+    bodies.push(without_until);
+    for (field, value) in changes {
+        let mut body = valid.clone();
+        body[field] = value;
+        bodies.push(body);
+    }
+
+    for body in bodies {
+        let mut answers = Vec::new();
+        for route in ["decoded", "validated"] {
+            let response = client
+                .post(format!("/{route}/time-dated"))
+                .json(&body)
+                .send()
+                .await?;
+            answers.push((response.status(), response.body().clone()));
+        }
+        assert_ne!(answers[0].0, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert_ne!(answers[1].0, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert_eq!(answers[0], answers[1], "{body}");
+    }
+    client.stop().await;
+    Ok(())
+}

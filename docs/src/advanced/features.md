@@ -17,9 +17,10 @@ thermite = { git = "https://github.com/eimantaskat/thermite", features = ["gzip"
 | `openapi` | The OpenAPI document, served once `App::docs` is given its path, and the app's settings for it, [Metadata and docs URLs](../tutorial/metadata.md) | None, only Thermite's own code |
 | `rate-limit` | `RateLimit`, which counts each client's requests in memory and answers 429 past the limit, for the app, a router or a route, [Rate limiting](rate-limiting.md) | None, only Thermite's own code |
 | `regex` | A field's `pattern`, [Validations](../tutorial/validations.md#strings-in-the-query) | regex |
-| `server` | On by default: the server and everything an app runs on it, routing, extractors, responses and middleware. Every other feature but `chrono`, `regex` and `uuid` turns it on. Without it only models build, as [Models without the server](#models-without-the-server) shows | hyper, tokio, http and the crates they use |
+| `server` | On by default: the server and everything an app runs on it, routing, extractors, responses and middleware. Every other feature but `chrono`, `regex`, `time` and `uuid` turns it on. Without it only models build, as [Models without the server](#models-without-the-server) shows | hyper, tokio, http and the crates they use |
 | `static-files` | `StaticFiles` and `mount`, [Static files](../tutorial/static-files.md) | None, only Thermite's own code |
 | `test-client` | `TestClient`, which sends requests to an app without a socket, [Testing](../tutorial/testing.md) | None, only Thermite's own code |
+| `time` | Dates and times from the time crate in models, `Date` as `YYYY-MM-DD` and `OffsetDateTime` as RFC 3339, [Extra data types](../tutorial/extra-data-types.md#dates-from-the-time-crate); turns on time's `serde-human-readable` feature, which writes every time type in the app as text in JSON | time |
 | `uuid` | UUIDs in models, [Extra data types](../tutorial/extra-data-types.md) | uuid |
 | `websocket` | WebSocket routes, `#[websocket]`, their limits and origins, and, with `test-client`, the test client's `websocket`, [WebSockets](websockets.md) | tokio-tungstenite, with sha1 and rand |
 
@@ -42,7 +43,7 @@ The one exception is what describes a route for the docs, which compiles without
 - Without `static-files`, `StaticFiles`, `App::mount` and `Router::mount` don't exist. `FileResponse` needs no feature: a handler can send a file without it.
 - Without `test-client`, the whole test client doesn't exist: `TestClient`, every `Test*` type and `InvalidBaseUrl`, and the core's `InProcessServer`, `InProcessWebSocket` and `WebSocketHandshake`. A test can still reach the app through a real `Server` on port `0`, with any HTTP client. Turned on under `[dev-dependencies]`, as [Testing](../tutorial/testing.md) shows, it is built for `cargo test` only, not into the app.
 - Without `websocket`, `WebSocket`, `#[websocket]`, `App::websocket`, `Router::websocket`, `Route::websocket`, `WebSocketLimits`, `WebSocketOrigins`, the `websocket_limits` and `websocket_origins` settings and `TestClient::websocket` don't exist. A WebSocket handshake still gets the answer a build with the feature gives one that no WebSocket route takes: 400 or 426 when it is malformed, 403 when it is valid, never the answer of an HTTP route at its path. Middleware sees it as it would with the feature, so `TrustedHostMiddleware` checks its host and `HttpsRedirectMiddleware` sends it to `wss`.
-- Without `chrono` or `uuid`, a model with a date or a UUID doesn't compile, as the type has no schema.
+- Without `chrono`, `time` or `uuid`, a model with a date or a UUID doesn't compile, as the type has no schema. Without `time`, a field with `#[serde(with = "time::serde::rfc3339")]` is a compile error too: "`time::serde::rfc3339` needs thermite's `time` feature".
 
 `Schema::exact("password")` needs no feature: it accepts that one string, and the docs and a 422 show it as the pattern `^password$`.
 The OAuth2 login forms check `grant_type` this way, so [Security](../tutorial/security.md) needs no feature.
@@ -54,9 +55,9 @@ That crate turns the default features off, so it builds `#[derive(Model)]`, the 
 
 ```toml
 [dependencies]
-chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-thermite = { git = "https://github.com/eimantaskat/thermite", default-features = false, features = ["chrono", "regex", "uuid"] }
+thermite = { git = "https://github.com/eimantaskat/thermite", default-features = false, features = ["regex", "time", "uuid"] }
+time = "0.3"
 uuid = { version = "1", features = ["serde"] }
 ```
 
@@ -64,6 +65,7 @@ uuid = { version = "1", features = ["serde"] }
 {{#include ../../../examples/shared-models/src/lib.rs:models}}
 ```
 
+The dates come from the time crate here, and chrono's types work the same way with the `chrono` feature.
 The client writes and reads these with serde. The server depends on `thermite` with its default features as well, and uses them in its routes as any other model.
 Without `server`, none of hyper, tokio or http is built for the models crate.
 The routes, extractors and responses don't exist, nor do the route attributes such as `#[get]` or `#[derive(IntoResponse)]`.

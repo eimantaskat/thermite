@@ -10,6 +10,7 @@ mod into_response;
 mod model;
 mod model_attributes;
 mod rename_rule;
+mod rfc3339;
 mod route;
 mod route_arguments;
 mod security_scheme;
@@ -34,10 +35,20 @@ use syn::{Attribute, DeriveInput, parse_macro_input};
 /// with type parameters that implement `ToSchema`.
 ///
 /// A `Patch<T>` field, for a partial update, may be missing, null or a `T`, and a missing field
-/// reads as `Patch::Missing`. It needs `#[serde(default)]`, the only place the derive takes that
-/// attribute, and takes no `#[model(default)]`. Like an `Option`, it is recognised by its name,
-/// so a type of your own named `Patch` is read as `thermite::Patch`, and an `Option` or a
-/// `Patch` inside it doesn't compile.
+/// reads as `Patch::Missing`. It needs `#[serde(default)]` and takes no `#[model(default)]`.
+/// Like an `Option`, it is recognised by its name, so a type of your own named `Patch` is read
+/// as `thermite::Patch`, and an `Option` or a `Patch` inside it doesn't compile.
+///
+/// With thermite's `time` feature, a field of time's `OffsetDateTime` is read and written as
+/// RFC 3339 through `#[serde(with = "time::serde::rfc3339")]`, or, for an
+/// `Option<OffsetDateTime>`, `#[serde(default, with = "time::serde::rfc3339::option")]`, and
+/// documented as a date and time. These two are the only modules `with` may name, with or
+/// without a leading `::`. Such an `Option` field needs `#[serde(default)]`, so serde alone
+/// reads a missing field as `None`, and takes `#[model(default = ...)]` like any other
+/// `Option`. `#[serde(default)]` is refused on every other field but a `Patch`. Without the
+/// attribute an `OffsetDateTime` field doesn't compile, as time's own format is not RFC 3339,
+/// and without the feature neither does the attribute. Like an `Option`, an `OffsetDateTime` is
+/// recognised by its name, so a type of your own named `OffsetDateTime` is refused too.
 ///
 /// A struct read from a body, a form or a query says what happens to a key none of its fields
 /// has. With serde's `#[serde(deny_unknown_fields)]` each such key fails with

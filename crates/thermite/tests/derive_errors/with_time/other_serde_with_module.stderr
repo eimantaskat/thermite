@@ -1,0 +1,5 @@
+error: `#[serde(with)]` is supported by `#[derive(Model)]` only for `time::serde::rfc3339` and `time::serde::rfc3339::option`
+ --> tests/derive_errors/with_time/other_serde_with_module.rs:8:20
+  |
+8 |     #[serde(with = "time::serde::iso8601")]
+  |                    ^^^^^^^^^^^^^^^^^^^^^^

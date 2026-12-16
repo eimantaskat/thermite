@@ -60,6 +60,8 @@ mod test_client;
 mod test_client_cookies;
 mod test_client_redirects;
 mod test_client_settings;
+#[cfg(feature = "time")]
+mod time_dates;
 mod unknown_fields;
 mod unknown_fields_not_chosen;
 #[cfg(feature = "multipart")]
