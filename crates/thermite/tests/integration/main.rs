@@ -20,6 +20,8 @@ mod field_constraints;
 mod forms;
 #[cfg(feature = "gzip")]
 mod gzip;
+#[cfg(feature = "rate-limit")]
+mod handler_rate_limits;
 mod input_limits;
 #[cfg(feature = "multipart")]
 mod large_uploads;

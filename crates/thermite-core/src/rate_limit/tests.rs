@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 
 use bytes::Bytes;
 use http::header::RETRY_AFTER;
+use http::{HeaderValue, StatusCode};
 
 use super::*;
 use crate::connection::Connection;
@@ -331,5 +332,294 @@ fn debug_output_shows_the_settings() {
     assert_eq!(
         format!("{limit:?}"),
         "RateLimit { count: 10, period: 1s, burst: 3, max_clients: Some(100000), key: \"client\" }"
+    );
+}
+
+fn charge_once(limit: &RateLimit, key: &RateLimitKey) -> Result<(), RateLimited> {
+    limit.charge(key).map(drop)
+}
+
+fn key(text: &str) -> RateLimitKey {
+    RateLimitKey::from(text)
+}
+
+fn counted(limit: &RateLimit) -> usize {
+    limit.0.table.lock().unwrap().len()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_counts_nothing_and_adds_no_key() {
+    let limit = RateLimit::builder(1, 10 * SECOND).build().unwrap();
+
+    let checks: Vec<Result<(), RateLimited>> = (0..3).map(|_| limit.check(&key("ada"))).collect();
+
+    assert_eq!(checks, [Ok(()); 3]);
+    assert_eq!(counted(&limit), 0);
+    assert_eq!(charge_once(&limit, &key("ada")), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn charges_the_burst_and_refuses_one_past_it_until_a_check_passes() {
+    let limit = RateLimit::builder(3, 30 * SECOND).build().unwrap();
+    let ada = key("ada");
+
+    let at_limit: Vec<Result<(), RateLimited>> =
+        (0..3).map(|_| charge_once(&limit, &ada)).collect();
+    let past_limit = charge_once(&limit, &ada);
+    let checked = limit.check(&ada);
+    tokio::time::advance(Duration::from_nanos(9_999_999_999)).await;
+    let just_before = limit.check(&ada);
+    tokio::time::advance(Duration::from_nanos(1)).await;
+    let at_interval = limit.check(&ada);
+
+    assert_eq!(at_limit, [Ok(()); 3]);
+    assert_eq!(
+        past_limit,
+        Err(RateLimited::Limited {
+            retry_after: 10 * SECOND
+        })
+    );
+    assert_eq!(checked, past_limit);
+    assert_eq!(
+        just_before.unwrap_err().retry_after(),
+        Duration::from_nanos(1)
+    );
+    assert_eq!(at_interval, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_charge_counts_nothing() {
+    let limit = RateLimit::builder(1, 10 * SECOND).build().unwrap();
+    let ada = key("ada");
+    limit.charge(&ada).unwrap();
+
+    for _ in 0..5 {
+        limit.charge(&ada).unwrap_err();
+    }
+    tokio::time::advance(10 * SECOND).await;
+
+    assert_eq!(charge_once(&limit, &ada), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_key_has_its_own_count_and_clones_share_it() {
+    let limit = RateLimit::builder(1, 10 * SECOND).build().unwrap();
+    let clone = limit.clone();
+
+    limit.charge(&key("ada")).unwrap();
+
+    assert!(clone.check(&key("ada")).is_err());
+    assert_eq!(charge_once(&clone, &key("grace")), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_key_is_refused_as_full_by_check_and_charge_while_the_cap_is_full() {
+    let limit = RateLimit::builder(1, 10 * SECOND)
+        .max_clients(1)
+        .build()
+        .unwrap();
+    limit.charge(&key("ada")).unwrap();
+    let full = Err(RateLimited::Full {
+        retry_after: 6 * SECOND,
+    });
+
+    tokio::time::advance(4 * SECOND).await;
+    let checked = limit.check(&key("grace"));
+    let charged = charge_once(&limit, &key("grace"));
+    let counted_key = limit.check(&key("ada"));
+    tokio::time::advance(6 * SECOND).await;
+    let once_idle = limit.check(&key("grace"));
+
+    assert_eq!(checked, full);
+    assert_eq!(charged, full);
+    assert_eq!(
+        counted_key,
+        Err(RateLimited::Limited {
+            retry_after: 6 * SECOND
+        })
+    );
+    assert_eq!(once_idle, Ok(()));
+    assert_eq!(counted(&limit), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refund_at_the_limit_lets_exactly_one_more_charge_through() {
+    let limit = RateLimit::builder(2, 60 * SECOND).build().unwrap();
+    let ada = key("ada");
+    limit.charge(&ada).unwrap();
+    let last = limit.charge(&ada).unwrap();
+
+    last.refund();
+    let one_more = charge_once(&limit, &ada);
+    let past_it = charge_once(&limit, &ada);
+
+    assert_eq!(one_more, Ok(()));
+    assert!(past_it.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refund_never_gives_back_more_than_the_burst() {
+    let limit = RateLimit::builder(2, 60 * SECOND).build().unwrap();
+    let ada = key("ada");
+
+    limit.charge(&ada).unwrap().refund();
+    let charges: Vec<bool> = (0..3).map(|_| charge_once(&limit, &ada).is_ok()).collect();
+
+    assert_eq!(charges, [true, true, false]);
+    assert_eq!(counted(&limit), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refund_once_the_charge_is_earned_back_changes_nothing() {
+    let limit = RateLimit::builder(1, 10 * SECOND).build().unwrap();
+    let ada = key("ada");
+    let earned_back = limit.charge(&ada).unwrap();
+    tokio::time::advance(10 * SECOND).await;
+    limit.charge(&ada).unwrap();
+
+    earned_back.refund();
+
+    assert_eq!(
+        limit.check(&ada),
+        Err(RateLimited::Limited {
+            retry_after: 10 * SECOND
+        })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_charge_is_refunded_to_the_limit_that_made_it() {
+    let limit = RateLimit::builder(1, 10 * SECOND).build().unwrap();
+    let other = RateLimit::builder(1, 10 * SECOND).build().unwrap();
+    let ada = key("ada");
+    let charge = limit.clone().charge(&ada).unwrap();
+    other.charge(&ada).unwrap();
+
+    charge.refund();
+
+    assert_eq!(limit.check(&ada), Ok(()));
+    assert!(other.check(&ada).is_err());
+    assert_eq!(counted(&limit), 0);
+}
+
+#[test]
+fn a_charge_shows_nothing_of_its_key() {
+    let limit = RateLimit::builder(1, SECOND).build().unwrap();
+
+    let charge = limit.charge(&key("ada")).unwrap();
+
+    assert_eq!(format!("{charge:?}"), "Charge { .. }");
+}
+
+#[test]
+fn concurrent_charges_of_one_key_let_exactly_the_burst_through() {
+    let limit = RateLimit::builder(5, YEAR).build().unwrap();
+    let allowed = std::sync::atomic::AtomicUsize::new(0);
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..50 {
+                    if limit.clone().charge(&key("ada")).is_ok() {
+                        allowed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+    });
+
+    assert_eq!(allowed.into_inner(), 5);
+}
+
+#[test]
+fn concurrent_charges_and_refunds_never_hold_more_than_the_burst() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let limit = RateLimit::builder(3, YEAR).build().unwrap();
+    let in_flight = AtomicUsize::new(0);
+    let most = AtomicUsize::new(0);
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    if let Ok(charge) = limit.charge(&key("ada")) {
+                        let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+                        charge.refund();
+                    }
+                }
+            });
+        }
+    });
+    let after: Vec<bool> = (0..4).map(|_| limit.charge(&key("ada")).is_ok()).collect();
+
+    assert!(most.into_inner() <= 3);
+    assert_eq!(after, [true, true, true, false]);
+}
+
+#[test]
+fn a_refusal_becomes_429_or_503_with_retry_after_in_whole_seconds_rounded_up() {
+    let answer = |refused: RateLimited| {
+        let error = HttpError::from(refused);
+        (
+            error.status().as_u16(),
+            error.detail().clone(),
+            error.headers()[RETRY_AFTER].to_str().unwrap().to_owned(),
+        )
+    };
+    let limited = |retry_after| RateLimited::Limited { retry_after };
+
+    assert_eq!(
+        answer(limited(Duration::from_nanos(1))),
+        (429, "Too Many Requests".into(), "1".to_owned())
+    );
+    assert_eq!(answer(limited(SECOND)).2, "1");
+    assert_eq!(answer(limited(SECOND + Duration::from_nanos(1))).2, "2");
+    assert_eq!(answer(limited(Duration::ZERO)).2, "1");
+    assert_eq!(
+        answer(RateLimited::Full {
+            retry_after: Duration::from_millis(2500)
+        }),
+        (503, "Service Unavailable".into(), "3".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_charge_refused_in_a_handler_answers_as_a_routes_limit_does() {
+    let limit = RateLimit::builder(1, 60 * SECOND)
+        .key(|_| Some(RateLimitKey::from("ada")))
+        .build()
+        .unwrap();
+    let request = from("203.0.113.7:4000");
+    limit.refusal(&request);
+
+    let from_route = limit.refusal(&request).unwrap();
+    let from_handler = HttpError::from(limit.charge(&key("ada")).unwrap_err()).into_response();
+
+    assert_eq!(from_route.status(), from_handler.status());
+    assert_eq!(from_route.headers(), from_handler.headers());
+    assert_eq!(from_route.body().as_bytes(), from_handler.body().as_bytes());
+}
+
+#[test]
+fn refusals_say_what_happened() {
+    let messages = [
+        RateLimited::Limited {
+            retry_after: SECOND,
+        },
+        RateLimited::Full {
+            retry_after: SECOND,
+        },
+    ]
+    .map(|refused| refused.to_string());
+
+    assert_eq!(
+        messages,
+        [
+            "the rate limit's key has used its burst; one more request is allowed in 1s",
+            "the rate limit counts as many keys as it may, so a new key is refused; room may free up in 1s",
+        ]
     );
 }

@@ -1,13 +1,12 @@
 mod gcra;
 mod key;
+mod refused;
 mod table;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use http::header::RETRY_AFTER;
-use http::{HeaderValue, StatusCode};
 use tokio::time::Instant;
 
 use crate::handler::{Request, Response};
@@ -16,13 +15,13 @@ use crate::middleware::{Middleware, Next};
 use crate::response::internal_server_error;
 use crate::timeout_range::LONGEST_TIMEOUT;
 use gcra::Quota;
-use key::Fingerprinter;
+use key::{Fingerprint, Fingerprinter};
 use table::{Outcome, Table};
 
 pub use key::RateLimitKey;
+pub use refused::RateLimited;
 
 const DEFAULT_MAX_CLIENTS: usize = 100_000;
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
 type KeyFunction = Arc<dyn Fn(&Request) -> Option<RateLimitKey> + Send + Sync>;
 
@@ -32,7 +31,10 @@ type KeyFunction = Arc<dyn Fn(&Request) -> Option<RateLimitKey> + Send + Sync>;
 /// [burst](RateLimitBuilder::burst) of them at once. Added as a [`Middleware`] it counts every
 /// request of the app, WebSocket handshakes and 404s included; given to a route with
 /// [`RouteDescription::with_rate_limit`](crate::RouteDescription::with_rate_limit) it counts
-/// that route's requests once their route is known.
+/// that route's requests once their route is known. A handler can also
+/// [`check`](Self::check), [`charge`](Self::charge) and [`refund`](Charge::refund) a key of its
+/// own, such as an account for failed logins, with a limit kept in the app's state and given to
+/// no route.
 ///
 /// A client is the [address](RateLimitKey::client) a request came from, unless the limit is
 /// given its own [key](RateLimitBuilder::key). Clones share one count, so a limit given to
@@ -153,31 +155,144 @@ impl RateLimit {
             }
             return Some(internal_server_error());
         };
-        let fingerprint = shared.fingerprinter.fingerprint(&key);
-        let now = nanos(Instant::now().saturating_duration_since(shared.started));
-        let mut table = shared.table.lock().unwrap_or_else(PoisonError::into_inner);
+        self.charge(&key)
+            .err()
+            .map(|refused| HttpError::from(refused).into_response())
+    }
+
+    /// Whether one more request counted against `key` would be allowed now, counting nothing.
+    ///
+    /// A key the limit isn't counting is allowed, unless the limit counts as many keys as
+    /// [it may](RateLimitBuilder::max_clients): a new key would then find no room, so it gets
+    /// [`RateLimited::Full`], as [`charge`](Self::charge) would answer. Checking never adds a key
+    /// to the count.
+    ///
+    /// A check and a later charge are two steps: requests checked at the same time all pass
+    /// before any of them is charged. Where that matters, [charge](Self::charge) first and
+    /// [refund](Charge::refund) the charge once the request turns out not to count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RateLimited::Limited`] when `key` has used its burst, and
+    /// [`RateLimited::Full`] for a new key while the limit has no room for one.
+    pub fn check(&self, key: &RateLimitKey) -> Result<(), RateLimited> {
+        let fingerprint = self.0.fingerprinter.fingerprint(key);
+        self.0.step(fingerprint, Table::check).map(|_| ())
+    }
+
+    /// Counts one request against `key`, as the limit does for each request it is given as a middleware or for a route.
+    ///
+    /// A handler calls it with a key of its own, such as an account name, so that only what it
+    /// chooses counts, such as a failed login. A refused charge counts nothing. The limit's
+    /// own [key function](RateLimitBuilder::key) isn't used: the count is kept under `key`.
+    /// The [`Charge`] it returns can be [refunded](Charge::refund) once the request turns out
+    /// not to count; dropping it keeps the request counted.
+    ///
+    /// The limit measures time with tokio's clock, so a test can drive it with
+    /// `tokio::time::pause` and `tokio::time::advance`, given a limit built inside that test's
+    /// runtime.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use thermite_core::{HttpError, RateLimit, RateLimitKey};
+    ///
+    /// let failed_logins = RateLimit::builder(5, Duration::from_mins(15)).build()?;
+    /// let account = RateLimitKey::from("ada@example.com");
+    ///
+    /// for _ in 0..5 {
+    ///     failed_logins.charge(&account)?;
+    /// }
+    /// let refused = failed_logins.charge(&account).unwrap_err();
+    /// // one failure is earned back every 3 minutes
+    /// assert!(refused.retry_after() <= Duration::from_mins(3));
+    /// let error = HttpError::from(refused);
+    /// assert_eq!(error.status(), 429);
+    /// assert_eq!(error.headers()["retry-after"], "180");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RateLimited::Limited`] when `key` has used its burst, and
+    /// [`RateLimited::Full`] for a new key while the limit has no room for one.
+    pub fn charge(&self, key: &RateLimitKey) -> Result<Charge, RateLimited> {
+        let fingerprint = self.0.fingerprinter.fingerprint(key);
+        let counted_until = self.0.step(fingerprint, Table::charge)?;
+        Ok(Charge {
+            limit: Arc::clone(&self.0),
+            fingerprint,
+            counted_until,
+        })
+    }
+}
+
+/// One request a [`RateLimit::charge`] counted, which [`refund`](Self::refund) gives back.
+///
+/// Dropping it keeps the request counted, so `limit.charge(&key)?;` counts a request for good.
+#[non_exhaustive]
+pub struct Charge {
+    limit: Arc<Shared>,
+    fingerprint: Fingerprint,
+    // the time this charge moved its key's count to, by which the charge is earned back
+    counted_until: u64,
+}
+
+impl Charge {
+    /// Gives the request back to the limit that charged it, such as a login charged before its password was known to be right.
+    ///
+    /// A charge is earned back over time, oldest first, as the limit lets the key send again.
+    /// A refund gives back only what is left of this charge: nothing once the time it was
+    /// counted until has passed, and less than one request while it is partly earned back. So
+    /// a late refund never gives back a charge made after it, and a key never gets back more
+    /// than its whole burst; once it has that back, the limit stops counting it.
+    pub fn refund(self) {
+        let limit = &*self.limit;
+        let now = limit.now();
+        let mut table = limit.table.lock().unwrap_or_else(PoisonError::into_inner);
+        table.refund(limit.quota, self.fingerprint, self.counted_until, now);
+    }
+}
+
+impl fmt::Debug for Charge {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Charge").finish_non_exhaustive()
+    }
+}
+
+impl Shared {
+    fn now(&self) -> u64 {
+        nanos(Instant::now().saturating_duration_since(self.started))
+    }
+
+    // Ok is the time the key is counted until
+    fn step(
+        &self,
+        fingerprint: Fingerprint,
+        step: fn(&mut Table, Quota, Fingerprint, u64) -> Outcome,
+    ) -> Result<u64, RateLimited> {
+        let now = self.now();
+        let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
         let was_full = table.is_full();
-        let outcome = table.check(shared.quota, fingerprint, now);
+        let outcome = step(&mut table, self.quota, fingerprint, now);
+        // a key that was only checked may be counted nowhere
+        let counted_until = table.counted_until(fingerprint).unwrap_or(now);
         drop(table);
         match outcome {
-            Outcome::Allowed => None,
-            Outcome::Limited(wait) => Some(refused(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too Many Requests",
-                wait,
-            )),
+            Outcome::Allowed => Ok(counted_until),
+            Outcome::Limited(wait) => Err(RateLimited::Limited {
+                retry_after: Duration::from_nanos(wait),
+            }),
             Outcome::Full(wait) => {
                 if !was_full {
                     tracing::warn!(
-                        max_clients = shared.settings.max_clients,
-                        "the rate limit counts as many clients as it may, so new clients are refused with 503 until one goes idle"
+                        max_clients = self.settings.max_clients,
+                        "the rate limit counts as many keys as it may, so new keys are refused until one goes idle"
                     );
                 }
-                Some(refused(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Service Unavailable",
-                    wait,
-                ))
+                Err(RateLimited::Full {
+                    retry_after: Duration::from_nanos(wait),
+                })
             }
         }
     }
@@ -352,13 +467,6 @@ impl RateLimitBuilder {
 // a clock past 584 years stops at its end, which the algorithm takes
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
-}
-
-fn refused(status: StatusCode, detail: &'static str, wait: u64) -> Response {
-    let seconds = wait.div_ceil(NANOS_PER_SECOND).max(1);
-    HttpError::new(status, detail)
-        .with_header(RETRY_AFTER, HeaderValue::from(seconds))
-        .into_response()
 }
 
 #[cfg(test)]

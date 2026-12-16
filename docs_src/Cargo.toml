@@ -21,6 +21,8 @@ uuid = { workspace = true, features = ["serde"] }
 reqwest.workspace = true
 serde_json.workspace = true
 thermite = { workspace = true, features = ["test-client"] }
+# a paused clock, so a test can move a rate limit on by hand
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
