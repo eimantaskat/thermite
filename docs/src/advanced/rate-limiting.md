@@ -82,6 +82,54 @@ Finding the clients to drop goes through all of them, so when that frees less th
 A new client is never let through uncounted.
 `max_clients(None)` turns the cap off, so the count grows with the clients sending at once.
 
+## Limits a handler checks
+
+Some limits count only what a handler decides counts: failed logins per account, failed password changes per session.
+A `RateLimit` built as above, kept in the app's [state](../tutorial/background-tasks.md#state-shared-by-every-request) and given to no route, is counted by the handler under a key it chooses:
+
+```rust
+{{#include ../../../docs_src/src/bin/rate_limiting.rs:handler}}
+```
+
+- `charge(&key)` counts one request against the key, as a route's limit counts each request, and returns a `RateLimited` past the limit. A refused charge counts nothing.
+- The `Charge` it returns is a receipt: `refund()` gives that request back to the limit that charged it. Here the login is charged before its password is verified and refunded once the password is right, so only failures stay counted. Dropping the receipt, as `?` does on an early return, keeps the request counted.
+- `check(&key)` says whether one more request would be allowed now, counting nothing.
+
+`?` turns a `RateLimited` into the `HttpError` a route's limit answers, 429 with `Retry-After`, so an [exception handler](exception-handlers.md) for `HttpError` shapes it the same way; one registered for `RateLimited` isn't called.
+Its `retry_after()` is the wait itself, for an answer of the handler's own.
+
+A charge is earned back over time, oldest first, as the key is let through again.
+A refund gives back only what is left of its charge: nothing once the charge is earned back, and part of a request while it is partly earned back.
+So a refund that comes late never gives back a charge made after it, and a key never gets back more than its whole burst.
+
+Charging first means a login past the limit is answered 429 before its password is verified, even when the password is right, so an attacker learns nothing from it.
+It also holds when one account's logins arrive at once: each takes its charge in turn, and the sixth is refused before its password is tried.
+A handler that checks first and charges only on a failure leaves a gap: every login checked at the same time passes before any of them is charged, so an attacker sending many at once gets that many tries each time a failure is earned back.
+`check` suits reading a limit without counting, such as showing how long an account stays locked.
+
+Keying by the name a client sends has costs to weigh:
+
+- Anyone can keep an account answering 429 by sending wrong passwords for it, which locks its owner out as well. Charging only for names that have an account would avoid that for the others, but the answers would then tell which accounts exist.
+- Random names each take a place in the limit's count, so a client sending many can fill `max_clients`, after which new names get 503. The route's own limit here, 20 logins a minute per client, bounds what one client can do; `max_clients` is sized for a key anyone can make up, not for the number of accounts.
+- A key made of the client's address and the name, such as `format!("{address} {name}")`, locks out only the client sending the wrong passwords, at the cost of letting an attacker with many addresses try more.
+
+A key is made from text or bytes: an account name, a session ID, or a device's UUID as `RateLimitKey::from(device.as_bytes().as_slice())`.
+The limit keeps only a 128-bit fingerprint of each key, hashed under a key random to the process, so it holds no account names; the handler makes names that are the same account into the same key, as `to_lowercase` does here.
+One limit counts one thing: a state with a field for each, such as failed logins and failed password changes, keeps their counts apart.
+Clones share one count, as they do on routes.
+
+A key is counted from its first charge until it has earned its whole burst back; a check adds no key.
+While the limit counts as many keys as `max_clients` allows, a new key gets `RateLimited::Full` from `check` as well as `charge`, which `?` answers with 503 and `Retry-After`.
+It is a 503 rather than a 429 because the server has no room to count the key, not because the client went past its limit; and a check that let the new key through would let its password be tried uncounted.
+
+A handler's limit isn't listed among the route's responses in the OpenAPI document, since the route doesn't know of it.
+
+The limit measures time with tokio's clock, so a test that starts paused moves it on with `tokio::time::advance`, with the limit built inside the test (tokio's `test-util` feature):
+
+```rust
+{{#include ../../../docs_src/src/bin/rate_limiting.rs:handler_test}}
+```
+
 ## What it doesn't do
 
 - The server reads a request's body before the limit sees it, so a client past its limit still sends its body, within the route's [body limit and read timeout](defaults-and-limits.md#requests), which bound that work.
@@ -97,4 +145,4 @@ The limit is checked in the middleware order: a middleware added after it runs f
 {{#include ../../../docs_src/src/bin/rate_limiting.rs:test}}
 ```
 
-`cargo run -p docs_src --bin rate_limiting` runs the app with the route limits.
+`cargo run -p docs_src --bin rate_limiting` runs the app with the route limits and the failed logins limit.

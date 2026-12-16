@@ -114,7 +114,9 @@ pub use openapi::{
 #[cfg(feature = "server")]
 pub use parse::InputLimits;
 #[cfg(feature = "rate-limit")]
-pub use rate_limit::{InvalidRateLimit, RateLimit, RateLimitBuilder, RateLimitKey};
+pub use rate_limit::{
+    Charge, InvalidRateLimit, RateLimit, RateLimitBuilder, RateLimitKey, RateLimited,
+};
 #[cfg(feature = "server")]
 pub use request_body::BodyReading;
 #[cfg(feature = "server")]
